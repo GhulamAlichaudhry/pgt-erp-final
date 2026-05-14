@@ -1,0 +1,127 @@
+// routes/clients.js
+import { Router } from 'express';
+import { prisma }  from '../server.js';
+import { authenticate, requireRole } from '../middleware/auth.js';
+
+const router = Router();
+router.use(authenticate);
+
+// GET /v1/clients
+router.get('/', async (req, res, next) => {
+  try {
+    const clients = await prisma.client.findMany({
+      where: { isActive: true },
+      orderBy: { name: 'asc' }
+    });
+    return res.json({ data: clients });
+  } catch (e) { next(e); }
+});
+
+// GET /v1/clients/:id
+router.get('/:id', async (req, res, next) => {
+  try {
+    const client = await prisma.client.findUnique({ where: { id: parseInt(req.params.id) } });
+    if (!client) return res.status(404).json({ error: 'Client not found' });
+    return res.json({ data: client });
+  } catch (e) { next(e); }
+});
+
+// GET /v1/clients/:id/ledger
+router.get('/:id/ledger', async (req, res, next) => {
+  try {
+    const entries = await prisma.ledgerEntry.findMany({
+      where: { clientId: parseInt(req.params.id), partyType: 'client' },
+      orderBy: { entryDate: 'asc' }
+    });
+    return res.json({ data: entries });
+  } catch (e) { next(e); }
+});
+
+// POST /v1/clients — Operations and above can add new clients
+router.post('/', requireRole('Operations'), async (req, res, next) => {
+  try {
+    const b = req.body;
+    const client = await prisma.client.create({
+      data: {
+        name:        b.name,
+        contact:     b.contact   || null,
+        phone:       b.phone     || null,
+        email:       b.email     || null,
+        address:     b.address   || null,
+        balance:     parseInt(b.balance)    || 0,
+        ob:          parseInt(b.ob)         || 0,
+        creditDays:  parseInt(b.creditDays) || 30,
+        isGSTClient: b.isGSTClient  || false,
+        gstPct:      b.gstPct       || '16',
+        gstDeduct20: b.gstDeduct20  || false,
+      }
+    });
+    return res.status(201).json({ data: client });
+  } catch (e) { next(e); }
+});
+
+// PUT /v1/clients/:id
+router.put('/:id', requireRole('Accounts Manager'), async (req, res, next) => {
+  try {
+    const b = req.body;
+    const client = await prisma.client.update({
+      where: { id: parseInt(req.params.id) },
+      data: {
+        name:        b.name,
+        contact:     b.contact   || null,
+        phone:       b.phone     || null,
+        email:       b.email     || null,
+        address:     b.address   || null,
+        balance:     parseInt(b.balance)    || 0,
+        ob:          parseInt(b.ob)         || 0,
+        creditDays:  parseInt(b.creditDays) || 30,
+        isGSTClient: b.isGSTClient  || false,
+        gstPct:      b.gstPct       || '16',
+        gstDeduct20: b.gstDeduct20  || false,
+      }
+    });
+    return res.json({ data: client });
+  } catch (e) { next(e); }
+});
+
+// DELETE /v1/clients/:id
+router.delete('/:id', requireRole('Super Admin'), async (req, res, next) => {
+  try {
+    await prisma.client.update({
+      where: { id: parseInt(req.params.id) },
+      data: { isActive: false }
+    });
+    return res.json({ message: 'Client deactivated' });
+  } catch (e) { next(e); }
+});
+
+// POST /v1/clients/:id/payments — record a receipt
+router.post('/:id/payments', requireRole('Accounts Manager'), async (req, res, next) => {
+  try {
+    const clientId = parseInt(req.params.id);
+    const { amount, date, voucherNo, description } = req.body;
+    const client = await prisma.client.findUnique({ where: { id: clientId } });
+
+    const entry = await prisma.ledgerEntry.create({
+      data: {
+        partyType: 'client', clientId,
+        entryDate:      date       || new Date().toISOString().slice(0,10),
+        voucherNo:      voucherNo  || 'R-' + Date.now(),
+        description:    description || 'Payment received',
+        debit:  0,
+        credit: parseInt(amount) || 0,
+        runningBalance: (client?.balance || 0) - (parseInt(amount) || 0),
+      }
+    });
+
+    // Update client balance
+    await prisma.client.update({
+      where: { id: clientId },
+      data: { balance: { decrement: parseInt(amount) || 0 } }
+    });
+
+    return res.status(201).json({ data: entry });
+  } catch (e) { next(e); }
+});
+
+export default router;

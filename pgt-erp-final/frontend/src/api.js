@@ -1,0 +1,184 @@
+// src/api.js — Centralised API client for PGT ERP
+// All requests go through here. Token refresh is automatic.
+
+const BASE = '/v1';
+
+let _accessToken = null;
+let _refreshToken = null;
+
+export const setTokens = (access, refresh) => {
+  _accessToken  = access;
+  _refreshToken = refresh;
+};
+
+export const clearTokens = () => {
+  _accessToken  = null;
+  _refreshToken = null;
+};
+
+async function refreshAccessToken() {
+  if (!_refreshToken) throw new Error('No refresh token');
+  const res = await fetch(`${BASE}/auth/refresh`, {
+    method:  'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body:    JSON.stringify({ refresh_token: _refreshToken }),
+  });
+  if (!res.ok) throw new Error('Session expired. Please log in again.');
+  const { access_token } = await res.json();
+  _accessToken = access_token;
+  return access_token;
+}
+
+async function request(path, opts = {}, retry = true) {
+  const headers = {
+    'Content-Type': 'application/json',
+    ...(opts.headers || {}),
+  };
+  if (_accessToken) headers['Authorization'] = `Bearer ${_accessToken}`;
+
+  const res = await fetch(`${BASE}${path}`, { ...opts, headers });
+
+  if (res.status === 401 && retry && _refreshToken) {
+    try {
+      await refreshAccessToken();
+      return request(path, opts, false);
+    } catch {
+      clearTokens();
+      window.location.reload(); // Force re-login
+    }
+  }
+
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.error || `API error ${res.status}`);
+  }
+
+  // 204 no content
+  if (res.status === 204) return null;
+  return res.json();
+}
+
+// ── AUTH ────────────────────────────────────────────────────────
+export const login = async (email, password) => {
+  const res = await fetch(`${BASE}/auth/login`, {
+    method:  'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body:    JSON.stringify({ email, password }),
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.error || 'Login failed');
+  }
+  const data = await res.json();
+  setTokens(data.access_token, data.refresh_token);
+  return data.user;
+};
+
+export const changePassword = (currentPassword, newPassword) =>
+  request('/auth/change-password', { method:'PUT', body:JSON.stringify({currentPassword,newPassword}) });
+
+// ── DATA LOADERS (called once on login) ─────────────────────────
+export const fetchAll = async () => {
+  const safe = (p) => p.catch(() => ({ data: [] }));
+  const [trips, clients, vendors, fleet, expenses, staff, payroll, users, payments, customBanks] = await Promise.all([
+    safe(request('/trips')),
+    safe(request('/clients')),
+    safe(request('/vendors')),
+    safe(request('/fleet')),
+    safe(request('/expenses')),
+    safe(request('/staff')),
+    safe(request('/payroll/history')),
+    safe(request('/users')),
+    safe(request('/payments')),
+    safe(request('/payments/banks')),
+  ]);
+
+  // Attach payments to clients and vendors
+  const clientList  = clients.data || [];
+  const vendorList  = vendors.data || [];
+  const paymentList = payments.data || [];
+
+  const clientsWithPay = clientList.map(c => ({
+    ...c,
+    _payments: paymentList.filter(p => p.partyType === 'client' && p.clientId === c.id)
+  }));
+  const vendorsWithPay = vendorList.map(v => ({
+    ...v,
+    _payments: paymentList.filter(p => p.partyType === 'vendor' && p.vendorId === v.id)
+  }));
+
+  return {
+    trips:       trips.data    || [],
+    clients:     clientsWithPay,
+    vendors:     vendorsWithPay,
+    fleet:       fleet.data    || [],
+    expenses:    expenses.data || [],
+    staff:       staff.data    || [],
+    payroll:     payroll.data  || [],
+    users:       users.data    || [],
+    customBanks: customBanks.data || [],
+  };
+};
+
+// ── TRIPS ────────────────────────────────────────────────────────
+export const createTrip    = (data)    => request('/trips',        { method:'POST',   body:JSON.stringify(data) });
+export const updateTrip    = (id,data) => request(`/trips/${id}`,  { method:'PUT',    body:JSON.stringify(data) });
+export const updateTripStatus = (id,status) => request(`/trips/${id}/status`, { method:'PATCH', body:JSON.stringify({status}) });
+export const deleteTrip    = (id)      => request(`/trips/${id}`,  { method:'DELETE' });
+
+// ── CLIENTS ──────────────────────────────────────────────────────
+export const createClient  = (data)    => request('/clients',       { method:'POST',   body:JSON.stringify(data) });
+export const updateClient  = (id,data) => request(`/clients/${id}`, { method:'PUT',    body:JSON.stringify(data) });
+export const deleteClient  = (id)      => request(`/clients/${id}`, { method:'DELETE' });
+export const fetchLedger   = (id)      => request(`/clients/${id}/ledger`);
+export const recordPayment = (id,data) => request(`/clients/${id}/payments`, { method:'POST', body:JSON.stringify(data) });
+
+// ── PAYMENTS (new unified endpoint) ─────────────────────────────
+export const createPayment = (data)    => request('/payments',       { method:'POST', body:JSON.stringify(data) });
+export const updatePayment = (id,data) => request(`/payments/${id}`, { method:'PUT',  body:JSON.stringify(data) });
+export const fetchBanks    = ()        => request('/payments/banks');
+
+// ── VENDORS ──────────────────────────────────────────────────────
+export const createVendor  = (data)    => request('/vendors',       { method:'POST',   body:JSON.stringify(data) });
+export const updateVendor  = (id,data) => request(`/vendors/${id}`, { method:'PUT',    body:JSON.stringify(data) });
+export const deleteVendor  = (id)      => request(`/vendors/${id}`, { method:'DELETE' });
+export const fetchVendorLedger = (id)  => request(`/vendors/${id}/ledger`);
+
+// ── FLEET ────────────────────────────────────────────────────────
+export const createVehicle = (data)    => request('/fleet',         { method:'POST',   body:JSON.stringify(data) });
+export const updateVehicle = (id,data) => request(`/fleet/${id}`,   { method:'PUT',    body:JSON.stringify(data) });
+export const deleteVehicle = (id)      => request(`/fleet/${id}`,   { method:'DELETE' });
+
+// ── EXPENSES ─────────────────────────────────────────────────────
+export const createExpense = (data)    => request('/expenses',      { method:'POST',   body:JSON.stringify(data) });
+export const deleteExpense = (id)      => request(`/expenses/${id}`,{ method:'DELETE' });
+
+// ── STAFF ────────────────────────────────────────────────────────
+export const createStaff   = (data)    => request('/staff',         { method:'POST',   body:JSON.stringify(data) });
+export const updateStaff   = (id,data) => request(`/staff/${id}`,   { method:'PUT',    body:JSON.stringify(data) });
+export const deleteStaff   = (id)      => request(`/staff/${id}`,   { method:'DELETE' });
+export const recordAdvance = (id,amt)  => request(`/staff/${id}/advance`, { method:'POST', body:JSON.stringify({amount:amt}) });
+
+// ── PAYROLL ──────────────────────────────────────────────────────
+export const processPayroll = (data)   => request('/payroll/process', { method:'POST', body:JSON.stringify(data) });
+
+// ── USERS ────────────────────────────────────────────────────────
+export const createUser    = (data)    => request('/users',         { method:'POST',   body:JSON.stringify(data) });
+export const updateUser    = (id,data) => request(`/users/${id}`,   { method:'PUT',    body:JSON.stringify(data) });
+export const deleteUser    = (id)      => request(`/users/${id}`,   { method:'DELETE' });
+
+// ── RECYCLE BIN ──────────────────────────────────────────────────
+export const fetchRecycleBin  = ()    => request('/trips/recycle');
+export const restoreTrip      = (id)  => request(`/trips/recycle/${id}/restore`, { method:'POST' });
+export const wipeDeletedTrip  = (id)  => request(`/trips/recycle/${id}`, { method:'DELETE' });
+
+// ── STAFF ADVANCES (individual records) ─────────────────────────
+export const fetchAdvances    = (staffId) => request(`/staff/advances?staffId=${staffId}`);
+export const fetchAllAdvances = ()        => request('/staff/advances');
+export const createAdvance    = (data)    => request('/staff/advances', { method:'POST', body:JSON.stringify(data) });
+export const deleteAdvance    = (id)      => request(`/staff/advances/${id}`, { method:'DELETE' });
+
+// ── CUSTOM OPTIONS (vtype / product / destination) ───────────────
+export const fetchOptions     = (cat)  => request(`/staff/options?category=${cat}`);
+export const createOption     = (data) => request('/staff/options', { method:'POST', body:JSON.stringify(data) });
+export const deleteOption     = (id)   => request(`/staff/options/${id}`, { method:'DELETE' });

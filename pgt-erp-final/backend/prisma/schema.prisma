@@ -1,0 +1,289 @@
+// prisma/schema.prisma
+// LOCAL:      DATABASE_URL="file:./dev.db"  (SQLite, zero install)
+// PRODUCTION: DATABASE_URL="postgresql://..."  (change provider to "postgresql")
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String   @id @default(cuid())
+  name         String
+  email        String   @unique
+  passwordHash String
+  role         String   @default("operations")
+  branch       String   @default("SWL")
+  phone        String?
+  initials     String   @default("--")
+  isActive     Boolean  @default(true)
+  lastLogin    DateTime?
+  createdAt    DateTime @default(now())
+
+  trips        Trip[]
+  expenses     Expense[]
+  payrollRuns  PayrollRun[]
+  auditLogs    AuditLog[]
+
+  @@map("users")
+}
+
+model Client {
+  id            Int      @id @default(autoincrement())
+  name          String   @unique
+  contact       String?
+  phone         String?
+  email         String?
+  address       String?
+  balance       Int      @default(0)
+  ob            Int      @default(0)
+  creditDays    Int      @default(30)
+  isActive      Boolean  @default(true)
+  isGSTClient   Boolean  @default(false)
+  gstPct        String   @default("16")
+  gstDeduct20   Boolean  @default(false)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  trips         Trip[]
+  ledgerEntries LedgerEntry[]
+  payments      Payment[]
+
+  @@map("clients")
+}
+
+model Vendor {
+  id        Int      @id @default(autoincrement())
+  name      String   @unique
+  phone     String?
+  bank      String?
+  type      String   @default("broker")
+  balance   Int      @default(0)
+  ob        Int      @default(0)   // opening balance
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+
+  trips         Trip[]
+  fleet         Fleet[]
+  ledgerEntries LedgerEntry[]
+  payments      Payment[]
+
+  @@map("vendors")
+}
+
+model Fleet {
+  id       Int      @id @default(autoincrement())
+  reg      String   @unique
+  type     String   @default("40 Ft Container")
+  owner    String   @default("Owner Driver")
+  brokerId Int?
+  broker   Vendor?  @relation(fields: [brokerId], references: [id])
+  status   String   @default("Available")
+  ins      String?
+  yr       Int?
+  notes    String?
+  createdAt DateTime @default(now())
+
+  trips Trip[]
+
+  @@map("fleet")
+}
+
+model Trip {
+  id        Int      @id @default(autoincrement())
+  date      String
+  clientId  Int
+  client    Client   @relation(fields: [clientId], references: [id])
+  vendorId  Int
+  vendor    Vendor   @relation(fields: [vendorId], references: [id])
+  vehicleId Int
+  vehicle   Fleet    @relation(fields: [vehicleId], references: [id])
+  builty    String?
+  bl        String?
+  vtype     String   @default("40 Ft Container")
+  product   String
+  route     String
+  weight         Float?
+  freightMode    String   @default("lumpSum")
+  cRate          Float    @default(0)
+  cFreight       Int      @default(0)
+  vFreightMode   String   @default("lumpSum")
+  vRate          Float    @default(0)
+  vFreight       Int      @default(0)
+  munshiyana            Int      @default(0)
+  localShift            Int      @default(0)
+  haltingCharges        Int      @default(0)
+  clientHalting         Int      @default(0)
+  vendorHalting         Int      @default(0)
+  weightStationCharges  Int      @default(0)   // charged to client
+  vendorWeightStation   Int      @default(0)   // paid to vendor / deducted at weigh bridge
+  province              String   @default("Punjab")  // Punjab | Karachi | Other
+  isGSTInvoice          Boolean  @default(false)
+  gstPct                String   @default("16")
+  gstDeduct20           Boolean  @default(false)
+  gstAmount             Int      @default(0)
+  gstDeduction          Int      @default(0)
+  totalInvoice          Int      @default(0)
+  incomeTax             Int      @default(0)
+  invoiceTotal          Int      @default(0)
+  profit                Int      @default(0)
+  status                String   @default("Booked")
+  createdById String?
+  createdBy User?    @relation(fields: [createdById], references: [id])
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  ledgerEntries LedgerEntry[]
+
+  @@map("trips")
+}
+
+model LedgerEntry {
+  id             Int      @id @default(autoincrement())
+  partyType      String
+  clientId       Int?
+  client         Client?  @relation(fields: [clientId], references: [id])
+  vendorId       Int?
+  vendor         Vendor?  @relation(fields: [vendorId], references: [id])
+  entryDate      String
+  voucherNo      String
+  description    String
+  debit          Int      @default(0)
+  credit         Int      @default(0)
+  runningBalance Int      @default(0)
+  tripId         Int?
+  trip           Trip?    @relation(fields: [tripId], references: [id])
+  createdAt      DateTime @default(now())
+
+  @@map("ledger_entries")
+}
+
+model Expense {
+  id        Int      @id @default(autoincrement())
+  date      String
+  cat       String
+  desc      String
+  amt       Int
+  type      String   @default("out")
+  office    String   @default("SWL")
+  balance   Int      @default(0)
+  createdById String?
+  createdBy User?    @relation(fields: [createdById], references: [id])
+  createdAt DateTime @default(now())
+
+  @@map("expenses")
+}
+
+model Staff {
+  id        String   @id
+  name      String
+  pos       String?
+  dept      String   @default("Operations")
+  phone     String?
+  salary    Int      @default(0)
+  advance   Int      @default(0)
+  deduction Int      @default(0)
+  status    String   @default("Active")
+  joinDate  String?
+  bank      String?
+  acc       String?
+  createdAt DateTime @default(now())
+
+  @@map("staff")
+}
+
+model PayrollRun {
+  id       Int      @id @default(autoincrement())
+  month    String
+  date     String
+  gross    Int      @default(0)
+  advances Int      @default(0)
+  net      Int      @default(0)
+  paid     Int      @default(0)
+  status   String   @default("Paid")
+  processedById String?
+  processedBy   User?    @relation(fields: [processedById], references: [id])
+  createdAt     DateTime @default(now())
+
+  @@map("payroll_runs")
+}
+
+model AuditLog {
+  id        Int      @id @default(autoincrement())
+  table     String
+  recordId  String
+  action    String
+  oldValues String?
+  newValues String?
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id])
+  ip        String?
+  createdAt DateTime @default(now())
+
+  @@map("audit_log")
+}
+
+// Recycle bin — stores full JSON snapshot of deleted trips
+model DeletedTrip {
+  id          Int      @id @default(autoincrement())
+  tripId      Int
+  snapshot    String   // full JSON of the trip at time of deletion
+  deletedBy   String?  // user id
+  deletedAt   DateTime @default(now())
+  restoredAt  DateTime?
+  isRestored  Boolean  @default(false)
+
+  @@map("deleted_trips")
+}
+
+// Client and Vendor manual payment records — persisted properly
+model Payment {
+  id          String   @id @default(cuid())
+  partyType   String   // "client" | "vendor"
+  clientId    Int?
+  client      Client?  @relation(fields: [clientId], references: [id])
+  vendorId    Int?
+  vendor      Vendor?  @relation(fields: [vendorId], references: [id])
+  date        String
+  amount      Int
+  bank        String   @default("")
+  method      String   @default("Online Transfer")
+  ref         String?
+  isEdited    Boolean  @default(false)
+  oldAmount   Int?
+  editedAt    String?
+  editedBy    String?
+  createdById String?
+  createdAt   DateTime @default(now())
+
+  @@map("payments")
+}
+
+
+model StaffAdvance {
+  id        Int      @id @default(autoincrement())
+  staffId   String
+  date      String
+  amount    Int
+  note      String?
+  type      String   @default("advance")  // advance | deduction | repayment
+  createdBy String?
+  createdAt DateTime @default(now())
+
+  @@map("staff_advances")
+}
+
+// User-defined custom options: vehicle types, products, destinations
+model CustomOption {
+  id        Int      @id @default(autoincrement())
+  category  String   // "vtype" | "product" | "destination"
+  value     String
+  createdAt DateTime @default(now())
+
+  @@unique([category, value])
+  @@map("custom_options")
+}
