@@ -7,9 +7,21 @@ generator client {
 }
 
 datasource db {
-  provider = "sqlite"
+  provider = "postgresql"
   url      = env("DATABASE_URL")
 }
+
+Scroll to the bottom of the page
+In the "Commit changes" box, type:
+
+fix schema postgresql
+
+Click the green Commit changes button
+A popup will appear → click Commit changes again to confirm
+
+
+Once committed, Railway will automatically start deploying. Wait 2 minutes and the app will come back online with v38 vendor opening balance fix.
+Tell me when you have committed the change!
 
 model User {
   id           String   @id @default(cuid())
