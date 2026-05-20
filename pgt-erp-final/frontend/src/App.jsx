@@ -475,7 +475,8 @@ function computeClientBalance(client, trips, manualPayments) {
 // Compute live vendor balance = sum(vFreight + haltingCharges for billed trips) - sum(payments made)
 // Halting charges are collected from client and passed through to vendor
 function computeVendorBalance(vendor, trips, manualPayments) {
-  const ob = vendor.ob||0;  // opening balance
+  // Use vendor.ob if set, otherwise fall back to vendor.balance for legacy vendors created before ob field existed
+  const ob = vendor.ob || (vendor.balance && !vendor.ob ? vendor.balance : 0) || 0;
   const owedFreight = trips
     .filter(t => t.broker === vendor.name && BILLED_STATUSES.includes(t.status))
     .reduce((s,t) => s + (t.vFreight||0) + (t.vendorHalting||0) + (t.vendorWeightStation||0) - (t.munshiyana||0), 0);
@@ -532,11 +533,14 @@ function buildClientLedger(client, trips, manualPayments) {
 // Build auto ledger for a vendor from trips + manual payments
 function buildVendorLedger(vendor, trips, manualPayments) {
   const entries = [];
-  let bal = vendor.ob||0;
+  // Use vendor.ob if set, otherwise fall back to vendor.balance for legacy vendors
+  const ob = vendor.ob || (vendor.balance && !vendor.ob ? vendor.balance : 0) || 0;
+  let bal = ob;
   // Show opening balance row if exists
-  if((vendor.ob||0) > 0) {
+  if(ob > 0) {
     entries.push({id:'ob-'+vendor.id, date:'', vno:'OB',
-      desc:'Opening Balance', debit:vendor.ob, credit:0, balance:bal});
+      desc:'Opening Balance', debit:ob, credit:0, balance:bal,
+      vFreightOnly:0, vendorHalting:0, munshiyana:0});
   }
   const billedTrips = trips
     .filter(t => t.broker === vendor.name && BILLED_STATUSES.includes(t.status))
@@ -2270,7 +2274,10 @@ const VendorsPage = ({vendors,setVendors,trips,toast,addOnly=false,customBanks=[
     }
   };
   const VForm=({init,onClose,onSave})=>{
-    const isE=!!init?.id; const[f,sf2]=useState(init||{name:"",phone:"",bank:"",type:"broker",ob:0});
+    const isE=!!init?.id;
+    // Migration fallback: if existing vendor has balance but no ob, use balance as ob
+    const startOb = init?.ob || (init?.balance && !init?.ob ? init.balance : 0) || 0;
+    const[f,sf2]=useState(init?{...init,ob:startOb}:{name:"",phone:"",bank:"",type:"broker",ob:0});
     return(<div className="mov"><div className="mod">
       <div className="mh"><span className="mt">{isE?"✏️ Edit Vendor":"➕ Add Vendor"}</span><MX onClick={onClose}/></div>
       <div className="mb">
@@ -2299,20 +2306,20 @@ const VendorsPage = ({vendors,setVendors,trips,toast,addOnly=false,customBanks=[
         <button className="btn b-p" style={{marginLeft:"auto"}} onClick={()=>{sEV(null);sf(true);}}>➕ Add Vendor</button>
         <button className="btn b-o" onClick={()=>{
           printHTML(`<div class="hdr" style="background:linear-gradient(135deg,#4C1D95,#6D28D9)"><div><div style="font-size:10px;opacity:.75">BROKERS / VENDOR PAYABLE REPORT</div><div style="font-size:18px;font-weight:900">${CO.name}</div></div><div class="bal"><div style="font-size:11px;opacity:.75">TOTAL PAYABLE</div><div class="bv">${pkr(total)}</div></div></div>
-          <table><thead><tr><th>#</th><th>Broker/Vendor</th><th>Type</th><th>Phone</th><th>Bank</th><th class="r">Payable Balance</th></tr></thead><tbody>
-          ${list.map((v,i)=>`<tr><td>${i+1}</td><td><strong>${v.name}</strong></td><td>${v.type}</td><td>${v.phone||""}</td><td>${v.bank||""}</td><td class="r rd"><strong>${pkr(v.balance)}</strong></td></tr>`).join("")}
-          <tr class="tot"><td colspan="5" class="r">TOTAL PAYABLE</td><td class="r" style="color:#F59E0B">${pkr(total)}</td></tr></tbody></table>`,
+          <table><thead><tr><th>#</th><th>Broker/Vendor</th><th>Type</th><th>Phone</th><th>Bank</th><th class="r">Opening Bal.</th><th class="r">Payable Balance</th></tr></thead><tbody>
+          ${list.map((v,i)=>`<tr><td>${i+1}</td><td><strong>${v.name}</strong></td><td>${v.type}</td><td>${v.phone||""}</td><td>${v.bank||""}</td><td class="r" style="color:#B45309">${(v.ob||0)>0?pkr(v.ob):'—'}</td><td class="r rd"><strong>${pkr(v.balance)}</strong></td></tr>`).join("")}
+          <tr class="tot"><td colspan="5" class="r">TOTAL</td><td class="r" style="color:#B45309">${pkr(list.reduce((s,v)=>s+(v.ob||0),0))}</td><td class="r" style="color:#F59E0B">${pkr(total)}</td></tr></tbody></table>`,
           "Brokers Payable Report");
           toast("Report opened for printing!");
         }}>🖨 Print Report</button>
         <button className="btn b-o" onClick={()=>{
-          downloadCSV([["#","Broker/Vendor","Type","Phone","Bank","Balance"],...list.map((v,i)=>[i+1,v.name,v.type,v.phone||"",v.bank||"",v.balance])],"PGT_Brokers_Payable.csv");
+          downloadCSV([["#","Broker/Vendor","Type","Phone","Bank","Opening Balance","Payable Balance"],...list.map((v,i)=>[i+1,v.name,v.type,v.phone||"",v.bank||"",v.ob||0,v.balance])],"PGT_Brokers_Payable.csv");
           toast("Brokers report exported!");
         }}>⬇ Export CSV</button>
       </div>
       <div className="ss">
-        {[["Vendors",vendors.length],["With Balance",vendors.filter(v=>v.balance>0).length],["Total Payable",pkr(total)]].map(([l,v],i)=>(
-          <div key={i} className="sp"><div className="spl">{l}</div><div className="spv" style={{color:i===2?"var(--rd)":undefined}}>{v}</div></div>
+        {[["Vendors",vendors.length],["With Opening Bal.",vendors.filter(v=>((v.ob||v.balance)||0)>0).length],["Total Opening Bal.",pkr(vendors.reduce((s,v)=>s+((v.ob||v.balance)||0),0))],["Total Payable",pkr(total)]].map(([l,v],i)=>(
+          <div key={i} className="sp"><div className="spl">{l}</div><div className="spv" style={{color:i===2?"#B45309":i===3?"var(--rd)":undefined}}>{v}</div></div>
         ))}
       </div>
       <div className="card">
@@ -2322,7 +2329,7 @@ const VendorsPage = ({vendors,setVendors,trips,toast,addOnly=false,customBanks=[
         </div>
         <div className="tw">
           <table>
-            <thead><tr><th>#</th><th>Broker / Vendor</th><th>Type</th><th>Phone</th><th>Bank</th><th style={{textAlign:"right"}}>Payable Balance</th><th>Actions</th></tr></thead>
+            <thead><tr><th>#</th><th>Broker / Vendor</th><th>Type</th><th>Phone</th><th>Bank</th><th style={{textAlign:"right"}}>Opening Bal.</th><th style={{textAlign:"right"}}>Payable Balance</th><th>Actions</th></tr></thead>
             <tbody>
               {list.map((v,i)=>(
                 <tr key={v.id}>
@@ -2331,6 +2338,7 @@ const VendorsPage = ({vendors,setVendors,trips,toast,addOnly=false,customBanks=[
                   <td><span style={{fontSize:10,background:"#F5F3FF",padding:"2px 7px",borderRadius:5,color:"#6D28D9",fontWeight:700}}>{v.type}</span></td>
                   <td style={{fontFamily:"monospace",fontSize:11,color:"var(--mu)"}}>{v.phone||"—"}</td>
                   <td className="c-mu">{v.bank||"—"}</td>
+                  <td style={{textAlign:"right"}}><span className="sf fw7" style={{fontSize:13,color:((v.ob||v.balance)||0)>0?"#B45309":"var(--mu)"}}>{((v.ob||v.balance)||0)===0?"—":pkr(v.ob||v.balance)}</span></td>
                   <td style={{textAlign:"right"}}><span className="sf fw8" style={{fontSize:15,color:getBalance(v)>0?"var(--rd)":"var(--mu)"}}>{getBalance(v)===0?"—":pkr(getBalance(v))}</span></td>
                   <td><div style={{display:"flex",gap:4}}>
                     <button className="btn b-o b-xs" onClick={()=>sL(v)}>📒 Ledger</button>
