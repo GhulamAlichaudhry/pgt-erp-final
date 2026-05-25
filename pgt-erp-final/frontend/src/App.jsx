@@ -1376,8 +1376,25 @@ const Sparkline = ({data, color="#1B2A4A", h=28}) => {
 
 // ─── PAGES ───────────────────────────────────────────────
 const Dashboard = ({trips,clients,vendors,fleet,go,userRole="Super Admin"}) => {
+  // ── Period filter (Month / Year / Date range) ──
+  const [dMo,setDMo]   = useState('');  // YYYY-MM
+  const [dYr,setDYr]   = useState('');  // YYYY
+  const [dFrom,setDFrom]= useState(''); // YYYY-MM-DD
+  const [dTo,setDTo]   = useState('');  // YYYY-MM-DD
+  const dHasFilter = !!(dMo||dYr||dFrom||dTo);
+  const dPeriodLbl = dFrom&&dTo ? `${dFrom} → ${dTo}`
+    : dMo ? (()=>{const[y,m]=dMo.split('-');return ['','Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][+m]+' '+y;})()
+    : dYr ? `Year ${dYr}` : 'All Time';
+  // Filter trips based on selected period
+  const fdTrips = trips.filter(t=>{
+    if(dFrom && t.date < dFrom) return false;
+    if(dTo   && t.date > dTo  ) return false;
+    if(dMo   && t.date?.slice(0,7) !== dMo) return false;
+    if(dYr   && t.date?.slice(0,4) !== dYr) return false;
+    return true;
+  });
   // Only count billed trips in revenue/cost (same as what's in receivable)
-  const billedTrips=trips.filter(t=>BILLED_STATUSES.includes(t.status));
+  const billedTrips=fdTrips.filter(t=>BILLED_STATUSES.includes(t.status));
   const rev=billedTrips.reduce((s,t)=>s+(t.cFreight||0),0);
   const vPay=billedTrips.reduce((s,t)=>s+(t.vFreight||0),0);
   const mu=billedTrips.reduce((s,t)=>s+(t.munshiyana||0),0);
@@ -1398,7 +1415,7 @@ const Dashboard = ({trips,clients,vendors,fleet,go,userRole="Super Admin"}) => {
     {m:"Jan",rev,cost:vPay+mu+ls,prof,exp:76990},
   ];
 
-  const topC=Object.entries(trips.reduce((a,t)=>{a[t.client]=(a[t.client]||0)+t.cFreight;return a},{})).sort((a,b)=>b[1]-a[1]).slice(0,5);
+  const topC=Object.entries(fdTrips.reduce((a,t)=>{a[t.client]=(a[t.client]||0)+t.cFreight;return a},{})).sort((a,b)=>b[1]-a[1]).slice(0,5);
   const CLR=["#1B2A4A","#3B82F6","#16A34A","#8B5CF6","#F59E0B"];
   const mx2=Math.max(...monthData.map(d=>Math.max(d.prof,d.exp)))*1.1||1;
 
@@ -1432,12 +1449,42 @@ const Dashboard = ({trips,clients,vendors,fleet,go,userRole="Super Admin"}) => {
 
   return (
     <div>
+      {/* ── PERIOD FILTER BAR ── */}
+      <div style={{background:"#fff",border:"1.5px solid var(--bd)",borderRadius:12,padding:"12px 16px",marginBottom:14,display:"flex",flexWrap:"wrap",gap:10,alignItems:"center"}}>
+        <div style={{fontSize:11,fontWeight:700,color:"var(--nv)",letterSpacing:".5px",marginRight:4}}>📅 DASHBOARD PERIOD:</div>
+        <select value={dMo} onChange={e=>{setDMo(e.target.value);setDYr('');setDFrom('');setDTo('');}}
+          style={{padding:"6px 12px",borderRadius:8,border:"1.5px solid var(--bd)",fontSize:12,background:"var(--bg)",color:"var(--tx)",cursor:"pointer",fontFamily:"inherit",minWidth:130}}>
+          <option value="">All Months</option>
+          {[...new Set(trips.map(t=>t.date?.slice(0,7)).filter(Boolean))].sort().reverse().map(m=>{
+            const [yr,mo]=m.split('-');
+            const mn=["","Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][parseInt(mo)];
+            return <option key={m} value={m}>{mn} {yr}</option>;
+          })}
+        </select>
+        <select value={dYr} onChange={e=>{setDYr(e.target.value);setDMo('');setDFrom('');setDTo('');}}
+          style={{padding:"6px 12px",borderRadius:8,border:"1.5px solid var(--bd)",fontSize:12,background:"var(--bg)",color:"var(--tx)",cursor:"pointer",fontFamily:"inherit",minWidth:100}}>
+          <option value="">All Years</option>
+          {[...new Set(trips.map(t=>t.date?.slice(0,4)).filter(Boolean))].sort().reverse().map(y=><option key={y} value={y}>{y}</option>)}
+        </select>
+        <input type="date" value={dFrom} onChange={e=>{setDFrom(e.target.value);setDMo('');setDYr('');}}
+          style={{padding:"6px 10px",borderRadius:8,border:"1.5px solid var(--bd)",fontSize:12,background:"var(--bg)",color:"var(--tx)",fontFamily:"inherit"}}/>
+        <span style={{fontSize:11,color:"var(--mu)"}}>to</span>
+        <input type="date" value={dTo} onChange={e=>{setDTo(e.target.value);setDMo('');setDYr('');}}
+          style={{padding:"6px 10px",borderRadius:8,border:"1.5px solid var(--bd)",fontSize:12,background:"var(--bg)",color:"var(--tx)",fontFamily:"inherit"}}/>
+        {dHasFilter&&<button onClick={()=>{setDMo('');setDYr('');setDFrom('');setDTo('');}}
+          style={{padding:"6px 14px",borderRadius:8,border:"1.5px solid var(--rd)",background:"#FEF2F2",color:"var(--rd)",fontSize:11,cursor:"pointer",fontWeight:700}}>✕ Clear</button>}
+        {dHasFilter&&<div style={{marginLeft:"auto",background:"linear-gradient(135deg,#4F46E5,#06B6D4)",borderRadius:20,padding:"4px 14px",fontSize:11,fontWeight:700,color:"#fff"}}>
+          Showing: {dPeriodLbl} · {fdTrips.length} trips
+        </div>}
+        {!dHasFilter&&<div style={{marginLeft:"auto",fontSize:11,color:"var(--mu)"}}>Showing all-time data · {trips.length} trips</div>}
+      </div>
+
       {/* KPI CARDS */}
       <div className="kg" style={{marginBottom:16}}>
         {[
           {icon:"💰",label:"Total Receivable",value:pkr(recv),sub:clients.filter(c=>c.balance>0).length+" clients outstanding — click to view",bars:[4200,4800,5000,5173,Math.round(recv/1000)],color:"#2563EB",bg:"linear-gradient(135deg,#EFF6FF,#DBEAFE)",border:"#BFDBFE",pg:"clients"},
           {icon:"🏦",label:"Total Payable",value:pkr(pay),sub:vendors.filter(v=>v.balance>0).length+" vendors pending — click to view",bars:[8200,9100,9800,10200,Math.round(pay/1000)],color:"#DC2626",bg:"linear-gradient(135deg,#FEF2F2,#FEE2E2)",border:"#FECACA",pg:"vendors"},
-          {icon:"📈",label:"Net Profit",value:pkr(prof),sub:(rev?((prof/rev)*100).toFixed(1):0)+"% margin · "+trips.length+" trips — click to view",bars:monthData.slice(1).map(d=>Math.round(d.prof/1000)),color:"#16A34A",bg:"linear-gradient(135deg,#F0FDF4,#DCFCE7)",border:"#BBF7D0",pg:"trips"},
+          {icon:"📈",label:dHasFilter?`Net Profit (${dPeriodLbl})`:"Net Profit",value:pkr(prof),sub:(rev?((prof/rev)*100).toFixed(1):0)+"% margin · "+fdTrips.length+" trips — click to view",bars:monthData.slice(1).map(d=>Math.round(d.prof/1000)),color:"#16A34A",bg:"linear-gradient(135deg,#F0FDF4,#DCFCE7)",border:"#BBF7D0",pg:"trips"},
           {icon:"🚛",label:"Fleet Active",value:onTrip+"/"+fleet.length,sub:fStat("Available")+" available · "+fStat("Maintenance")+" in repair — click to view",bars:[5,4,6,5,onTrip],color:"#D97706",bg:"linear-gradient(135deg,#FFFBEB,#FEF3C7)",border:"#FDE68A",pg:"fleet"},
         ].map((k,i)=>(
           <div key={i} onClick={()=>k.pg&&canAccess(userRole,k.pg)&&go(k.pg)} style={{background:k.bg,border:"1px solid "+k.border,borderRadius:13,padding:"14px 16px",cursor:(k.pg&&canAccess(userRole,k.pg))?"pointer":"default",transition:"transform .15s,box-shadow .15s"}}
@@ -2391,16 +2438,18 @@ const ExpensesPage = ({expenses,setExpenses,trips=[],clients=[],vendors=[],staff
 
   // Director / Special Fund heads — each maps to a category in expenses
   const DIR_HEADS = [
-    {id:"dir_faiz",   label:"Faiz Ahmed Faiz",    role:"Director",          color:"#4F46E5", bg:"#EFF6FF", icon:"👤"},
-    {id:"dir_awais",  label:"Muhammad Awais Ch",   role:"Director / CEO",    color:"#7C3AED", bg:"#F5F3FF", icon:"👤"},
-    {id:"dir_home",   label:"Home / Utility Bills",role:"Household Expenses", color:"#0E7490", bg:"#ECFEFF", icon:"🏠"},
-    {id:"dir_charity",label:"Charity / Zakat",     role:"Charitable Funds",  color:"#166534", bg:"#F0FDF4", icon:"🤲"},
+    {id:"dir_faiz",   label:"Faiz Ahmed Faiz",       role:"Director",            color:"#4F46E5", bg:"#EFF6FF", icon:"👤"},
+    {id:"dir_awais",  label:"Muhammad Awais Ch",      role:"Director / CEO",      color:"#7C3AED", bg:"#F5F3FF", icon:"👤"},
+    {id:"dir_home",   label:"Home / Utility Bills",   role:"Household Expenses",  color:"#0E7490", bg:"#ECFEFF", icon:"🏠"},
+    {id:"dir_charity",label:"Charity / Zakat",        role:"Charitable Funds",    color:"#166534", bg:"#F0FDF4", icon:"🤲"},
+    {id:"dir_medical",label:"Mehar Yasin Medical Camp",role:"Free Medical Camp for Poor", color:"#B91C1C", bg:"#FEF2F2", icon:"🏥"},
   ];
   const headCategory = {
     dir_faiz:    "Drawing - Faiz Ahmed Faiz",
     dir_awais:   "Drawing - Muhammad Awais Ch",
     dir_home:    "Home / Utility Bills",
     dir_charity: "Charity / Zakat",
+    dir_medical: "Mehar Yasin Medical Camp",
   };
   const [modal,sm]=useState(false);
   const [fMo,sFMo]=useState(today().slice(0,7));
@@ -2927,6 +2976,7 @@ const ExpensesPage = ({expenses,setExpenses,trips=[],clients=[],vendors=[],staff
                 <optgroup label="── Personal / Household ──">
                   <option>Home / Utility Bills</option>
                   <option>Charity / Zakat</option>
+                  <option>Mehar Yasin Medical Camp</option>
                 </optgroup>
                 <optgroup label="── Other ──">
                   <option>Other</option>
