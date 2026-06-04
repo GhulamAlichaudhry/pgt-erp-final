@@ -475,8 +475,8 @@ function computeClientBalance(client, trips, manualPayments) {
 // Compute live vendor balance = sum(vFreight + haltingCharges for billed trips) - sum(payments made)
 // Halting charges are collected from client and passed through to vendor
 function computeVendorBalance(vendor, trips, manualPayments) {
-  // Use vendor.ob if set, otherwise fall back to vendor.balance for legacy vendors created before ob field existed
-  const ob = vendor.ob || (vendor.balance && !vendor.ob ? vendor.balance : 0) || 0;
+  // Use ONLY vendor.ob explicitly — vendor.balance is dynamic and must NEVER be treated as opening balance
+  const ob = vendor.ob || 0;
   const owedFreight = trips
     .filter(t => t.broker === vendor.name && BILLED_STATUSES.includes(t.status))
     .reduce((s,t) => s + (t.vFreight||0) + (t.vendorHalting||0) + (t.vendorWeightStation||0) - (t.munshiyana||0), 0);
@@ -533,8 +533,8 @@ function buildClientLedger(client, trips, manualPayments) {
 // Build auto ledger for a vendor from trips + manual payments
 function buildVendorLedger(vendor, trips, manualPayments) {
   const entries = [];
-  // Use vendor.ob if set, otherwise fall back to vendor.balance for legacy vendors
-  const ob = vendor.ob || (vendor.balance && !vendor.ob ? vendor.balance : 0) || 0;
+  // Use ONLY vendor.ob explicitly — vendor.balance is dynamic, NEVER use as opening balance
+  const ob = vendor.ob || 0;
   let bal = ob;
   // Show opening balance row if exists
   if(ob > 0) {
@@ -2322,9 +2322,8 @@ const VendorsPage = ({vendors,setVendors,trips,toast,addOnly=false,customBanks=[
   };
   const VForm=({init,onClose,onSave})=>{
     const isE=!!init?.id;
-    // Migration fallback: if existing vendor has balance but no ob, use balance as ob
-    const startOb = init?.ob || (init?.balance && !init?.ob ? init.balance : 0) || 0;
-    const[f,sf2]=useState(init?{...init,ob:startOb}:{name:"",phone:"",bank:"",type:"broker",ob:0});
+    // OB is independent — only use what was explicitly saved as ob (NOT the dynamic balance field)
+    const[f,sf2]=useState(init?{...init,ob:init.ob||0}:{name:"",phone:"",bank:"",type:"broker",ob:0});
     return(<div className="mov"><div className="mod">
       <div className="mh"><span className="mt">{isE?"✏️ Edit Vendor":"➕ Add Vendor"}</span><MX onClick={onClose}/></div>
       <div className="mb">
@@ -2365,7 +2364,7 @@ const VendorsPage = ({vendors,setVendors,trips,toast,addOnly=false,customBanks=[
         }}>⬇ Export CSV</button>
       </div>
       <div className="ss">
-        {[["Vendors",vendors.length],["With Opening Bal.",vendors.filter(v=>((v.ob||v.balance)||0)>0).length],["Total Opening Bal.",pkr(vendors.reduce((s,v)=>s+((v.ob||v.balance)||0),0))],["Total Payable",pkr(total)]].map(([l,v],i)=>(
+        {[["Vendors",vendors.length],["With Opening Bal.",vendors.filter(v=>(v.ob||0)>0).length],["Total Opening Bal.",pkr(vendors.reduce((s,v)=>s+(v.ob||0),0))],["Total Payable",pkr(total)]].map(([l,v],i)=>(
           <div key={i} className="sp"><div className="spl">{l}</div><div className="spv" style={{color:i===2?"#B45309":i===3?"var(--rd)":undefined}}>{v}</div></div>
         ))}
       </div>
@@ -2385,7 +2384,7 @@ const VendorsPage = ({vendors,setVendors,trips,toast,addOnly=false,customBanks=[
                   <td><span style={{fontSize:10,background:"#F5F3FF",padding:"2px 7px",borderRadius:5,color:"#6D28D9",fontWeight:700}}>{v.type}</span></td>
                   <td style={{fontFamily:"monospace",fontSize:11,color:"var(--mu)"}}>{v.phone||"—"}</td>
                   <td className="c-mu">{v.bank||"—"}</td>
-                  <td style={{textAlign:"right"}}><span className="sf fw7" style={{fontSize:13,color:((v.ob||v.balance)||0)>0?"#B45309":"var(--mu)"}}>{((v.ob||v.balance)||0)===0?"—":pkr(v.ob||v.balance)}</span></td>
+                  <td style={{textAlign:"right"}}><span className="sf fw7" style={{fontSize:13,color:(v.ob||0)>0?"#B45309":"var(--mu)"}}>{(v.ob||0)===0?"—":pkr(v.ob||0)}</span></td>
                   <td style={{textAlign:"right"}}><span className="sf fw8" style={{fontSize:15,color:getBalance(v)>0?"var(--rd)":"var(--mu)"}}>{getBalance(v)===0?"—":pkr(getBalance(v))}</span></td>
                   <td><div style={{display:"flex",gap:4}}>
                     <button className="btn b-o b-xs" onClick={()=>sL(v)}>📒 Ledger</button>

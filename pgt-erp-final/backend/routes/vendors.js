@@ -48,7 +48,7 @@ router.post('/', requireRole('Operations'), async (req, res, next) => {
         bank:    b.bank    || null,
         type:    b.type    || 'broker',
         balance: parseInt(b.balance) || 0,
-        ob:      parseInt(b.ob) || parseInt(b.balance) || 0,
+        ob:      parseInt(b.ob) || 0,
       }
     });
     return res.status(201).json({ data: vendor });
