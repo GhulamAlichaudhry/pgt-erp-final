@@ -30,7 +30,7 @@ if errorlevel 1 (
 if not exist "backend\.env" (
   echo  Creating backend\.env file...
   (
-    echo DATABASE_URL="file:./prisma/dev.db"
+    echo DATABASE_URL="postgresql://pgt:pgt@localhost:5432/pgt_erp"
     echo JWT_SECRET="pgt-erp-jwt-secret-2024-change-in-prod"
     echo JWT_REFRESH_SECRET="pgt-erp-refresh-secret-2024-change-in-prod"
     echo PORT=3001

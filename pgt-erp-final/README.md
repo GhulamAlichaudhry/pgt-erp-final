@@ -10,7 +10,9 @@
 
 ### Prerequisites
 - **Node.js 18+** — Download from https://nodejs.org (choose LTS)
-- That's it! No database server needed (SQLite is built-in)
+- **PostgreSQL** — local database (schema uses `provider = "postgresql"`)
+  - Example: create user/db `pgt` / `pgt_erp`, then set `DATABASE_URL` in `backend/.env`
+  - Template: see `backend/.env.example`
 
 ### Step 1: Setup (run once)
 **Windows:**
@@ -114,15 +116,9 @@ npm run build        # Build for production
 
 When ready to go live, follow these steps:
 
-### 1. Upgrade database to PostgreSQL
+### 1. Database
 
-Edit `backend/prisma/schema.prisma`:
-```prisma
-datasource db {
-  provider = "postgresql"        // Change from "sqlite"
-  url      = env("DATABASE_URL")
-}
-```
+The Prisma schema already uses PostgreSQL. On Railway, add the PostgreSQL plugin so `DATABASE_URL` is set automatically.
 
 ### 2. Deploy to Railway
 
@@ -186,8 +182,8 @@ npx vercel --prod
 ```env
 # backend/.env
 
-# Database (SQLite for local, PostgreSQL for production)
-DATABASE_URL="file:./dev.db"
+# PostgreSQL (required — matches prisma schema provider)
+DATABASE_URL="postgresql://pgt:pgt@localhost:5432/pgt_erp"
 
 # JWT secrets (MUST be changed in production!)
 JWT_SECRET="change-this-to-a-long-random-string"

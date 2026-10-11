@@ -1,6 +1,5 @@
 // prisma/schema.prisma
-// LOCAL:      DATABASE_URL="file:./dev.db"  (SQLite, zero install)
-// PRODUCTION: DATABASE_URL="postgresql://..."  (change provider to "postgresql")
+// Requires PostgreSQL: DATABASE_URL="postgresql://user:pass@host:5432/dbname"
 
 generator client {
   provider = "prisma-client-js"

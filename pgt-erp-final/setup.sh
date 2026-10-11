@@ -26,6 +26,14 @@ if [ ! -f .env ]; then
     echo "  ✅ Created backend/.env from template"
 fi
 
+# Prisma schema requires PostgreSQL — fail early with a clear message
+if ! grep -qE '^DATABASE_URL=.*(postgresql|postgres)://' .env 2>/dev/null; then
+    echo "  ❌ DATABASE_URL in backend/.env must be a PostgreSQL URL"
+    echo "     Example: postgresql://pgt:pgt@localhost:5432/pgt_erp"
+    echo "     (Schema provider is postgresql — SQLite file: URLs will not work)"
+    exit 1
+fi
+
 echo ""
 echo "  🗄️  Setting up database..."
 npm run db:push

@@ -13,7 +13,8 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 // ── SAFE DEFAULTS ─────────────────────────────────────────────
 if (!process.env.JWT_SECRET)         process.env.JWT_SECRET         = 'pgt-erp-jwt-secret-change-in-prod';
 if (!process.env.JWT_REFRESH_SECRET) process.env.JWT_REFRESH_SECRET = 'pgt-erp-refresh-secret-change-in-prod';
-if (!process.env.DATABASE_URL)       process.env.DATABASE_URL       = 'file:./prisma/dev.db';
+// Prisma schema uses postgresql — SQLite file: URLs will fail validation
+if (!process.env.DATABASE_URL)       process.env.DATABASE_URL       = 'postgresql://pgt:pgt@localhost:5432/pgt_erp';
 
 import authRouter     from './routes/auth.js';
 import tripsRouter    from './routes/trips.js';
@@ -73,9 +74,13 @@ app.get('/health', (req, res) => {
 const distPath = join(__dirname, '../frontend/dist');
 app.use(express.static(distPath));
 app.get('*', (req, res) => {
-  if (!req.path.startsWith('/v1') && !req.path.startsWith('/health')) {
-    res.sendFile(join(distPath, 'index.html'));
+  // Unmatched API routes must 404 — never fall through without a response (hangs clients)
+  if (req.path.startsWith('/v1') || req.path.startsWith('/health')) {
+    return res.status(404).json({ error: 'Not found' });
   }
+  res.sendFile(join(distPath, 'index.html'), (err) => {
+    if (err) res.status(404).json({ error: 'Frontend not built. Run: cd frontend && npm run build' });
+  });
 });
 
 // ── ERROR HANDLER ─────────────────────────────────────────────

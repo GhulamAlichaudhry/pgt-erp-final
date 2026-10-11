@@ -46,6 +46,9 @@ router.get('/:id', async (req, res, next) => {
 router.post('/', requireRole('Operations'), async (req, res, next) => {
   try {
     const b = req.body;
+    if (!b.client || !b.broker || !b.vehicle) {
+      return res.status(400).json({ error: 'client, broker, and vehicle are required' });
+    }
     const client  = await prisma.client.findFirst({ where: { name: b.client } });
     const vendor  = await prisma.vendor.findFirst({ where: { name: b.broker } });
     let   vehicle = await prisma.fleet.findFirst({ where: { reg: b.vehicle } });
@@ -91,6 +94,9 @@ router.post('/', requireRole('Operations'), async (req, res, next) => {
 router.put('/:id', requireRole('Operations'), async (req, res, next) => {
   try {
     const id = parseInt(req.params.id); const b = req.body;
+    if (!b.client || !b.broker || !b.vehicle) {
+      return res.status(400).json({ error: 'client, broker, and vehicle are required' });
+    }
     const client  = await prisma.client.findFirst({ where: { name: b.client } });
     const vendor  = await prisma.vendor.findFirst({ where: { name: b.broker } });
     let   vehicle = await prisma.fleet.findFirst({ where: { reg: b.vehicle } });
