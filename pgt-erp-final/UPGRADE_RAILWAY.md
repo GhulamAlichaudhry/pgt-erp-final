@@ -2,6 +2,18 @@
 
 This release only **adds** columns/tables. It does **not** delete trips, clients, staff, or payments.
 
+## Railway project settings (important)
+
+GitHub repo: `GhulamAlichaudhry/pgt-erp-final`  
+App code lives under the nested folder: **`pgt-erp-final/`**  
+(e.g. `https://github.com/GhulamAlichaudhry/pgt-erp-final/tree/main/pgt-erp-final`)
+
+In Railway → service → **Settings**:
+- **Source repo:** `GhulamAlichaudhry/pgt-erp-final`
+- **Branch:** `main`
+- **Root Directory:** `pgt-erp-final` ← required (so `package.json` / `railway.json` are found)
+- Keep the same `DATABASE_URL` (do not create a new DB)
+
 ## Never do
 - Settings → Danger Zone → **Full Application Reset**
 - Drop / recreate the Railway Postgres database
