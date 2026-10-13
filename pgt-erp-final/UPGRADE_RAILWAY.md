@@ -12,19 +12,15 @@ This release only **adds** columns/tables. It does **not** delete trips, clients
 1. **Backup** (old app still running): Settings → Backup → download JSON + Excel.  
    Optional: `pg_dump $DATABASE_URL > backup_before_upgrade.sql`
 
-2. **Deploy** this `main` branch to Railway (same project, same `DATABASE_URL`).
+2. **Deploy** this `main` branch to Railway (same project, same `DATABASE_URL`).  
+   Railway start command runs `npx prisma db push` then `node server.js` — **no seed wipe**.
 
-3. **Schema sync** (non-destructive) after deploy / as release command:
-
-```bash
-cd backend && npx prisma db push && npx prisma generate
-```
-
-Adds only:
+3. **Schema sync** happens automatically on start (`db push`). It only adds:
 - `trips.driverId`, `trips.driverName` (nullable)
 - table `payroll_lines`
 
-4. **Optional:** Login as Super Admin → Settings → Danger Zone → **Recompute All Profits & Balances**
+4. **Optional:** Login as Super Admin → Settings → Danger Zone → **Recompute All Profits & Balances**  
+   (Do **not** use Full Application Reset.)
 
 5. **Check:** Log Book, Clients, Vendors, Staff Emp IDs still present.
 
