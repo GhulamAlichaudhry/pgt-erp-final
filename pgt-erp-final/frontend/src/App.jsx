@@ -1369,7 +1369,7 @@ const Sparkline = ({data, color="#1B2A4A", h=28}) => {
 };
 
 // ─── PAGES ───────────────────────────────────────────────
-const Dashboard = ({trips,clients,vendors,fleet,go,userRole="Super Admin"}) => {
+const Dashboard = ({trips,clients,vendors,fleet,expenses=[],go,userRole="Super Admin"}) => {
   // ── Period filter (Month / Year / Date range) ──
   const [dMo,setDMo]   = useState('');  // YYYY-MM
   const [dYr,setDYr]   = useState('');  // YYYY
@@ -1400,18 +1400,32 @@ const Dashboard = ({trips,clients,vendors,fleet,go,userRole="Super Admin"}) => {
   const onTrip=fleet.filter(f=>f.status==="On Trip").length;
   const fStat=s=>fleet.filter(f=>f.status===s).length;
 
-  const monthData=[
-    {m:"Aug",rev:5200000,cost:3900000,prof:1300000,exp:180000},
-    {m:"Sep",rev:6100000,cost:4500000,prof:1600000,exp:210000},
-    {m:"Oct",rev:6800000,cost:4600000,prof:2200000,exp:195000},
-    {m:"Nov",rev:7200000,cost:4900000,prof:2300000,exp:225000},
-    {m:"Dec",rev:8100000,cost:5300000,prof:2800000,exp:310000},
-    {m:"Jan",rev,cost:vPay+mu+ls,prof,exp:76990},
-  ];
+  // Latest 3 calendar months ending this month (e.g. Oct 2026 → Aug, Sep, Oct 2026)
+  const MN_SHORT = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  const fmtAmt = (v) => {
+    const n = Number(v)||0;
+    if (Math.abs(n) >= 1e6) return (n/1e6).toFixed(1)+"M";
+    if (Math.abs(n) >= 1e3) return (n/1e3).toFixed(0)+"K";
+    return String(Math.round(n));
+  };
+  const nowRef = new Date();
+  const monthData = [2,1,0].map(offset => {
+    const d = new Date(nowRef.getFullYear(), nowRef.getMonth() - offset, 1);
+    const key = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;
+    const mt = trips.filter(t => (t.date||'').slice(0,7) === key);
+    const mRev  = mt.reduce((s,t)=>s+(t.cFreight||0),0);
+    const mCost = mt.reduce((s,t)=>s+(t.vFreight||0)+(t.vendorHalting||0)+(t.vendorWeightStation||0),0);
+    const mProf = mt.reduce((s,t)=>s+(t.profit||0),0);
+    const mExp  = (expenses||[])
+      .filter(e => (e.date||'').slice(0,7) === key && e.type === 'out')
+      .reduce((s,e)=>s+(e.amt||0),0);
+    return { m: MN_SHORT[d.getMonth()], key, yr: d.getFullYear(), rev: mRev, cost: mCost, prof: mProf, exp: mExp };
+  });
+  const trendLbl = `${monthData[0].m} ${monthData[0].yr} — ${monthData[monthData.length-1].m} ${monthData[monthData.length-1].yr}`;
 
   const topC=Object.entries(fdTrips.reduce((a,t)=>{a[t.client]=(a[t.client]||0)+t.cFreight;return a},{})).sort((a,b)=>b[1]-a[1]).slice(0,5);
   const CLR=["#1B2A4A","#3B82F6","#16A34A","#8B5CF6","#F59E0B"];
-  const mx2=Math.max(...monthData.map(d=>Math.max(d.prof,d.exp)))*1.1||1;
+  const mx2=Math.max(...monthData.map(d=>Math.max(d.prof,d.exp)),1)*1.1;
 
   // Mini sparkbars for KPI cards
   const Bars=({data,color})=>{
@@ -1501,7 +1515,7 @@ const Dashboard = ({trips,clients,vendors,fleet,go,userRole="Super Admin"}) => {
           <div style={{background:"linear-gradient(135deg,#1B2A4A,#243558)",padding:"13px 18px",display:"flex",justifyContent:"space-between",alignItems:"center"}}>
             <div>
               <div style={{fontFamily:"'Sora',sans-serif",fontWeight:800,color:"#fff",fontSize:13}}>Revenue, Cost &amp; Profit Trend</div>
-              <div style={{fontSize:10,color:"#ffffff60",marginTop:1}}>Aug 2025 — Jan 2026</div>
+              <div style={{fontSize:10,color:"#ffffff60",marginTop:1}}>{trendLbl} · last 3 months</div>
             </div>
             <div style={{display:"flex",gap:12}}>
               {[["Revenue","#60A5FA"],["Cost","#FBBF24"],["Profit","#4ADE80"]].map(([l,c])=>(
@@ -1539,7 +1553,7 @@ const Dashboard = ({trips,clients,vendors,fleet,go,userRole="Super Admin"}) => {
                     const isLast=j===monthData.length-1;
                     return <g key={j}>
                       <circle cx={cx(j)} cy={cy(d[k])} r={isLast?5:3} fill={colors[i]} stroke="#fff" strokeWidth="2"/>
-                      {isLast&&<text x={cx(j)} y={cy(d[k])-9} textAnchor="middle" fontSize="8.5" fill={colors[i]} fontWeight="800">{d[k]>=1e6?(d[k]/1e6).toFixed(1)+"M":(d[k]/1e3).toFixed(0)+"K"}</text>}
+                      {isLast&&<text x={cx(j)} y={cy(d[k])-9} textAnchor="middle" fontSize="8.5" fill={colors[i]} fontWeight="800">{fmtAmt(d[k])}</text>}
                     </g>;
                   })}
                 </g>;
@@ -1547,12 +1561,12 @@ const Dashboard = ({trips,clients,vendors,fleet,go,userRole="Super Admin"}) => {
               {monthData.map((d,i)=><text key={i} x={cx(i)} y={H+18} textAnchor="middle" fontSize="10" fill="#64748B" fontWeight="600">{d.m}</text>)}
             </svg>
           </div>
-          <div style={{display:"grid",gridTemplateColumns:"repeat(6,1fr)",borderTop:"1px solid var(--bd)"}} className="resp-6col">
+          <div style={{display:"grid",gridTemplateColumns:`repeat(${monthData.length},1fr)`,borderTop:"1px solid var(--bd)"}}>
             {monthData.map((d,i)=>(
-              <div key={i} style={{textAlign:"center",padding:"8px 4px",borderRight:i<5?"1px solid var(--bd)":undefined,background:i===5?"#F8FAFC":"transparent"}}>
-                <div style={{fontSize:10,color:"var(--mu)",fontWeight:700}}>{d.m}</div>
-                <div style={{fontFamily:"'Sora',sans-serif",fontSize:11,fontWeight:800,color:"var(--nv)",marginTop:1}}>{(d.rev/1e6).toFixed(1)}M</div>
-                <div style={{fontSize:10,color:"var(--gn)",fontWeight:700}}>{(d.prof/1e3).toFixed(0)}K</div>
+              <div key={i} style={{textAlign:"center",padding:"8px 4px",borderRight:i<monthData.length-1?"1px solid var(--bd)":undefined,background:i===monthData.length-1?"#F8FAFC":"transparent"}}>
+                <div style={{fontSize:10,color:"var(--mu)",fontWeight:700}}>{d.m} {String(d.yr).slice(2)}</div>
+                <div style={{fontFamily:"'Sora',sans-serif",fontSize:11,fontWeight:800,color:"var(--nv)",marginTop:1}}>{fmtAmt(d.rev)}</div>
+                <div style={{fontSize:10,color:"var(--gn)",fontWeight:700}}>{fmtAmt(d.prof)}</div>
               </div>
             ))}
           </div>
@@ -1703,7 +1717,7 @@ const Dashboard = ({trips,clients,vendors,fleet,go,userRole="Super Admin"}) => {
         <div style={{background:"linear-gradient(135deg,#0f2744,#1B2A4A)",padding:"13px 18px",display:"flex",justifyContent:"space-between",alignItems:"center"}}>
           <div>
             <div style={{fontFamily:"'Sora',sans-serif",fontWeight:800,color:"#fff",fontSize:13}}>Monthly Profit &amp; Expense Analysis</div>
-            <div style={{fontSize:10,color:"#ffffff50",marginTop:1}}>Aug 2025 — Jan 2026</div>
+            <div style={{fontSize:10,color:"#ffffff50",marginTop:1}}>{trendLbl} · last 3 months</div>
           </div>
           <div style={{display:"flex",gap:13}}>
             {[["Net Profit","#4ADE80"],["Office Exp.","#FCD34D"]].map(([l,c])=>(
@@ -1720,7 +1734,7 @@ const Dashboard = ({trips,clients,vendors,fleet,go,userRole="Super Admin"}) => {
               const isLast=i===monthData.length-1;
               return (
                 <div key={i} style={{flex:1,display:"flex",flexDirection:"column",alignItems:"center"}}>
-                  {isLast?<div style={{fontSize:9,fontWeight:800,color:"#16A34A",marginBottom:2}}>{(d.prof/1e3).toFixed(0)}K</div>:<div style={{height:14}}/>}
+                  {isLast?<div style={{fontSize:9,fontWeight:800,color:"#16A34A",marginBottom:2}}>{fmtAmt(d.prof)}</div>:<div style={{height:14}}/>}
                   <div style={{display:"flex",alignItems:"flex-end",gap:3,width:"100%",justifyContent:"center"}}>
                     <div style={{width:"44%",height:Math.max((d.prof/mx2)*110,4)+"px",background:isLast?"linear-gradient(180deg,#4ADE80,#16A34A)":"#86EFAC66",borderRadius:"4px 4px 0 0"}} title={d.m+" Profit: "+pkr(d.prof)}/>
                     <div style={{width:"44%",height:Math.max((d.exp/mx2)*110,4)+"px",background:isLast?"linear-gradient(180deg,#FCD34D,#F59E0B)":"#FDE68A66",borderRadius:"4px 4px 0 0"}} title={d.m+" Exp: "+pkr(d.exp)}/>
@@ -4955,7 +4969,7 @@ export default function App() {
                 </button>
               </div>
             ) : (<>
-            {page==="dashboard"&&<Dashboard trips={trips} clients={clients} vendors={vendors} fleet={fleet} go={sp} userRole={user.role}/>}
+            {page==="dashboard"&&<Dashboard trips={trips} clients={clients} vendors={vendors} fleet={fleet} expenses={expenses} go={sp} userRole={user.role}/>}
             {page==="trips"&&<TripsPage trips={trips} setTrips={st} clients={clients} setClients={sc} vendors={vendors} setVendors={sv} fleet={fleet} staff={staff} toast={toast} customVtypes={customVtypes} setCVT={sCVT} customProducts={customProducts} setCPR={sCPR} customDests={customDests} setCDST={sCDST} addOnly={isAddOnly(user.role)}/>}
             {page==="fleet"&&<FleetPage fleet={fleet} setFleet={sf} trips={trips} toast={toast} addOnly={isAddOnly(user.role)}/>}
             {page==="clients"&&<ClientsPage clients={clients} setClients={sc} trips={trips} toast={toast} addOnly={isPageAddOnly(user.role,"clients")} customBanks={customBanks} setCustomBanks={setCustomBanks}/>}
