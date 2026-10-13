@@ -2,6 +2,7 @@
 import { Router } from 'express';
 import { prisma }  from '../server.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
+import { writeAudit } from '../lib/audit.js';
 
 const router = Router();
 router.use(authenticate);
@@ -18,23 +19,75 @@ router.get('/advances', async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
-// POST /v1/staff/advances
+// POST /v1/staff/advances — also posts to cash flow
 router.post('/advances', requireRole('Accounts Manager'), async (req, res, next) => {
   try {
     const { staffId, date, amount, note, type } = req.body;
     if (!staffId || !amount) return res.status(400).json({ error: 'staffId and amount required' });
+    const amt = Math.abs(parseInt(amount));
+    if (!amt) return res.status(400).json({ error: 'amount must be a positive number' });
+    const advanceType = type || 'advance';
 
-    const record = await prisma.staffAdvance.create({
-      data: { staffId, date: date || new Date().toISOString().slice(0,10), amount: parseInt(amount), note: note||'', type: type||'advance', createdBy: req.user?.id||null }
+    const staff = await prisma.staff.findUnique({ where: { id: staffId } });
+    if (!staff) return res.status(404).json({ error: 'Staff not found' });
+
+    const record = await prisma.$transaction(async (tx) => {
+      const rec = await tx.staffAdvance.create({
+        data: {
+          staffId,
+          date: date || new Date().toISOString().slice(0, 10),
+          amount: amt,
+          note: note || '',
+          type: advanceType,
+          createdBy: req.user?.id || null,
+        },
+      });
+
+      const delta = advanceType === 'repayment' ? -amt : amt;
+      const newBalance = Math.max(0, (staff.advance || 0) + delta);
+      await tx.staff.update({ where: { id: staffId }, data: { advance: newBalance } });
+
+      // Cash flow link
+      const last = await tx.expense.findFirst({
+        where: { office: 'SWL' },
+        orderBy: [{ date: 'desc' }, { id: 'desc' }],
+      });
+      const prevBal = last?.balance || 0;
+      if (advanceType === 'advance') {
+        await tx.expense.create({
+          data: {
+            date: rec.date,
+            cat: 'Staff Advances',
+            desc: `Advance to ${staff.name} (${staff.id})${note ? ' — ' + note : ''}`,
+            amt,
+            type: 'out',
+            office: 'SWL',
+            balance: prevBal - amt,
+            createdById: req.user?.id || null,
+          },
+        });
+      } else if (advanceType === 'repayment') {
+        await tx.expense.create({
+          data: {
+            date: rec.date,
+            cat: 'Staff Advances',
+            desc: `Advance repayment from ${staff.name} (${staff.id})${note ? ' — ' + note : ''}`,
+            amt,
+            type: 'in',
+            office: 'SWL',
+            balance: prevBal + amt,
+            createdById: req.user?.id || null,
+          },
+        });
+      }
+
+      return rec;
     });
 
-    // Update running advance balance on staff record
-    const staff = await prisma.staff.findUnique({ where: { id: staffId } });
-    if (staff) {
-      const delta = (type === 'repayment') ? -Math.abs(parseInt(amount)) : Math.abs(parseInt(amount));
-      const newBalance = Math.max(0, (staff.advance || 0) + delta);
-      await prisma.staff.update({ where: { id: staffId }, data: { advance: newBalance } });
-    }
+    await writeAudit(prisma, {
+      table: 'staff_advances', recordId: record.id, action: 'create',
+      newValues: record, userId: req.user?.id,
+    });
 
     return res.status(201).json({ data: record });
   } catch (e) { next(e); }
@@ -45,7 +98,6 @@ router.delete('/advances/:id', requireRole('Accounts Manager'), async (req, res,
   try {
     const rec = await prisma.staffAdvance.findUnique({ where: { id: parseInt(req.params.id) } });
     if (!rec) return res.status(404).json({ error: 'Not found' });
-    // Reverse the balance effect
     const staff = await prisma.staff.findUnique({ where: { id: rec.staffId } });
     if (staff) {
       const delta = (rec.type === 'repayment') ? Math.abs(rec.amount) : -Math.abs(rec.amount);
@@ -53,6 +105,10 @@ router.delete('/advances/:id', requireRole('Accounts Manager'), async (req, res,
       await prisma.staff.update({ where: { id: rec.staffId }, data: { advance: newBalance } });
     }
     await prisma.staffAdvance.delete({ where: { id: parseInt(req.params.id) } });
+    await writeAudit(prisma, {
+      table: 'staff_advances', recordId: rec.id, action: 'delete',
+      oldValues: rec, userId: req.user?.id,
+    });
     return res.json({ message: 'Advance record deleted' });
   } catch (e) { next(e); }
 });

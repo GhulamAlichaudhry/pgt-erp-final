@@ -2,6 +2,8 @@
 import { Router } from 'express';
 import { prisma }  from '../server.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
+import { nextEmployeeId } from '../lib/staffId.js';
+import { writeAudit } from '../lib/audit.js';
 
 const router = Router();
 router.use(authenticate);
@@ -71,14 +73,16 @@ router.get('/staff', requireRole('Accounts Manager'), async (req, res, next) => 
   } catch (e) { next(e); }
 });
 
-// POST /v1/staff
+// POST /v1/staff — Emp ID always allocated server-side (EMP001…)
 router.post('/staff', requireRole('Super Admin'), async (req, res, next) => {
   try {
     const b = req.body;
+    if (!b.name?.trim()) return res.status(400).json({ error: 'Name required' });
+    const id = await nextEmployeeId(prisma);
     const staff = await prisma.staff.create({
       data: {
-        id:        b.id,
-        name:      b.name,
+        id,
+        name:      b.name.trim(),
         pos:       b.pos     || null,
         dept:      b.dept    || 'Operations',
         phone:     b.phone   || null,
@@ -90,6 +94,10 @@ router.post('/staff', requireRole('Super Admin'), async (req, res, next) => {
         bank:      b.bank    || null,
         acc:       b.acc     || null,
       }
+    });
+    await writeAudit(prisma, {
+      table: 'staff', recordId: staff.id, action: 'create',
+      newValues: staff, userId: req.user?.id,
     });
     return res.status(201).json({ data: staff });
   } catch (e) { next(e); }
@@ -158,22 +166,121 @@ router.get('/payroll/history', requireRole('Accounts Manager'), async (req, res,
 });
 
 // POST /v1/payroll/process
+// Settles each Active staff: net = salary − otherDeduction − advanceDeducted
+// Clears staff.advance by the amount deducted, writes PayrollLine slips,
+// and posts one Salaries expense to cash flow.
 router.post('/payroll/process', requireRole('Super Admin'), async (req, res, next) => {
   try {
     const b = req.body;
-    const run = await prisma.payrollRun.create({
-      data: {
-        month:    b.month,
-        date:     b.date  || new Date().toISOString().slice(0,10),
-        gross:    parseInt(b.gross)    || 0,
-        advances: parseInt(b.advances) || 0,
-        net:      parseInt(b.net)      || 0,
-        paid:     parseInt(b.paid)     || 0,
-        status:   'Paid',
-        processedById: req.user.id,
-      }
+    const month = b.month || new Date().toLocaleString('en', { month: 'long', year: 'numeric' });
+    const date  = b.date  || new Date().toISOString().slice(0, 10);
+
+    const active = await prisma.staff.findMany({
+      where: { status: 'Active' },
+      orderBy: { id: 'asc' },
     });
+
+    const lines = active.map(e => {
+      const gross = e.salary || 0;
+      const other = e.deduction || 0;
+      const advBal = e.advance || 0;
+      // Deduct outstanding advance up to remaining pay after other deductions
+      const maxAdv = Math.max(0, gross - other);
+      const advanceDeducted = Math.min(advBal, maxAdv);
+      const net = Math.max(0, gross - other - advanceDeducted);
+      return {
+        staffId: e.id,
+        staffName: e.name,
+        position: e.pos || null,
+        gross,
+        advanceDeducted,
+        otherDeduction: other,
+        net,
+        bank: e.bank || null,
+        acc: e.acc || null,
+        _prevAdvance: advBal,
+      };
+    });
+
+    const gross = lines.reduce((s, l) => s + l.gross, 0);
+    const advances = lines.reduce((s, l) => s + l.advanceDeducted, 0);
+    const otherTot = lines.reduce((s, l) => s + l.otherDeduction, 0);
+    const net = lines.reduce((s, l) => s + l.net, 0);
+
+    const run = await prisma.$transaction(async (tx) => {
+      const created = await tx.payrollRun.create({
+        data: {
+          month, date, gross, advances, net, paid: net, status: 'Paid',
+          processedById: req.user.id,
+          lines: {
+            create: lines.map(({ _prevAdvance, ...l }) => l),
+          },
+        },
+        include: { lines: true },
+      });
+
+      // Clear deducted advances on each staff row
+      for (const line of lines) {
+        if (line.advanceDeducted > 0) {
+          await tx.staff.update({
+            where: { id: line.staffId },
+            data: { advance: Math.max(0, line._prevAdvance - line.advanceDeducted) },
+          });
+          await tx.staffAdvance.create({
+            data: {
+              staffId: line.staffId,
+              date,
+              amount: line.advanceDeducted,
+              note: `Payroll deduction — ${month}`,
+              type: 'repayment',
+              createdBy: req.user.id,
+            },
+          });
+        }
+      }
+
+      // Cash-flow: salaries outflow
+      if (net > 0) {
+        const last = await tx.expense.findFirst({
+          where: { office: 'SWL' },
+          orderBy: [{ date: 'desc' }, { id: 'desc' }],
+        });
+        const prevBal = last?.balance || 0;
+        await tx.expense.create({
+          data: {
+            date,
+            cat: 'Salaries',
+            desc: `Payroll ${month} — ${lines.length} staff`,
+            amt: net,
+            type: 'out',
+            office: 'SWL',
+            balance: prevBal - net,
+            createdById: req.user.id,
+          },
+        });
+      }
+
+      return created;
+    });
+
+    await writeAudit(prisma, {
+      table: 'payroll_runs', recordId: run.id, action: 'process',
+      newValues: { month, gross, advances, otherTot, net, staffCount: lines.length },
+      userId: req.user?.id,
+    });
+
     return res.status(201).json({ data: run });
+  } catch (e) { next(e); }
+});
+
+// GET /v1/payroll/:id/lines — payslip lines for a processed run
+router.get('/payroll/:id/lines', requireRole('Accounts Manager'), async (req, res, next) => {
+  try {
+    const lines = await prisma.payrollLine.findMany({
+      where: { payrollRunId: parseInt(req.params.id) },
+      orderBy: { staffId: 'asc' },
+    });
+    return res.json({ data: lines });
   } catch (e) { next(e); }
 });
 

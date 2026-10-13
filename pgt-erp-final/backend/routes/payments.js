@@ -1,7 +1,9 @@
-// routes/payments.js — Client & Vendor payment CRUD with edit support
+// routes/payments.js — Client & Vendor payment CRUD with ledger + balance sync
 import { Router } from 'express';
 import { prisma }  from '../server.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
+import { syncClientBalance, syncVendorBalance } from '../lib/syncBalances.js';
+import { writeAudit } from '../lib/audit.js';
 
 const router = Router();
 router.use(authenticate);
@@ -30,28 +32,65 @@ router.get('/banks', async (req, res, next) => {
   } catch(e) { next(e); }
 });
 
-// POST /v1/payments — record a new payment (Operations and above)
+// POST /v1/payments — record a new payment + ledger entry + sync stored balance
 router.post('/', requireRole('Operations'), async (req, res, next) => {
   try {
     const b = req.body;
-    const payment = await prisma.payment.create({
-      data: {
-        partyType:   b.partyType,
-        clientId:    b.clientId  ? parseInt(b.clientId)  : null,
-        vendorId:    b.vendorId  ? parseInt(b.vendorId)  : null,
-        date:        b.date,
-        amount:      parseInt(b.amount),
-        bank:        b.bank   || '',
-        method:      b.method || 'Online Transfer',
-        ref:         b.ref    || null,
-        createdById: req.user?.id || null,
-      }
+    const amount = parseInt(b.amount);
+    if (!amount || amount <= 0) return res.status(400).json({ error: 'amount must be a positive number' });
+    if (!b.partyType || !['client', 'vendor'].includes(b.partyType)) {
+      return res.status(400).json({ error: 'partyType must be client or vendor' });
+    }
+    const clientId = b.clientId ? parseInt(b.clientId) : null;
+    const vendorId = b.vendorId ? parseInt(b.vendorId) : null;
+    if (b.partyType === 'client' && !clientId) return res.status(400).json({ error: 'clientId required' });
+    if (b.partyType === 'vendor' && !vendorId) return res.status(400).json({ error: 'vendorId required' });
+
+    const payment = await prisma.$transaction(async (tx) => {
+      const p = await tx.payment.create({
+        data: {
+          partyType:   b.partyType,
+          clientId,
+          vendorId,
+          date:        b.date,
+          amount,
+          bank:        b.bank   || '',
+          method:      b.method || 'Online Transfer',
+          ref:         b.ref    || null,
+          createdById: req.user?.id || null,
+        }
+      });
+
+      await tx.ledgerEntry.create({
+        data: {
+          partyType: b.partyType,
+          clientId,
+          vendorId,
+          entryDate: b.date || new Date().toISOString().slice(0, 10),
+          voucherNo: b.ref || `PAY-${p.id.slice(-6)}`,
+          description: `Payment ${b.method || 'Online Transfer'}${b.bank ? ' · ' + b.bank : ''}`,
+          debit: 0,
+          credit: amount,
+          runningBalance: 0,
+        }
+      });
+
+      return p;
     });
+
+    if (clientId) await syncClientBalance(prisma, clientId);
+    if (vendorId) await syncVendorBalance(prisma, vendorId);
+
+    await writeAudit(prisma, {
+      table: 'payments', recordId: payment.id, action: 'create',
+      newValues: payment, userId: req.user?.id,
+    });
+
     return res.status(201).json({ data: payment });
   } catch(e) { next(e); }
 });
 
-// PUT /v1/payments/:id — edit a payment (audit trail)
+// PUT /v1/payments/:id — edit a payment (audit trail) + re-sync balance
 router.put('/:id', requireRole('Accounts Manager'), async (req, res, next) => {
   try {
     const { id } = req.params;
@@ -59,11 +98,14 @@ router.put('/:id', requireRole('Accounts Manager'), async (req, res, next) => {
     const existing = await prisma.payment.findUnique({ where: { id } });
     if (!existing) return res.status(404).json({ error: 'Payment not found' });
 
+    const newAmount = b.amount !== undefined ? parseInt(b.amount) : existing.amount;
+    if (!newAmount || newAmount <= 0) return res.status(400).json({ error: 'amount must be a positive number' });
+
     const payment = await prisma.payment.update({
       where: { id },
       data: {
         date:      b.date    || existing.date,
-        amount:    parseInt(b.amount)  || existing.amount,
+        amount:    newAmount,
         bank:      b.bank    ?? existing.bank,
         method:    b.method  ?? existing.method,
         ref:       b.ref     ?? existing.ref,
@@ -73,6 +115,15 @@ router.put('/:id', requireRole('Accounts Manager'), async (req, res, next) => {
         editedBy:  req.user?.name || req.user?.email || 'user',
       }
     });
+
+    if (payment.clientId) await syncClientBalance(prisma, payment.clientId);
+    if (payment.vendorId) await syncVendorBalance(prisma, payment.vendorId);
+
+    await writeAudit(prisma, {
+      table: 'payments', recordId: id, action: 'update',
+      oldValues: existing, newValues: payment, userId: req.user?.id,
+    });
+
     return res.json({ data: payment });
   } catch(e) { next(e); }
 });

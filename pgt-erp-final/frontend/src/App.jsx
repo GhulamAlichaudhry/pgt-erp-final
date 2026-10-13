@@ -550,7 +550,7 @@ function buildVendorLedger(vendor, trips, manualPayments) {
 // Freight modes: lumpSum (direct Rs amount) | perTon (weight × rate)
 // Profit = cFreight - vFreight + munshiyana - localShift
 // Halting charges: recorded but NOT deducted from PGT profit (paid by vehicle owner)
-const TripModal = ({init,clients,vendors,fleet,customVtypes,setCVT,customProducts,setCPR,customDests,setCDST,onClose,onSave}) => {
+const TripModal = ({init,clients,vendors,fleet,staff=[],customVtypes,setCVT,customProducts,setCPR,customDests,setCDST,onClose,onSave}) => {
   const isEdit = !!init?.id;
   const VTYPES   = [...BASE_VTYPES,  ...(customVtypes ||[]).map(x=>x.value)];
   const PRODUCTS = [...BASE_PRODUCTS,...(customProducts||[]).map(x=>x.value)];
@@ -567,10 +567,12 @@ const TripModal = ({init,clients,vendors,fleet,customVtypes,setCVT,customProduct
     vFreightMode:"lumpSum", vRate:"", vFreight:"",
     munshiyana:"0", localShift:"0", clientHalting:"0", vendorHalting:"0",
     weightStationCharges:"0", vendorWeightStation:"0",
+    driverId:"", driverName:"",
     isGSTInvoice:false, gstPct:"16", gstDeduct20:false,
     gstAmount:0, incomeTax:0, invoiceTotal:0,
     profit:"", status:"Booked"
   };
+  const drivers = (staff||[]).filter(e => e.status === "Active");
   const [f,sf] = useState(init ? {
     ...blank, ...init,
     weight: init.weight||"",
@@ -741,6 +743,16 @@ const TripModal = ({init,clients,vendors,fleet,customVtypes,setCVT,customProduct
             <div className="fgp"><label className="flab">Vehicle # *</label>
               <input className="fc" list="vlist" placeholder="JW-6444" value={f.vehicle} onChange={e=>upd("vehicle",e.target.value)}/>
               <datalist id="vlist">{fleet.map(v=><option key={v.id} value={v.reg}/>)}</datalist>
+            </div>
+            <div className="fgp"><label className="flab">Driver (Staff)</label>
+              <select className="fc" value={f.driverId||""} onChange={e=>{
+                const id=e.target.value;
+                const d=drivers.find(x=>x.id===id);
+                sf(p=>({...p, driverId:id, driverName:d?d.name:""}));
+              }}>
+                <option value="">— Unassigned —</option>
+                {drivers.map(d=><option key={d.id} value={d.id}>{d.id} · {d.name}{d.pos?` (${d.pos})`:""}</option>)}
+              </select>
             </div>
             <div className="fgp"><label className="flab">Vehicle Type</label>
               <div style={{display:"flex",gap:5}}>
@@ -1021,6 +1033,8 @@ const TripModal = ({init,clients,vendors,fleet,customVtypes,setCVT,customProduct
             weightStationCharges:wsc,
             vendorWeightStation:vwsc,
             province:f.province||"Punjab",
+            driverId:f.driverId||null,
+            driverName:f.driverName||null,
             isGSTInvoice:f.isGSTInvoice||false,
             gstPct:f.gstPct||"16",
             gstDeduct20:f.gstDeduct20||false,
@@ -1748,7 +1762,7 @@ const Dashboard = ({trips,clients,vendors,fleet,go,userRole="Super Admin"}) => {
 };
 
 
-const TripsPage = ({trips,setTrips,clients,setClients,vendors,setVendors,fleet,toast,customVtypes,setCVT,customProducts,setCPR,customDests,setCDST,addOnly=false}) => {
+const TripsPage = ({trips,setTrips,clients,setClients,vendors,setVendors,fleet,staff=[],toast,customVtypes,setCVT,customProducts,setCPR,customDests,setCDST,addOnly=false}) => {
   const [q,sq]=useState(""); const [fCl,sCl]=useState(""); const [fSt,sSt]=useState(""); const [fMo,sFMo]=useState(""); const [fYr,sFYr]=useState(""); const [fFrom,sFFrom]=useState(""); const [fTo,sFTo]=useState("");
   const [fProv,sFProv]=useState("");
   const [modal,sm]=useState(null); const [edit,se]=useState(null); const [del,sd]=useState(null);
@@ -1899,7 +1913,7 @@ const TripsPage = ({trips,setTrips,clients,setClients,vendors,setVendors,fleet,t
           <span>Profit: <strong className="c-gn">{pkr(totP)}</strong></span>
         </div>}
       </div>
-      {modal==="form"&&<TripModal init={edit} clients={clients} vendors={vendors} fleet={fleet} customVtypes={customVtypes} setCVT={setCVT} customProducts={customProducts} setCPR={setCPR} customDests={customDests} setCDST={setCDST} onClose={()=>{sm(null);se(null);}} onSave={async t=>{try{
+      {modal==="form"&&<TripModal init={edit} clients={clients} vendors={vendors} fleet={fleet} staff={staff} customVtypes={customVtypes} setCVT={setCVT} customProducts={customProducts} setCPR={setCPR} customDests={customDests} setCDST={setCDST} onClose={()=>{sm(null);se(null);}} onSave={async t=>{try{
         let updatedTrips;
         if(edit){
           const r=await API.updateTrip(t.id,t);
@@ -3015,13 +3029,17 @@ const StaffPage = ({staff,setStaff:ss,payroll,setPayroll,toast,addOnly=false,use
   const list=staff.filter(e=>(e.name+e.pos+e.id).toLowerCase().includes(q.toLowerCase()));
 
   const StaffForm=({init,onClose,onSave})=>{
-    const isE=!!init; const nxt=`EMP${String(staff.length+1).padStart(3,"0")}`;
-    const[f,sf2]=useState(init||{id:nxt,name:"",pos:"",dept:"Operations",phone:"",salary:0,advance:0,deduction:0,status:"Active",joinDate:today(),bank:"",acc:""});
+    const isE=!!init;
+    // Emp ID is allocated by the server on create (max EMP### + 1) — never use length+1
+    const[f,sf2]=useState(init||{id:"(auto)",name:"",pos:"",dept:"Operations",phone:"",salary:0,advance:0,deduction:0,status:"Active",joinDate:today(),bank:"",acc:""});
     return(<div className="mov"><div className="mod">
       <div className="mh"><span className="mt">{isE?"✏️ Edit Staff Member":"👤 Add Staff Member"}</span><MX onClick={onClose}/></div>
       <div className="mb">
         <div className="fg fg3 mb14">
-          <div className="fgp"><label className="flab">Employee ID</label><input className="fc" value={f.id} readOnly style={{background:"var(--bg)"}} onChange={e=>sf2(p=>({...p,id:e.target.value}))}/></div>
+          <div className="fgp"><label className="flab">Employee ID</label>
+            <input className="fc" value={isE?f.id:"Auto (EMP001…)"} readOnly style={{background:"var(--bg)",color:"var(--mu)"}}/>
+            {!isE&&<div style={{fontSize:9,color:"var(--mu)",marginTop:3}}>Assigned automatically when you save — safe after deletes / 20+ staff</div>}
+          </div>
           <div className="fgp" style={{gridColumn:"span 2"}}><label className="flab">Full Name *</label><input className="fc" placeholder="Muhammad Ali" value={f.name} onChange={e=>sf2(p=>({...p,name:e.target.value}))}/></div>
         </div>
         <div className="fg fg3 mb14">
@@ -3098,39 +3116,50 @@ const StaffPage = ({staff,setStaff:ss,payroll,setPayroll,toast,addOnly=false,use
 
   const ProcessPayroll=({onClose})=>{
     const month=new Date().toLocaleString("en",{month:"long",year:"numeric"});
-    const rows=staff.filter(e=>e.status==="Active");
-    const gross=rows.reduce((s,e)=>s+e.salary,0);
-    const ded=rows.reduce((s,e)=>s+e.deduction,0);
-    const net=gross-ded;
+    const rows=staff.filter(e=>e.status==="Active").map(e=>{
+      const gross=e.salary||0;
+      const other=e.deduction||0;
+      const advBal=e.advance||0;
+      const maxAdv=Math.max(0,gross-other);
+      const advanceDeducted=Math.min(advBal,maxAdv);
+      const netPay=Math.max(0,gross-other-advanceDeducted);
+      return {...e,gross,other,advanceDeducted,netPay};
+    });
+    const gross=rows.reduce((s,e)=>s+e.gross,0);
+    const advTot=rows.reduce((s,e)=>s+e.advanceDeducted,0);
+    const otherTot=rows.reduce((s,e)=>s+e.other,0);
+    const net=rows.reduce((s,e)=>s+e.netPay,0);
     return(<div className="mov"><div className="mod mod-lg">
       <div className="mh"><span className="mt">⚙️ Process Payroll — {month}</span><MX onClick={onClose}/></div>
       <div className="mb">
         <div className="ss mb14">
-          {[["Staff",""+rows.length],["Gross Payroll",pkr(gross),"var(--nv)"],["Deductions",pkr(ded),"var(--rd)"],["Net Payroll",pkr(net),"var(--gn)"]].map(([l,v,c],i)=>(
+          {[["Staff",""+rows.length],["Gross Payroll",pkr(gross),"var(--nv)"],["Advance Ded.",pkr(advTot),"var(--am)"],["Net Payroll",pkr(net),"var(--gn)"]].map(([l,v,c],i)=>(
             <div key={i} className="sp"><div className="spl">{l}</div><div className="spv" style={{color:c||"var(--nv)"}}>{v}</div></div>
           ))}
+        </div>
+        <div style={{fontSize:11,color:"var(--mu)",marginBottom:10,background:"#FFFBEB",border:"1px solid #FDE68A",borderRadius:8,padding:"8px 11px"}}>
+          Advances are deducted from net pay and cleared on confirm. A Salaries expense is posted to Cash Flow automatically.
         </div>
         <div className="tw">
           <table>
             <thead><tr><th>Emp ID</th><th>Name</th><th>Position</th><th style={{textAlign:"right"}}>Gross Salary</th><th style={{textAlign:"right"}}>Advance Ded.</th><th style={{textAlign:"right"}}>Other Ded.</th><th style={{textAlign:"right"}}>Net Pay</th><th>Bank</th></tr></thead>
             <tbody>
-              {rows.map(e=>{
-                const net2=e.salary-e.deduction;
-                return(<tr key={e.id}>
+              {rows.map(e=>(
+                <tr key={e.id}>
                   <td style={{fontFamily:"monospace",fontSize:11,color:"var(--mu)"}}>{e.id}</td>
                   <td className="fw7">{e.name}</td><td className="c-mu">{e.pos}</td>
-                  <td className="c-nv fw7" style={{textAlign:"right"}}>{pkr(e.salary)}</td>
-                  <td style={{textAlign:"right",color:"var(--am)",fontWeight:700}}>{e.deduction?pkr(e.deduction):"—"}</td>
-                  <td style={{textAlign:"right",color:"var(--mu)"}}>—</td>
-                  <td style={{textAlign:"right",fontWeight:800,color:"var(--gn)"}}>{pkr(net2)}</td>
+                  <td className="c-nv fw7" style={{textAlign:"right"}}>{pkr(e.gross)}</td>
+                  <td style={{textAlign:"right",color:"var(--am)",fontWeight:700}}>{e.advanceDeducted?pkr(e.advanceDeducted):"—"}</td>
+                  <td style={{textAlign:"right",color:"var(--mu)"}}>{e.other?pkr(e.other):"—"}</td>
+                  <td style={{textAlign:"right",fontWeight:800,color:"var(--gn)"}}>{pkr(e.netPay)}</td>
                   <td className="c-mu" style={{fontSize:11}}>{e.bank||"Cash"}</td>
-                </tr>);
-              })}
+                </tr>
+              ))}
               <tr style={{background:"var(--nv)",color:"#fff"}}>
                 <td colSpan={3} style={{padding:"10px 13px",fontWeight:700,color:"#fff"}}>TOTAL</td>
                 <td style={{textAlign:"right",fontWeight:800,color:"#F59E0B",padding:"10px 13px"}}>{pkr(gross)}</td>
-                <td style={{textAlign:"right",color:"#FCA5A5",fontWeight:700,padding:"10px 13px"}}>{pkr(ded)}</td>
-                <td style={{padding:"10px 13px"}}>—</td>
+                <td style={{textAlign:"right",color:"#FCA5A5",fontWeight:700,padding:"10px 13px"}}>{pkr(advTot)}</td>
+                <td style={{textAlign:"right",color:"#FCA5A5",padding:"10px 13px"}}>{pkr(otherTot)}</td>
                 <td style={{textAlign:"right",fontWeight:800,color:"#86EFAC",padding:"10px 13px"}}>{pkr(net)}</td>
                 <td style={{padding:"10px 13px"}}/>
               </tr>
@@ -3140,24 +3169,31 @@ const StaffPage = ({staff,setStaff:ss,payroll,setPayroll,toast,addOnly=false,use
       </div>
       <div className="mft">
         <button className="btn b-o b-sm" onClick={()=>{
-          printHTML(`<table><thead><tr><th>Emp ID</th><th>Name</th><th>Position</th><th class="r">Gross</th><th class="r">Deductions</th><th class="r">Net Pay</th><th>Bank</th></tr></thead><tbody>
-          ${rows.map(e=>`<tr><td>${e.id}</td><td><strong>${e.name}</strong></td><td>${e.pos}</td><td class="r">${pkr(e.salary)}</td><td class="r am">${e.deduction?pkr(e.deduction):"—"}</td><td class="r gn"><strong>${pkr(e.salary-e.deduction)}</strong></td><td>${e.bank||"Cash"}</td></tr>`).join("")}
-          <tr class="tot"><td colspan="3">TOTAL</td><td class="r">${pkr(gross)}</td><td class="r">${pkr(ded)}</td><td class="r">${pkr(net)}</td><td/></tr></tbody></table>`,
-          `Payroll Sheet — ${month}`);
+          printHTML(`<table><thead><tr><th>Emp ID</th><th>Name</th><th>Position</th><th class="r">Gross</th><th class="r">Advance Ded.</th><th class="r">Other Ded.</th><th class="r">Net Pay</th><th>Bank</th></tr></thead><tbody>
+          ${rows.map(e=>`<tr><td>${e.id}</td><td><strong>${e.name}</strong></td><td>${e.pos||""}</td><td class="r">${pkr(e.gross)}</td><td class="r am">${e.advanceDeducted?pkr(e.advanceDeducted):"—"}</td><td class="r">${e.other?pkr(e.other):"—"}</td><td class="r gn"><strong>${pkr(e.netPay)}</strong></td><td>${e.bank||"Cash"}</td></tr>`).join("")}
+          <tr class="tot"><td colspan="3">TOTAL</td><td class="r">${pkr(gross)}</td><td class="r">${pkr(advTot)}</td><td class="r">${pkr(otherTot)}</td><td class="r">${pkr(net)}</td><td/></tr></tbody></table>`,
+          `Payroll Sheet — ${month}`,'landscape');
           toast("Payroll sheet opened for printing!");
         }}>🖨 Print Payroll Sheet</button>
         <button className="btn b-o b-sm" onClick={()=>{
-          downloadCSV([["Emp ID","Name","Position","Gross Salary","Advance Deduction","Net Pay","Bank","Account"],...rows.map(e=>[e.id,e.name,e.pos,e.salary,e.deduction,e.salary-e.deduction,e.bank||"",e.acc||""])],"PGT_Payroll_"+month.replace(/ /g,"_")+".csv");
+          downloadCSV([["Emp ID","Name","Position","Gross Salary","Advance Deduction","Other Deduction","Net Pay","Bank","Account"],...rows.map(e=>[e.id,e.name,e.pos,e.gross,e.advanceDeducted,e.other,e.netPay,e.bank||"",e.acc||""])],"PGT_Payroll_"+month.replace(/ /g,"_")+".csv");
           toast("Payroll exported to Excel!");
         }}>⬇ Export Excel</button>
         <button className="btn b-g" onClick={async()=>{
           try {
-            const r = await API.processPayroll({month,date:today(),gross,advances:ded,net,paid:net,status:"Paid"});
-            sh(p=>[r?.data||{id:uid(),month,date:today(),gross,advances:ded,net,paid:net,status:"Paid"},...p]);
-            toast("✅ Payroll processed: "+pkr(net)+" for "+month);
+            const r = await API.processPayroll({month,date:today()});
+            const run = r?.data || {id:uid(),month,date:today(),gross,advances:advTot,net,paid:net,status:"Paid"};
+            sh(p=>[run,...p]);
+            // Refresh staff so advance balances reflect payroll deductions
+            ss(prev => prev.map(e => {
+              const row = rows.find(r => r.id === e.id);
+              if (!row || !row.advanceDeducted) return e;
+              return {...e, advance: Math.max(0, (e.advance||0) - row.advanceDeducted)};
+            }));
+            toast("✅ Payroll processed: "+pkr(run.net ?? net)+" for "+month+" — advances cleared & cash posted");
           } catch(e) {
-            sh(p=>[{id:uid(),month,date:today(),gross,advances:ded,net,paid:net,status:"Paid"},...p]);
-            toast("Payroll saved (offline mode)");
+            toast("Error: "+e.message);
+            return;
           }
           onClose();
         }}>✓ Confirm & Process Payroll</button>
@@ -3277,7 +3313,7 @@ const StaffPage = ({staff,setStaff:ss,payroll,setPayroll,toast,addOnly=false,use
         </div>
       )}
 
-      {modal==="staff"&&<StaffForm init={editS} onClose={()=>{sm(null);sES(null);}} onSave={async s=>{try{if(editS){const r=await API.updateStaff(s.id,s);ss(p=>p.map(x=>x.id===s.id?(r.data||s):x));toast("Staff updated: "+s.name);}else{const r=await API.createStaff(s);ss(p=>[...p,r.data||s]);toast("Staff added: "+s.name);}}catch(e){toast("Error: "+e.message);}}}/>}
+      {modal==="staff"&&<StaffForm init={editS} onClose={()=>{sm(null);sES(null);}} onSave={async s=>{try{if(editS){const r=await API.updateStaff(s.id,s);ss(p=>p.map(x=>x.id===s.id?(r.data||s):x));toast("Staff updated: "+s.name);}else{const {id:_ignore,...payload}=s;const r=await API.createStaff(payload);const saved=r.data||s;ss(p=>[...p,saved]);toast("Staff added: "+saved.name+" ("+saved.id+")");}}catch(e){toast("Error: "+e.message);}}}/>}
       {advModal&&<AdvModal emp={advModal} onClose={()=>sAM(null)} onSave={async rec=>{try{
   const r=await API.createAdvance({staffId:advModal.id,date:rec.date,amount:parseFloat(rec.amount),note:rec.note,type:rec.type});
   const delta=rec.type==="repayment"?-Math.abs(parseFloat(rec.amount)):Math.abs(parseFloat(rec.amount));
@@ -4521,6 +4557,18 @@ const SettingsPage = ({company,setCompany,users,setUsers,currentUser,onFullReset
       {/* ── DANGER ZONE TAB ── */}
       {tab==="danger"&&currentUser?.role==="Super Admin"&&(
         <div>
+          <div style={{background:"#EFF6FF",border:"1.5px solid #BFDBFE",borderRadius:14,padding:"18px 20px",marginBottom:16,maxWidth:680}}>
+            <div style={{fontWeight:800,fontSize:14,color:"#1D4ED8",marginBottom:6}}>🔧 Maintenance — Recompute Trip Profits</div>
+            <div style={{fontSize:12,color:"#1E40AF",marginBottom:12}}>
+              Recalculates profit for every trip with the correct formula (includes vendor weight station) and refreshes client/vendor balances. Safe to run anytime.
+            </div>
+            <button className="btn b-p" onClick={async()=>{
+              try{
+                const r=await API.recomputeProfits();
+                toast(r.message||"Profits recomputed");
+              }catch(e){toast("Error: "+e.message);}
+            }}>↻ Recompute All Profits & Balances</button>
+          </div>
           <div style={{background:"#FEF2F2",border:"2px solid #DC2626",borderRadius:14,overflow:"hidden",maxWidth:680}}>
             <div style={{background:"linear-gradient(135deg,#7F1D1D,#991B1B)",padding:"18px 22px",display:"flex",alignItems:"center",gap:13}}>
               <div style={{fontSize:28}}>🔴</div>
@@ -4808,15 +4856,10 @@ export default function App() {
   // Full application reset — wipes all operational data
   const handleFullReset = useCallback(async () => {
     try {
-      // Try API reset endpoint first
-      const API_BASE = 'http://localhost:4000/v1';
-      const tok = localStorage.getItem('pgt_token');
-      await fetch(`${API_BASE}/admin/reset-all`, {
-        method:'POST',
-        headers:{ Authorization:`Bearer ${tok}`, 'Content-Type':'application/json' }
-      }).catch(()=>{}); // don't fail if endpoint not available
-    } catch(e) {}
-    // Always reset local state regardless
+      await API.resetAllData();
+    } catch(e) {
+      toast("Reset API error: "+e.message);
+    }
     st([]); sc([]); sv([]); sf([]); ss([]); sExp([]); sPay([]);
   }, []);
 
@@ -4913,7 +4956,7 @@ export default function App() {
               </div>
             ) : (<>
             {page==="dashboard"&&<Dashboard trips={trips} clients={clients} vendors={vendors} fleet={fleet} go={sp} userRole={user.role}/>}
-            {page==="trips"&&<TripsPage trips={trips} setTrips={st} clients={clients} setClients={sc} vendors={vendors} setVendors={sv} fleet={fleet} toast={toast} customVtypes={customVtypes} setCVT={sCVT} customProducts={customProducts} setCPR={sCPR} customDests={customDests} setCDST={sCDST} addOnly={isAddOnly(user.role)}/>}
+            {page==="trips"&&<TripsPage trips={trips} setTrips={st} clients={clients} setClients={sc} vendors={vendors} setVendors={sv} fleet={fleet} staff={staff} toast={toast} customVtypes={customVtypes} setCVT={sCVT} customProducts={customProducts} setCPR={sCPR} customDests={customDests} setCDST={sCDST} addOnly={isAddOnly(user.role)}/>}
             {page==="fleet"&&<FleetPage fleet={fleet} setFleet={sf} trips={trips} toast={toast} addOnly={isAddOnly(user.role)}/>}
             {page==="clients"&&<ClientsPage clients={clients} setClients={sc} trips={trips} toast={toast} addOnly={isPageAddOnly(user.role,"clients")} customBanks={customBanks} setCustomBanks={setCustomBanks}/>}
             {page==="vendors"&&<VendorsPage vendors={vendors} setVendors={sv} trips={trips} toast={toast} addOnly={isPageAddOnly(user.role,"vendors")} customBanks={customBanks} setCustomBanks={setCustomBanks}/>}

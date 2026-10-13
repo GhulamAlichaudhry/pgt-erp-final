@@ -161,6 +161,11 @@ export const recordAdvance = (id,amt)  => request(`/staff/${id}/advance`, { meth
 
 // ── PAYROLL ──────────────────────────────────────────────────────
 export const processPayroll = (data)   => request('/payroll/process', { method:'POST', body:JSON.stringify(data) });
+export const fetchPayrollLines = (id)  => request(`/payroll/${id}/lines`);
+
+// ── ADMIN ────────────────────────────────────────────────────────
+export const recomputeProfits = ()     => request('/admin/recompute-profits', { method:'POST', body:'{}' });
+export const resetAllData     = ()     => request('/admin/reset-all', { method:'POST', body:'{}' });
 
 // ── USERS ────────────────────────────────────────────────────────
 export const createUser    = (data)    => request('/users',         { method:'POST',   body:JSON.stringify(data) });

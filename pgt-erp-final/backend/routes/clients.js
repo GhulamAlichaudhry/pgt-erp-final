@@ -2,18 +2,20 @@
 import { Router } from 'express';
 import { prisma }  from '../server.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
+import { withLiveClientBalances } from '../lib/syncBalances.js';
 
 const router = Router();
 router.use(authenticate);
 
-// GET /v1/clients
+// GET /v1/clients — balances recomputed from trips + payments
 router.get('/', async (req, res, next) => {
   try {
     const clients = await prisma.client.findMany({
       where: { isActive: true },
       orderBy: { name: 'asc' }
     });
-    return res.json({ data: clients });
+    const data = await withLiveClientBalances(prisma, clients);
+    return res.json({ data });
   } catch (e) { next(e); }
 });
 

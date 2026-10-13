@@ -131,6 +131,8 @@ model Trip {
   invoiceTotal          Int      @default(0)
   profit                Int      @default(0)
   status                String   @default("Booked")
+  driverId              String?   // Staff.id when assigned
+  driverName            String?   // denormalized for display / excel
   createdById String?
   createdBy User?    @relation(fields: [createdById], references: [id])
   createdAt DateTime @default(now())
@@ -207,8 +209,26 @@ model PayrollRun {
   processedById String?
   processedBy   User?    @relation(fields: [processedById], references: [id])
   createdAt     DateTime @default(now())
+  lines         PayrollLine[]
 
   @@map("payroll_runs")
+}
+
+model PayrollLine {
+  id              Int        @id @default(autoincrement())
+  payrollRunId    Int
+  payrollRun      PayrollRun @relation(fields: [payrollRunId], references: [id], onDelete: Cascade)
+  staffId         String
+  staffName       String
+  position        String?
+  gross           Int        @default(0)
+  advanceDeducted Int        @default(0)
+  otherDeduction  Int        @default(0)
+  net             Int        @default(0)
+  bank            String?
+  acc             String?
+
+  @@map("payroll_lines")
 }
 
 model AuditLog {

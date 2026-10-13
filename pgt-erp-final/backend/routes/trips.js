@@ -2,12 +2,26 @@
 import { Router } from 'express';
 import { prisma }  from '../server.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
-import { computeTripProfit } from '../lib/balances.js';
+import { computeTripProfit, BILLED_STATUSES } from '../lib/balances.js';
+import { syncClientBalance, syncVendorBalance } from '../lib/syncBalances.js';
+import { writeAudit } from '../lib/audit.js';
 
 const router = Router();
 router.use(authenticate);
 
 const INCLUDE = { client: true, vendor: true, vehicle: true };
+const ON_TRIP_STATUSES = ['Booked', 'In Transit'];
+
+async function syncFleetForStatus(vehicleId, status) {
+  if (!vehicleId) return;
+  const fleetStatus = ON_TRIP_STATUSES.includes(status) ? 'On Trip' : 'Available';
+  await prisma.fleet.update({ where: { id: vehicleId }, data: { status: fleetStatus } }).catch(() => {});
+}
+
+async function syncPartiesForTrip(trip) {
+  if (trip?.clientId) await syncClientBalance(prisma, trip.clientId);
+  if (trip?.vendorId) await syncVendorBalance(prisma, trip.vendorId);
+}
 
 /** Parse a non-negative integer field; 400 if negative or non-numeric when provided. */
 function nonNegInt(raw, name) {
@@ -101,12 +115,18 @@ router.post('/', requireRole('Operations'), async (req, res, next) => {
         gstDeduct20:b.gstDeduct20||false, gstAmount:parseInt(b.gstAmount)||0,
         gstDeduction:parseInt(b.gstDeduction)||0, totalInvoice:parseInt(b.totalInvoice)||cFr,
         incomeTax:parseInt(b.incomeTax)||0, invoiceTotal:parseInt(b.invoiceTotal)||cFr,
-        profit, status:b.status||'Booked', createdById:req.user.id },
+        profit, status:b.status||'Booked',
+        driverId: b.driverId || null,
+        driverName: b.driverName || null,
+        createdById:req.user.id },
       include: INCLUDE
     });
-    if (trip.status === 'In Transit' || trip.status === 'Booked') {
-      await prisma.fleet.update({ where:{id:vehicle.id}, data:{status:'On Trip'} }).catch(()=>{});
-    }
+    await syncFleetForStatus(vehicle.id, trip.status);
+    if (BILLED_STATUSES.includes(trip.status)) await syncPartiesForTrip(trip);
+    await writeAudit(prisma, {
+      table: 'trips', recordId: trip.id, action: 'create',
+      newValues: flattenTrip(trip), userId: req.user?.id,
+    });
     return res.status(201).json({ data: flattenTrip(trip) });
   } catch (e) { next(e); }
 });
@@ -141,7 +161,16 @@ router.put('/:id', requireRole('Operations'), async (req, res, next) => {
       gstDeduct20:b.gstDeduct20||false, gstAmount:parseInt(b.gstAmount)||0,
       gstDeduction:parseInt(b.gstDeduction)||0, totalInvoice:parseInt(b.totalInvoice)||cFr,
       incomeTax:parseInt(b.incomeTax)||0, invoiceTotal:parseInt(b.invoiceTotal)||cFr,
-      profit, status:b.status }, include:INCLUDE });
+      profit, status:b.status,
+      driverId: b.driverId || null,
+      driverName: b.driverName || null,
+    }, include:INCLUDE });
+    await syncFleetForStatus(vehicle.id, trip.status);
+    await syncPartiesForTrip(trip);
+    await writeAudit(prisma, {
+      table: 'trips', recordId: trip.id, action: 'update',
+      newValues: flattenTrip(trip), userId: req.user?.id,
+    });
     return res.json({ data: flattenTrip(trip) });
   } catch (e) { next(e); }
 });
@@ -150,10 +179,18 @@ router.put('/:id', requireRole('Operations'), async (req, res, next) => {
 router.patch('/:id/status', requireRole('Operations'), async (req, res, next) => {
   try {
     const id = parseInt(req.params.id); const status = req.body.status;
+    const before = await prisma.trip.findUnique({ where: { id } });
     const trip = await prisma.trip.update({ where:{id}, data:{status}, include:INCLUDE });
-    if (status === 'Paid' || status === 'Delivered') {
-      await prisma.fleet.update({ where:{id:trip.vehicleId}, data:{status:'Available'} }).catch(()=>{});
+    await syncFleetForStatus(trip.vehicleId, status);
+    // Recompute balances when entering or leaving billed statuses
+    if (BILLED_STATUSES.includes(status) || BILLED_STATUSES.includes(before?.status)) {
+      await syncPartiesForTrip(trip);
     }
+    await writeAudit(prisma, {
+      table: 'trips', recordId: id, action: 'status',
+      oldValues: { status: before?.status }, newValues: { status },
+      userId: req.user?.id,
+    });
     return res.json({ data: flattenTrip(trip) });
   } catch (e) { next(e); }
 });
@@ -166,6 +203,13 @@ router.delete('/:id', requireRole('Accounts Manager'), async (req, res, next) =>
     if (!trip) return res.status(404).json({ error:'Trip not found' });
     await prisma.deletedTrip.create({ data: { tripId:id, snapshot:JSON.stringify(flattenTrip(trip)), deletedBy:req.user?.id||null } });
     await prisma.trip.delete({ where:{id} });
+    // Free the vehicle
+    await prisma.fleet.update({ where: { id: trip.vehicleId }, data: { status: 'Available' } }).catch(() => {});
+    await syncPartiesForTrip(trip);
+    await writeAudit(prisma, {
+      table: 'trips', recordId: id, action: 'delete',
+      oldValues: flattenTrip(trip), userId: req.user?.id,
+    });
     return res.json({ message:'Trip moved to recycle bin' });
   } catch (e) { next(e); }
 });
@@ -195,8 +239,12 @@ router.post('/recycle/:id/restore', requireRole('Accounts Manager'), async (req,
       gstDeduct20:snap.gstDeduct20||false, gstAmount:snap.gstAmount||0,
       gstDeduction:snap.gstDeduction||0, totalInvoice:snap.totalInvoice||snap.cFreight||0,
       incomeTax:snap.incomeTax||0, invoiceTotal:snap.invoiceTotal||snap.cFreight||0,
-      profit:snap.profit||0, status:snap.status }, include:INCLUDE });
+      profit:snap.profit||0, status:snap.status,
+      driverId:snap.driverId||null, driverName:snap.driverName||null,
+    }, include:INCLUDE });
     await prisma.deletedTrip.update({ where:{id:recycleId}, data:{isRestored:true, restoredAt:new Date()} });
+    await syncFleetForStatus(vehicle.id, restored.status);
+    await syncPartiesForTrip(restored);
     return res.json({ data:flattenTrip(restored), message:'Trip restored successfully' });
   } catch (e) { next(e); }
 });
@@ -232,6 +280,7 @@ function flattenTrip(t) {
     incomeTax:t.incomeTax||0,
     invoiceTotal:t.invoiceTotal||t.cFreight||0,
     profit:t.profit, status:t.status,
+    driverId:t.driverId||null, driverName:t.driverName||null,
     clientId:t.clientId, vendorId:t.vendorId, vehicleId:t.vehicleId
   };
 }

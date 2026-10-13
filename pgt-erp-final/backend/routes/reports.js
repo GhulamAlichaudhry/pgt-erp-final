@@ -3,6 +3,7 @@ import { Router } from 'express';
 import { prisma }  from '../server.js';
 import { authenticate } from '../middleware/auth.js';
 import { computeClientBalance, computeVendorBalance } from '../lib/balances.js';
+import { withLiveClientBalances, withLiveVendorBalances } from '../lib/syncBalances.js';
 
 const router = Router();
 router.use(authenticate);
@@ -38,6 +39,8 @@ function flattenTripForExcel(t) {
     incomeTax:    t.incomeTax || 0,
     invoiceTotal: t.invoiceTotal || t.cFreight || 0,
     profit:       t.profit, status: t.status,
+    driverId:     t.driverId || null,
+    driverName:   t.driverName || null,
   };
 }
 
@@ -57,43 +60,47 @@ router.get('/pnl', async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
-// GET /v1/reports/receivables
+// GET /v1/reports/receivables — live balances
 router.get('/receivables', async (req, res, next) => {
   try {
-    const clients = await prisma.client.findMany({ where:{isActive:true}, orderBy:{balance:'desc'} });
-    const total   = clients.reduce((s,c) => s + c.balance, 0);
-    return res.json({ data: clients, total });
+    const clients = await prisma.client.findMany({ where:{isActive:true}, orderBy:{name:'asc'} });
+    const data = await withLiveClientBalances(prisma, clients);
+    data.sort((a, b) => (b.balance || 0) - (a.balance || 0));
+    const total = data.reduce((s, c) => s + (c.balance || 0), 0);
+    return res.json({ data, total });
   } catch (e) { next(e); }
 });
 
-// GET /v1/reports/payables
+// GET /v1/reports/payables — live balances
 router.get('/payables', async (req, res, next) => {
   try {
-    const vendors = await prisma.vendor.findMany({ where:{isActive:true}, orderBy:{balance:'desc'} });
-    const total   = vendors.reduce((s,v) => s + v.balance, 0);
-    return res.json({ data: vendors, total });
+    const vendors = await prisma.vendor.findMany({ where:{isActive:true}, orderBy:{name:'asc'} });
+    const data = await withLiveVendorBalances(prisma, vendors);
+    data.sort((a, b) => (b.balance || 0) - (a.balance || 0));
+    const total = data.reduce((s, v) => s + (v.balance || 0), 0);
+    return res.json({ data, total });
   } catch (e) { next(e); }
 });
 
-// GET /v1/reports/dashboard
+// GET /v1/reports/dashboard — live AR/AP
 router.get('/dashboard', async (req, res, next) => {
   try {
-    const [tripCount, liveTrips, clients, vendors, fleet] = await Promise.all([
+    const [tripCount, liveTrips, clientsRaw, vendorsRaw, fleet, trips] = await Promise.all([
       prisma.trip.count(),
       prisma.trip.count({ where: { status: 'In Transit' } }),
-      prisma.client.aggregate({ _sum: { balance: true }, where: { isActive: true } }),
-      prisma.vendor.aggregate({ _sum: { balance: true }, where: { isActive: true } }),
+      prisma.client.findMany({ where: { isActive: true } }),
+      prisma.vendor.findMany({ where: { isActive: true } }),
       prisma.fleet.count(),
+      prisma.trip.findMany({ orderBy: { date: 'desc' }, take: 100 }),
     ]);
-    const trips = await prisma.trip.findMany({
-      orderBy: { date: 'desc' }, take: 100
-    });
-    const revenue   = trips.reduce((s,t) => s + t.cFreight, 0);
-    const netProfit = trips.reduce((s,t) => s + t.profit,   0);
+    const clients = await withLiveClientBalances(prisma, clientsRaw);
+    const vendors = await withLiveVendorBalances(prisma, vendorsRaw);
+    const revenue   = trips.reduce((s, t) => s + (t.cFreight || 0), 0);
+    const netProfit = trips.reduce((s, t) => s + (t.profit || 0), 0);
     return res.json({ data: {
       tripCount, liveTrips, revenue, netProfit,
-      totalReceivables: clients._sum.balance || 0,
-      totalPayables:    vendors._sum.balance || 0,
+      totalReceivables: clients.reduce((s, c) => s + (c.balance || 0), 0),
+      totalPayables:    vendors.reduce((s, v) => s + (v.balance || 0), 0),
       fleetCount: fleet,
     }});
   } catch (e) { next(e); }
