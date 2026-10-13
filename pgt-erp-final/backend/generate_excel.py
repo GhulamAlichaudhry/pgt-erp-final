@@ -491,7 +491,11 @@ class PGTExcelReport:
         for i, cl in enumerate(clients):
             a = i % 2
             cl_trips = [t for t in trips if t.get('client') == cl.get('name')]
-            cl_rev = sum(n(t.get('cFreight')) for t in cl_trips)
+            # Total Billed = cFreight + clientHalting + weightStationCharges per trip
+            cl_rev = sum(
+                n(t.get('cFreight')) + n(t.get('clientHalting')) + n(t.get('weightStationCharges'))
+                for t in cl_trips
+            )
             tot_billed += cl_rev
             bal = n(cl.get('balance',0))
             ws.write(r, 0,  i+1,                         self.f_data_r[a])
@@ -546,7 +550,11 @@ class PGTExcelReport:
         for i, v in enumerate(vendors):
             a = i % 2
             vt = [t for t in trips if t.get('broker') == v.get('name')]
-            vf = sum(n(t.get('vFreight')) for t in vt)
+            # Vendor total = vFreight + vendorHalting + vendorWeightStation − munshiyana
+            vf = sum(
+                n(t.get('vFreight')) + n(t.get('vendorHalting')) + n(t.get('vendorWeightStation')) - n(t.get('munshiyana'))
+                for t in vt
+            )
             tot_vf += vf
             bal = n(v.get('balance',0))
             ws.write(r, 0, i+1,                   self.f_data_r[a])

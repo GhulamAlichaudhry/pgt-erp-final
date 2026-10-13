@@ -2,11 +2,35 @@
 import { Router } from 'express';
 import { prisma }  from '../server.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
+import { computeTripProfit } from '../lib/balances.js';
 
 const router = Router();
 router.use(authenticate);
 
 const INCLUDE = { client: true, vendor: true, vehicle: true };
+
+/** Parse a non-negative integer field; 400 if negative or non-numeric when provided. */
+function nonNegInt(raw, name) {
+  if (raw === undefined || raw === null || raw === '') return 0;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 0) {
+    const err = new Error(`${name} must be a non-negative number`);
+    err.status = 400;
+    throw err;
+  }
+  return Math.round(n);
+}
+
+function parseHaltingFields(b) {
+  // No fallback between client and vendor sides — each field stands alone.
+  return {
+    ch:   nonNegInt(b.clientHalting, 'clientHalting'),
+    vh:   nonNegInt(b.vendorHalting, 'vendorHalting'),
+    wsc:  nonNegInt(b.weightStationCharges, 'weightStationCharges'),
+    vwsc: nonNegInt(b.vendorWeightStation, 'vendorWeightStation'),
+    halt: nonNegInt(b.haltingCharges, 'haltingCharges'),
+  };
+}
 
 // GET /v1/trips
 router.get('/', async (req, res, next) => {
@@ -57,16 +81,13 @@ router.post('/', requireRole('Operations'), async (req, res, next) => {
     if (!vehicle) {
       vehicle = await prisma.fleet.create({ data: { reg: b.vehicle, type: b.vtype || '40 Ft Container', owner: 'Owner Driver', status: 'Available' } });
     }
-    const cFr  = parseInt(b.cFreight)||0,    vFr  = parseInt(b.vFreight)||0;
-    const mu   = parseInt(b.munshiyana)||0,  ls   = parseInt(b.localShift)||0;
-    const halt = parseInt(b.haltingCharges)||0;
-    // clientHalting and vendorHalting are fully independent — NEVER fall back to each other
-    const ch   = b.clientHalting !== undefined ? (parseInt(b.clientHalting)||0) : halt;
-    const vh   = b.vendorHalting !== undefined ? (parseInt(b.vendorHalting)||0) : 0;
-    const wsc  = parseInt(b.weightStationCharges)||0;    // client-side WSC
-    const vwsc = parseInt(b.vendorWeightStation)||0;      // vendor-side WSC
-    const province = b.province||'Punjab';
-    const profit = parseInt(b.profit) || (cFr + wsc + ch - vFr + mu - vh - vwsc);
+    const cFr  = nonNegInt(b.cFreight, 'cFreight');
+    const vFr  = nonNegInt(b.vFreight, 'vFreight');
+    const mu   = nonNegInt(b.munshiyana, 'munshiyana');
+    const ls   = nonNegInt(b.localShift, 'localShift');
+    const { ch, vh, wsc, vwsc, halt } = parseHaltingFields(b);
+    const province = b.province || 'Punjab';
+    const profit = computeTripProfit({ cFr, wsc, ch, vFr, mu, vh, vwsc });
     const trip = await prisma.trip.create({
       data: { date:b.date, clientId:client.id, vendorId:vendor.id, vehicleId:vehicle.id,
         builty:b.builty||null, bl:b.bl||null, vtype:b.vtype||'40 Ft Container',
@@ -101,16 +122,13 @@ router.put('/:id', requireRole('Operations'), async (req, res, next) => {
     const vendor  = await prisma.vendor.findFirst({ where: { name: b.broker } });
     let   vehicle = await prisma.fleet.findFirst({ where: { reg: b.vehicle } });
     if (!vehicle) vehicle = await prisma.fleet.create({ data: { reg: b.vehicle, type: b.vtype||'40 Ft Container', owner:'Owner Driver', status:'Available' } });
-    const cFr  = parseInt(b.cFreight)||0,    vFr  = parseInt(b.vFreight)||0;
-    const mu   = parseInt(b.munshiyana)||0,  ls   = parseInt(b.localShift)||0;
-    const halt = parseInt(b.haltingCharges)||0;
-    // clientHalting and vendorHalting are fully independent — NEVER fall back to each other
-    const ch   = b.clientHalting !== undefined ? (parseInt(b.clientHalting)||0) : halt;
-    const vh   = b.vendorHalting !== undefined ? (parseInt(b.vendorHalting)||0) : 0;
-    const wsc  = parseInt(b.weightStationCharges)||0;    // client-side WSC
-    const vwsc = parseInt(b.vendorWeightStation)||0;      // vendor-side WSC
-    const province = b.province||'Punjab';
-    const profit = parseInt(b.profit) || (cFr + wsc + ch - vFr + mu - vh - vwsc);
+    const cFr  = nonNegInt(b.cFreight, 'cFreight');
+    const vFr  = nonNegInt(b.vFreight, 'vFreight');
+    const mu   = nonNegInt(b.munshiyana, 'munshiyana');
+    const ls   = nonNegInt(b.localShift, 'localShift');
+    const { ch, vh, wsc, vwsc, halt } = parseHaltingFields(b);
+    const province = b.province || 'Punjab';
+    const profit = computeTripProfit({ cFr, wsc, ch, vFr, mu, vh, vwsc });
     const trip = await prisma.trip.update({ where:{id}, data:{
       date:b.date, clientId:client?.id, vendorId:vendor?.id, vehicleId:vehicle.id,
       builty:b.builty||null, bl:b.bl||null, vtype:b.vtype, product:b.product, route:b.route,
@@ -170,6 +188,13 @@ router.post('/recycle/:id/restore', requireRole('Accounts Manager'), async (req,
       weight:snap.weight||null, freightMode:snap.freightMode||'lumpSum', cRate:snap.cRate||0, cFreight:snap.cFreight||0,
       vFreightMode:snap.vFreightMode||'lumpSum', vRate:snap.vRate||0, vFreight:snap.vFreight||0,
       munshiyana:snap.munshiyana||0, localShift:snap.localShift||0, haltingCharges:snap.haltingCharges||0,
+      clientHalting:snap.clientHalting||0, vendorHalting:snap.vendorHalting||0,
+      weightStationCharges:snap.weightStationCharges||0, vendorWeightStation:snap.vendorWeightStation||0,
+      province:snap.province||'Punjab',
+      isGSTInvoice:snap.isGSTInvoice||false, gstPct:snap.gstPct||'16',
+      gstDeduct20:snap.gstDeduct20||false, gstAmount:snap.gstAmount||0,
+      gstDeduction:snap.gstDeduction||0, totalInvoice:snap.totalInvoice||snap.cFreight||0,
+      incomeTax:snap.incomeTax||0, invoiceTotal:snap.invoiceTotal||snap.cFreight||0,
       profit:snap.profit||0, status:snap.status }, include:INCLUDE });
     await prisma.deletedTrip.update({ where:{id:recycleId}, data:{isRestored:true, restoredAt:new Date()} });
     return res.json({ data:flattenTrip(restored), message:'Trip restored successfully' });

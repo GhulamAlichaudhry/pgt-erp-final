@@ -1,6 +1,12 @@
 import { useState, useEffect, useCallback } from "react";
 import * as API from "./api.js";
 import { downloadFullExcel, downloadTripsExcel, downloadClientsExcel, downloadVendorsExcel } from './excel.js';
+import {
+  BILLED_STATUSES,
+  computeClientBalance,
+  computeVendorBalance,
+  computeTripProfit,
+} from './lib/balances.js';
 
 // ─── COMPANY & HELPERS ─────────────────────────────────────
 const CO = { name:"PGT International (Private) Limited", ntn:"B223032", phone:"0300-1210706", email:"ceo@pgtinternational.com", address:"PGT Building, Al-Aziz Block, Pakpattan Road, Sahiwal", bankName:"Allied Bank Limited (ABL)", bankAccount:"PGT International Pvt Ltd", bankNum:"ABL #0016" };
@@ -18,7 +24,7 @@ const downloadCSV = (rows, filename) => {
 
 const PRINT_CSS = `
   @import url('https://fonts.googleapis.com/css2?family=Sora:wght@600;700;800&family=DM+Sans:wght@400;500;600;700&display=swap');
-  *{box-sizing:border-box;margin:0;padding:0} body{font-family:'DM Sans',sans-serif;background:#fff;color:#1E293B;font-size:12px}
+  *{box-sizing:border-box;margin:0;padding:0} body{font-family:'DM Sans',sans-serif;background:#fff;color:#1E293B;font-size:12.5px}
   .sf{font-family:'Sora',sans-serif}
   /* LETTERHEAD */
   .lh{background:linear-gradient(135deg,#0f1c34,#1B2A4A);padding:0;border-radius:0;margin-bottom:0;overflow:hidden}
@@ -34,12 +40,13 @@ const PRINT_CSS = `
   .lh-rtitle{font-family:'Sora',sans-serif;font-size:12px;font-weight:700;color:#fff;text-transform:uppercase;letter-spacing:.7px}
   .lh-rdate{font-size:10px;color:#fff9}
   .lh-addr{background:#162036;padding:6px 24px;font-size:9.5px;color:#94A3B8;display:flex;gap:16px}
-  /* TABLE */
+  /* TABLE — wrap by default so wide reports do not shrink the page */
   .tw{overflow-x:auto;margin-top:14px}
-  table{width:100%;border-collapse:collapse;font-size:11px}
+  table{width:100%;border-collapse:collapse;font-size:11.5px}
   thead tr{background:#F0F4F9}
-  th{text-align:left;padding:8px 11px;font-size:9.5px;font-weight:800;color:#64748B;text-transform:uppercase;letter-spacing:.6px;border-bottom:2px solid #E2E8F0;white-space:nowrap}
-  td{padding:7px 11px;border-bottom:1px solid #F1F5F9;white-space:nowrap;vertical-align:middle}
+  th{text-align:left;padding:8px 11px;font-size:10px;font-weight:800;color:#64748B;text-transform:uppercase;letter-spacing:.6px;border-bottom:2px solid #E2E8F0;white-space:normal;word-break:break-word}
+  td{padding:7px 11px;border-bottom:1px solid #F1F5F9;white-space:normal;word-break:break-word;vertical-align:middle}
+  td.nowrap, th.nowrap{white-space:nowrap}
   tbody tr:nth-child(even){background:#FAFBFE}
   tbody tr:last-child td{border-bottom:none}
   .r{text-align:right}.gn{color:#166534;font-weight:700}.rd{color:#DC2626;font-weight:700}.am{color:#D97706;font-weight:700}.nv{color:#1B2A4A;font-weight:700}
@@ -71,10 +78,12 @@ const PRINT_CSS = `
 // ─── PRINT MODAL SYSTEM (no popup blocker) ─────────────────
 let _setPrintDoc = null;
 const printHTML = (bodyHTML, title, orientation = 'portrait') => {
+  const usableWidth = orientation === 'landscape' ? '273mm' : '186mm';
   const full = `<!DOCTYPE html><html><head><title>${title}</title><style>
     ${PRINT_CSS}
     @page { size: A4 ${orientation}; margin: 12mm; }
-    @media print { @page { size: A4 ${orientation}; margin: 12mm; } }
+    body { width: ${usableWidth}; max-width: ${usableWidth}; }
+    @media print { @page { size: A4 ${orientation}; margin: 12mm; } body { width: ${usableWidth}; max-width: ${usableWidth}; } }
   </style></head><body>
   ${bodyHTML}
   <div class="ft" style="margin-top:20px;font-size:9px;color:#94A3B8;text-align:center;border-top:1px solid #E2E8F0;padding-top:8px">
@@ -452,39 +461,7 @@ const ConfirmDel = ({msg,onYes,onNo}) => (
 );
 
 // ─── BALANCE AUTOMATION HELPERS ────────────────────────────
-// Statuses that mean we have billed the client and owe the vendor
-const BILLED_STATUSES = ['Delivered','Invoiced','Paid'];
-
-// Compute live client balance = ob + sum(cFreight for billed trips) - sum(manual payments)
-function computeClientBalance(client, trips, manualPayments) {
-  const billedFreight = trips
-    .filter(t => t.client === client.name && BILLED_STATUSES.includes(t.status))
-    .reduce((s,t) => {
-      const halt = (t.clientHalting||0);
-      const wsc  = t.weightStationCharges||0;
-      const base = (t.cFreight||0) + halt + wsc;
-      // GST clients: balance uses final invoice total (after GST + income tax)
-      return s + (t.isGSTInvoice && t.invoiceTotal ? t.invoiceTotal : base);
-    }, 0);
-  const paid = (manualPayments||[])
-    .filter(p => p.clientId === client.id)
-    .reduce((s,p) => s + (p.amount||0), 0);
-  return (client.ob||0) + billedFreight - paid;
-}
-
-// Compute live vendor balance = sum(vFreight + haltingCharges for billed trips) - sum(payments made)
-// Halting charges are collected from client and passed through to vendor
-function computeVendorBalance(vendor, trips, manualPayments) {
-  // Use ONLY vendor.ob explicitly — vendor.balance is dynamic and must NEVER be treated as opening balance
-  const ob = vendor.ob || 0;
-  const owedFreight = trips
-    .filter(t => t.broker === vendor.name && BILLED_STATUSES.includes(t.status))
-    .reduce((s,t) => s + (t.vFreight||0) + (t.vendorHalting||0) + (t.vendorWeightStation||0) - (t.munshiyana||0), 0);
-  const paid = (manualPayments||[])
-    .filter(p => p.vendorId === vendor.id)
-    .reduce((s,p) => s + (p.amount||0), 0);
-  return ob + owedFreight - paid;
-}
+// Balance formulas live in ./lib/balances.js (must match backend/lib/balances.js)
 
 // Build auto ledger for a client from trips + manual payments
 function buildClientLedger(client, trips, manualPayments) {
@@ -643,7 +620,7 @@ const TripModal = ({init,clients,vendors,fleet,customVtypes,setCVT,customProduct
     const vwsc = parseFloat(n.vendorWeightStation)||0;   // vendor WSC
     const ch   = parseFloat(n.clientHalting)||0;
     const vh   = parseFloat(n.vendorHalting)||0;
-    n.profit   = String(Math.round(cf + wsc + ch - vfr + mu - vh - vwsc));
+    n.profit   = String(computeTripProfit({ cFr:cf, wsc, ch, vFr:vfr, mu, vh, vwsc }));
     // GST Invoice — exact calculation sequence per business rules:
     // Step 1: subTotal = base freight + halting
     // Step 2: gstRaw = subTotal × GST%  (always full GST, never reduced before adding)
@@ -1016,7 +993,7 @@ const TripModal = ({init,clients,vendors,fleet,customVtypes,setCVT,customProduct
               style={{background:pv>=0?"#F0FDF4":"#FEF2F2",borderColor:pv>=0?"#86EFAC":"#FECACA",
                 color:pv>=0?"#166534":"#DC2626",fontWeight:800,fontSize:15}}
               value={f.cFreight?pkr(pv):"Enter freight to calculate"}/>
-            <div style={{fontSize:9,color:"#64748B",marginTop:2}}>= Client Freight − Vendor Freight + Munshiyana − Local/Shift − Weight Station</div>
+            <div style={{fontSize:9,color:"#64748B",marginTop:2}}>= Client Freight + Client Halting + Client WSC − Vendor Freight + Munshiyana − Vendor Halting − Vendor WSC</div>
           </div>
           <div className="fgp">
             <label className="flab">Status</label>
@@ -1036,11 +1013,14 @@ const TripModal = ({init,clients,vendors,fleet,customVtypes,setCVT,customProduct
           const ch   = parseFloat(f.clientHalting)||0;
           const vh   = parseFloat(f.vendorHalting)||0;
           const wsc  = parseFloat(f.weightStationCharges)||0;
+          const vwsc = parseFloat(f.vendorWeightStation)||0;
           onSave({...f, id:isEdit?f.id:uid(),
             cFreight:cFr, vFreight:vFr, munshiyana:mu, localShift:ls,
             clientHalting:ch, vendorHalting:vh,
             haltingCharges:ch,  // legacy field kept for backward compat
             weightStationCharges:wsc,
+            vendorWeightStation:vwsc,
+            province:f.province||"Punjab",
             isGSTInvoice:f.isGSTInvoice||false,
             gstPct:f.gstPct||"16",
             gstDeduct20:f.gstDeduct20||false,
@@ -1049,7 +1029,7 @@ const TripModal = ({init,clients,vendors,fleet,customVtypes,setCVT,customProduct
             totalInvoice:f.totalInvoice||cFr,
             incomeTax:f.incomeTax||0,
             invoiceTotal:f.invoiceTotal||cFr,
-            profit: Math.round(cFr + wsc + ch - vFr + mu - vh),
+            profit: computeTripProfit({ cFr, wsc, ch, vFr, mu, vh, vwsc }),
             weight: parseFloat(f.weight)||null,
             cRate:  parseFloat(f.cRate)||0,
             vRate:  parseFloat(f.vRate)||0,
@@ -1231,7 +1211,7 @@ const LedgerModal = ({party,entries,type,onClose,onPayment,canPay=true,onEditPay
             : `<tr><td>${i+1}</td><td>${e.date}</td><td>${e.vno}</td><td>${e.desc}</td><td class="r rd">${e.debit?pkr(e.debit):""}</td><td class="r" style="color:#B45309">${e.munshiyana?pkr(e.munshiyana):"—"}</td><td class="r gn">${e.credit?pkr(e.credit):""}</td><td class="r">${pkr(e.balance)}</td></tr>`
           ).join("");
           const footer = isC ? "" : '<tr><td colspan="8" style="font-size:10px;color:#92400E;padding:8px;background:#FFFBEB">⚠️ Munshiyana is shown for reference only — does NOT reduce vendor payable amount</td></tr>';
-          printHTML(`<table><thead><tr>${hdrs}</tr></thead><tbody>${rows}${footer}</tbody></table>`,`Ledger - ${party.name}`);
+          printHTML(`<table><thead><tr>${hdrs}</tr></thead><tbody>${rows}${footer}</tbody></table>`,`Ledger - ${party.name}`,'landscape');
         }}>🖨 Print PDF</button>
         <button className="btn b-p" onClick={onClose}>Close</button>
       </div>
@@ -1783,7 +1763,7 @@ const TripsPage = ({trips,setTrips,clients,setClients,vendors,setVendors,fleet,t
     const from=!fFrom||t.date>=fFrom;
     const to=!fTo||t.date<=fTo;
     const prov=!fProv||t.province===fProv;
-    return txt&&cl&&st&&mo&&yr&&from&&to;
+    return txt&&cl&&st&&mo&&yr&&from&&to&&prov;
   });
   const totR=list.reduce((s,t)=>s+(t.cFreight||0),0), totP=list.reduce((s,t)=>s+(t.profit||0),0);
 
@@ -1830,7 +1810,7 @@ const TripsPage = ({trips,setTrips,clients,setClients,vendors,setVendors,fleet,t
         <span style={{fontSize:11,color:"var(--mu)"}}>—</span>
         <input type="date" value={fTo} onChange={e=>{sFTo(e.target.value);sFMo("");sFYr("");}}
           style={{padding:"5px 9px",borderRadius:7,border:"1.5px solid var(--bd)",fontSize:12,background:"var(--bg)",color:"var(--tx)",cursor:"pointer",fontFamily:"inherit"}}/>
-        {(fCl||fSt||fMo||fYr||fFrom||fTo)&&<button className="btn b-o" style={{fontSize:11,padding:"4px 10px"}} onClick={()=>{sCl("");sSt("");sFMo("");sFYr("");sFFrom("");sFTo("");}}>✕ Clear</button>}
+        {(fCl||fSt||fMo||fYr||fFrom||fTo||fProv)&&<button className="btn b-o" style={{fontSize:11,padding:"4px 10px"}} onClick={()=>{sCl("");sSt("");sFMo("");sFYr("");sFFrom("");sFTo("");sFProv("");}}>✕ Clear</button>}
         <select value={fProv} onChange={e=>sFProv(e.target.value)}
           style={{padding:"5px 10px",borderRadius:7,border:"1.5px solid var(--bd)",fontSize:11,background:"var(--bg)",color:"var(--tx)",cursor:"pointer"}}>
           <option value="">All Provinces</option>
@@ -2220,7 +2200,7 @@ const ClientsPage = ({clients,setClients,trips,toast,addOnly=false,customBanks=[
           <table><thead><tr><th>#</th><th>Client Name</th><th>Contact</th><th>Phone</th><th>Credit Days</th><th class="r">Opening Bal.</th><th class="r">Outstanding Balance</th></tr></thead><tbody>
           ${list.map((c,i)=>`<tr><td>${i+1}</td><td><strong>${c.name}</strong></td><td>${c.contact}</td><td>${c.phone||""}</td><td>${c.creditDays}</td><td class="r">${pkr(c.ob)}</td><td class="r"><strong>${pkr(c.balance)}</strong></td></tr>`).join("")}
           <tr class="tot"><td colspan="6" class="r">TOTAL RECEIVABLE</td><td class="r" style="color:#F59E0B">${pkr(total)}</td></tr></tbody></table>`,
-          "Parties Balance Report");
+          "Parties Balance Report",'landscape');
           toast("Report opened for printing!");
         }}>🖨 Print Report</button>
         <button className="btn b-o" onClick={()=>{
@@ -2355,7 +2335,7 @@ const VendorsPage = ({vendors,setVendors,trips,toast,addOnly=false,customBanks=[
           <table><thead><tr><th>#</th><th>Broker/Vendor</th><th>Type</th><th>Phone</th><th>Bank</th><th class="r">Opening Bal.</th><th class="r">Payable Balance</th></tr></thead><tbody>
           ${list.map((v,i)=>`<tr><td>${i+1}</td><td><strong>${v.name}</strong></td><td>${v.type}</td><td>${v.phone||""}</td><td>${v.bank||""}</td><td class="r" style="color:#B45309">${(v.ob||0)>0?pkr(v.ob):'—'}</td><td class="r rd"><strong>${pkr(v.balance)}</strong></td></tr>`).join("")}
           <tr class="tot"><td colspan="5" class="r">TOTAL</td><td class="r" style="color:#B45309">${pkr(list.reduce((s,v)=>s+(v.ob||0),0))}</td><td class="r" style="color:#F59E0B">${pkr(total)}</td></tr></tbody></table>`,
-          "Brokers Payable Report");
+          "Brokers Payable Report",'landscape');
           toast("Report opened for printing!");
         }}>🖨 Print Report</button>
         <button className="btn b-o" onClick={()=>{

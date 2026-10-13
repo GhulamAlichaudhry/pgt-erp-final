@@ -2,9 +2,44 @@
 import { Router } from 'express';
 import { prisma }  from '../server.js';
 import { authenticate } from '../middleware/auth.js';
+import { computeClientBalance, computeVendorBalance } from '../lib/balances.js';
 
 const router = Router();
 router.use(authenticate);
+
+function flattenTripForExcel(t) {
+  return {
+    id: t.id, date: t.date,
+    client:       t.client?.name  || '',
+    broker:       t.vendor?.name  || '',
+    vehicle:      t.vehicle?.reg  || '',
+    vtype:        t.vtype, builty: t.builty, bl: t.bl,
+    product:      t.product, route: t.route, weight: t.weight,
+    freightMode:  t.freightMode  || 'lumpSum',
+    cRate:        t.cRate        || 0,
+    cFreight:     t.cFreight,
+    vFreightMode: t.vFreightMode || 'lumpSum',
+    vRate:        t.vRate        || 0,
+    vFreight:     t.vFreight,
+    munshiyana:   t.munshiyana,
+    localShift:   t.localShift,
+    haltingCharges: t.haltingCharges || 0,
+    clientHalting: t.clientHalting || 0,
+    vendorHalting: t.vendorHalting || 0,
+    weightStationCharges: t.weightStationCharges || 0,
+    vendorWeightStation: t.vendorWeightStation || 0,
+    province:     t.province || 'Punjab',
+    isGSTInvoice: t.isGSTInvoice || false,
+    gstPct:       t.gstPct || '16',
+    gstDeduct20:  t.gstDeduct20 || false,
+    gstAmount:    t.gstAmount || 0,
+    gstDeduction: t.gstDeduction || 0,
+    totalInvoice: t.totalInvoice || t.cFreight || 0,
+    incomeTax:    t.incomeTax || 0,
+    invoiceTotal: t.invoiceTotal || t.cFreight || 0,
+    profit:       t.profit, status: t.status,
+  };
+}
 
 // GET /v1/reports/pnl?month=2026-01
 router.get('/pnl', async (req, res, next) => {
@@ -73,7 +108,7 @@ router.get('/excel', async (req, res, next) => {
     const { fileURLToPath } = await import('url');
     const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-    const [trips, clients, vendors, fleet, staff, payrollRuns, expenses] = await Promise.all([
+    const [trips, clients, vendors, fleet, staff, payrollRuns, expenses, payments] = await Promise.all([
       prisma.trip.findMany({ include: { client: true, vendor: true, vehicle: true }, orderBy: { date: 'desc' } }),
       prisma.client.findMany({ where: { isActive: true } }),
       prisma.vendor.findMany({ where: { isActive: true } }),
@@ -81,29 +116,25 @@ router.get('/excel', async (req, res, next) => {
       prisma.staff.findMany(),
       prisma.payrollRun.findMany({ orderBy: { month: 'desc' } }),
       prisma.expense.findMany({ orderBy: { date: 'desc' } }),
+      prisma.payment.findMany(),
     ]);
 
+    const flatTrips = trips.map(flattenTripForExcel);
+
+    // Live balances (same formulas as UI) — do not send the raw stored balance column
+    const clientsOut = clients.map(c => {
+      const { balance: _stored, ...rest } = c;
+      return { ...rest, balance: computeClientBalance(c, flatTrips, payments) };
+    });
+    const vendorsOut = vendors.map(v => {
+      const { balance: _stored, ...rest } = v;
+      return { ...rest, balance: computeVendorBalance(v, flatTrips, payments) };
+    });
+
     const payload = JSON.stringify({
-      trips: trips.map(t => ({
-        id: t.id, date: t.date,
-        client:       t.client?.name  || '',
-        broker:       t.vendor?.name  || '',
-        vehicle:      t.vehicle?.reg  || '',
-        vtype:        t.vtype, builty: t.builty, bl: t.bl,
-        product:      t.product, route: t.route, weight: t.weight,
-        freightMode:  t.freightMode  || 'lumpSum',
-        cRate:        t.cRate        || 0,
-        cFreight:     t.cFreight,
-        vFreightMode: t.vFreightMode || 'lumpSum',
-        vRate:        t.vRate        || 0,
-        vFreight:     t.vFreight,
-        munshiyana:   t.munshiyana,
-        localShift:   t.localShift,
-        haltingCharges: t.haltingCharges || 0,
-        profit:       t.profit, status: t.status,
-      })),
-      clients: clients.map(c => ({ ...c })),
-      vendors: vendors.map(v => ({ ...v })),
+      trips: flatTrips,
+      clients: clientsOut,
+      vendors: vendorsOut,
       fleet:   fleet.map(f => ({ ...f, broker: f.broker?.name || '' })),
       staff:   staff.map(e => ({ ...e })),
       payroll: payrollRuns.map(p => ({ ...p })),
