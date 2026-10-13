@@ -50,7 +50,12 @@ async function request(path, opts = {}, retry = true) {
 
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    throw new Error(body.error || `API error ${res.status}`);
+    const err = new Error(body.error || `API error ${res.status}`);
+    err.status = res.status;
+    err.code = body.code;
+    err.warnings = body.warnings;
+    err.blockers = body.blockers;
+    throw err;
   }
 
   // 204 no content

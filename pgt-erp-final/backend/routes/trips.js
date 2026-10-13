@@ -3,6 +3,7 @@ import { Router } from 'express';
 import { prisma }  from '../server.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
 import { computeTripProfit, BILLED_STATUSES } from '../lib/balances.js';
+import { findTripAnomalies } from '../lib/insights.js';
 import { syncClientBalance, syncVendorBalance } from '../lib/syncBalances.js';
 import { writeAudit } from '../lib/audit.js';
 
@@ -102,6 +103,26 @@ router.post('/', requireRole('Operations'), async (req, res, next) => {
     const { ch, vh, wsc, vwsc, halt } = parseHaltingFields(b);
     const province = b.province || 'Punjab';
     const profit = computeTripProfit({ cFr, wsc, ch, vFr, mu, vh, vwsc });
+
+    // Soft anomaly / duplicate guard (override with confirmDuplicate: true)
+    const sameDay = await prisma.trip.findMany({
+      where: { date: b.date, clientId: client.id, vehicleId: vehicle.id },
+      include: INCLUDE,
+      take: 20,
+    });
+    const anomalies = findTripAnomalies(
+      { date: b.date, clientName: client.name, vehicleReg: vehicle.reg, cFreight: cFr, vFreight: vFr, profit },
+      sameDay
+    );
+    if (anomalies.blockers.length && !b.confirmDuplicate) {
+      return res.status(409).json({
+        error: anomalies.blockers[0],
+        code: 'POSSIBLE_DUPLICATE',
+        warnings: anomalies.warnings,
+        blockers: anomalies.blockers,
+      });
+    }
+
     const trip = await prisma.trip.create({
       data: { date:b.date, clientId:client.id, vendorId:vendor.id, vehicleId:vehicle.id,
         builty:b.builty||null, bl:b.bl||null, vtype:b.vtype||'40 Ft Container',
@@ -127,7 +148,10 @@ router.post('/', requireRole('Operations'), async (req, res, next) => {
       table: 'trips', recordId: trip.id, action: 'create',
       newValues: flattenTrip(trip), userId: req.user?.id,
     });
-    return res.status(201).json({ data: flattenTrip(trip) });
+    return res.status(201).json({
+      data: flattenTrip(trip),
+      warnings: anomalies.warnings,
+    });
   } catch (e) { next(e); }
 });
 
@@ -149,6 +173,38 @@ router.put('/:id', requireRole('Operations'), async (req, res, next) => {
     const { ch, vh, wsc, vwsc, halt } = parseHaltingFields(b);
     const province = b.province || 'Punjab';
     const profit = computeTripProfit({ cFr, wsc, ch, vFr, mu, vh, vwsc });
+
+    const sameDay = await prisma.trip.findMany({
+      where: {
+        date: b.date,
+        clientId: client?.id || undefined,
+        vehicleId: vehicle.id,
+        NOT: { id },
+      },
+      include: INCLUDE,
+      take: 20,
+    });
+    const anomalies = findTripAnomalies(
+      {
+        date: b.date,
+        clientName: client?.name || b.client,
+        vehicleReg: vehicle.reg,
+        cFreight: cFr,
+        vFreight: vFr,
+        profit,
+      },
+      sameDay,
+      id
+    );
+    if (anomalies.blockers.length && !b.confirmDuplicate) {
+      return res.status(409).json({
+        error: anomalies.blockers[0],
+        code: 'POSSIBLE_DUPLICATE',
+        warnings: anomalies.warnings,
+        blockers: anomalies.blockers,
+      });
+    }
+
     const trip = await prisma.trip.update({ where:{id}, data:{
       date:b.date, clientId:client?.id, vendorId:vendor?.id, vehicleId:vehicle.id,
       builty:b.builty||null, bl:b.bl||null, vtype:b.vtype, product:b.product, route:b.route,
@@ -171,7 +227,10 @@ router.put('/:id', requireRole('Operations'), async (req, res, next) => {
       table: 'trips', recordId: trip.id, action: 'update',
       newValues: flattenTrip(trip), userId: req.user?.id,
     });
-    return res.json({ data: flattenTrip(trip) });
+    return res.json({
+      data: flattenTrip(trip),
+      warnings: anomalies.warnings,
+    });
   } catch (e) { next(e); }
 });
 
