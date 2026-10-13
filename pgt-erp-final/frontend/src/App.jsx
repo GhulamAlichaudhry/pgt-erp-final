@@ -1680,7 +1680,7 @@ const Dashboard = ({trips,clients,vendors,fleet,expenses=[],go,userRole="Super A
               );
             })}
             <div style={{marginTop:5,padding:"9px 11px",background:"linear-gradient(135deg,#1B2A4A,#243558)",borderRadius:8}}>
-              <div style={{fontSize:9,color:"#ffffff50",textTransform:"uppercase",letterSpacing:".5px",marginBottom:4}}>Jan 2026 Summary</div>
+              <div style={{fontSize:9,color:"#ffffff50",textTransform:"uppercase",letterSpacing:".5px",marginBottom:4}}>{dHasFilter?`${dPeriodLbl} Summary`:"Overall Summary"}</div>
               <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:6}}>
                 {[["Trips",""+trips.length],["Revenue",(rev/1e6).toFixed(1)+"M"],["Profit",(prof/1e3).toFixed(0)+"K"],["Avg/Trip",trips.length?pkr(Math.round(prof/trips.length)):"—"]].map(([l,v])=>(
                   <div key={l} style={{textAlign:"center"}}>
