@@ -1508,11 +1508,43 @@ const Dashboard = ({trips,clients,vendors,fleet,expenses=[],go,userRole="Super A
   // SVG smooth line chart
   const W=540,H=140;
   const keys=["rev","cost","prof"],colors=["#3B82F6","#F59E0B","#22C55E"];
+  const keyLbl={rev:"Rev",cost:"Cost",prof:"Profit"};
   const allV=keys.flatMap(k=>monthData.map(d=>d[k]));
   const mn=Math.min(...allV)*0.85,mxV=Math.max(...allV)*1.08||1;
   const cx=i=>(i/(monthData.length-1))*(W-40)+20;
   const cy=v=>H-((v-mn)/(mxV-mn||1))*(H-10)-5;
   const mkP=pts=>{let d="M "+cx(0)+" "+cy(pts[0]);for(let i=1;i<pts.length;i++){const m=(cx(i-1)+cx(i))/2;d+=" C "+m+" "+cy(pts[i-1])+", "+m+" "+cy(pts[i])+", "+cx(i)+" "+cy(pts[i]);}return d;};
+  // End labels (latest month) — shift right + vertical deconflict so close values stay readable
+  const lastI = monthData.length - 1;
+  const lastX = cx(lastI);
+  const endLabels = (() => {
+    const last = monthData[lastI] || {};
+    const rows = keys.map((k, i) => ({
+      k, i, color: colors[i],
+      text: `${keyLbl[k]} ${fmtAmt(last[k])}`,
+      y: cy(last[k] || 0),
+      rawY: cy(last[k] || 0),
+    })).sort((a, b) => a.rawY - b.rawY);
+    const minGap = 14;
+    for (let i = 1; i < rows.length; i++) {
+      if (rows[i].y - rows[i - 1].y < minGap) rows[i].y = rows[i - 1].y + minGap;
+    }
+    // Keep within chart vertical bounds
+    const top = 10, bot = H - 4;
+    if (rows.length && rows[0].y < top) {
+      const shift = top - rows[0].y;
+      rows.forEach(r => { r.y += shift; });
+    }
+    if (rows.length && rows[rows.length - 1].y > bot) {
+      const shift = rows[rows.length - 1].y - bot;
+      rows.forEach(r => { r.y -= shift; });
+    }
+    // Re-enforce gaps after clamp
+    for (let i = 1; i < rows.length; i++) {
+      if (rows[i].y - rows[i - 1].y < minGap) rows[i].y = rows[i - 1].y + minGap;
+    }
+    return rows;
+  })();
 
   // Ring donut
   const rSlices=[{v:fStat("On Trip"),c:"#F59E0B",l:"On Trip"},{v:fStat("Available"),c:"#22C55E",l:"Available"},{v:fStat("Maintenance"),c:"#EF4444",l:"Maintenance"},{v:0,c:"#CBD5E1",l:"Inactive"}];
@@ -1597,7 +1629,7 @@ const Dashboard = ({trips,clients,vendors,fleet,expenses=[],go,userRole="Super A
             </div>
           </div>
           <div style={{padding:"14px 16px 6px"}}>
-            <svg viewBox={"-30 -5 "+(W+50)+" "+(H+26)} style={{width:"100%",height:"auto",display:"block",overflow:"visible"}}>
+            <svg viewBox={"-30 -8 "+(W+110)+" "+(H+30)} style={{width:"100%",height:"auto",display:"block",overflow:"visible"}}>
               <defs>
                 {keys.map((k,i)=>(
                   <linearGradient key={k} id={"dlg"+k} x1="0" y1="0" x2="0" y2="1">
@@ -1619,15 +1651,19 @@ const Dashboard = ({trips,clients,vendors,fleet,expenses=[],go,userRole="Super A
                 return <g key={k}>
                   <path d={areaD} fill={"url(#dlg"+k+")"}/>
                   <path d={mkP(pts)} fill="none" stroke={colors[i]} strokeWidth="2.5" strokeLinecap="round"/>
-                  {monthData.map((d,j)=>{
-                    const isLast=j===monthData.length-1;
-                    return <g key={j}>
-                      <circle cx={cx(j)} cy={cy(d[k])} r={isLast?5:3} fill={colors[i]} stroke="#fff" strokeWidth="2"/>
-                      {isLast&&<text x={cx(j)} y={cy(d[k])-9} textAnchor="middle" fontSize="8.5" fill={colors[i]} fontWeight="800">{fmtAmt(d[k])}</text>}
-                    </g>;
-                  })}
+                  {monthData.map((d,j)=>(
+                    <circle key={j} cx={cx(j)} cy={cy(d[k])} r={j===lastI?5:3} fill={colors[i]} stroke="#fff" strokeWidth="2"/>
+                  ))}
                 </g>;
               })}
+              {/* Deconflicted end-of-series labels (avoids Oct overlap when Rev≈Cost) */}
+              {endLabels.map(lb=>(
+                <g key={"endlbl-"+lb.k}>
+                  <line x1={lastX+6} y1={lb.rawY} x2={lastX+14} y2={lb.y} stroke={lb.color} strokeWidth="1" strokeOpacity="0.55"/>
+                  <rect x={lastX+14} y={lb.y-8} width={Math.max(52, lb.text.length*5.2)} height={12} rx="3" fill="#fff" stroke={lb.color} strokeWidth="1" strokeOpacity="0.35"/>
+                  <text x={lastX+18} y={lb.y+1.5} textAnchor="start" fontSize="8.5" fill={lb.color} fontWeight="800">{lb.text}</text>
+                </g>
+              ))}
               {monthData.map((d,i)=><text key={i} x={cx(i)} y={H+18} textAnchor="middle" fontSize="10" fill="#64748B" fontWeight="600">{d.m}</text>)}
             </svg>
           </div>
