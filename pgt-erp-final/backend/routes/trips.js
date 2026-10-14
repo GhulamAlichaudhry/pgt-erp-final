@@ -139,6 +139,7 @@ router.post('/', requireRole('Operations'), async (req, res, next) => {
         profit, status:b.status||'Booked',
         driverId: b.driverId || null,
         driverName: b.driverName || null,
+        driverPhone: b.driverPhone || null,
         createdById:req.user.id },
       include: INCLUDE
     });
@@ -220,6 +221,7 @@ router.put('/:id', requireRole('Operations'), async (req, res, next) => {
       profit, status:b.status,
       driverId: b.driverId || null,
       driverName: b.driverName || null,
+      driverPhone: b.driverPhone || null,
     }, include:INCLUDE });
     await syncFleetForStatus(vehicle.id, trip.status);
     await syncPartiesForTrip(trip);
@@ -299,7 +301,7 @@ router.post('/recycle/:id/restore', requireRole('Accounts Manager'), async (req,
       gstDeduction:snap.gstDeduction||0, totalInvoice:snap.totalInvoice||snap.cFreight||0,
       incomeTax:snap.incomeTax||0, invoiceTotal:snap.invoiceTotal||snap.cFreight||0,
       profit:snap.profit||0, status:snap.status,
-      driverId:snap.driverId||null, driverName:snap.driverName||null,
+      driverId:snap.driverId||null, driverName:snap.driverName||null, driverPhone:snap.driverPhone||null,
     }, include:INCLUDE });
     await prisma.deletedTrip.update({ where:{id:recycleId}, data:{isRestored:true, restoredAt:new Date()} });
     await syncFleetForStatus(vehicle.id, restored.status);
@@ -339,7 +341,7 @@ function flattenTrip(t) {
     incomeTax:t.incomeTax||0,
     invoiceTotal:t.invoiceTotal||t.cFreight||0,
     profit:t.profit, status:t.status,
-    driverId:t.driverId||null, driverName:t.driverName||null,
+    driverId:t.driverId||null, driverName:t.driverName||null, driverPhone:t.driverPhone||null,
     clientId:t.clientId, vendorId:t.vendorId, vehicleId:t.vehicleId
   };
 }

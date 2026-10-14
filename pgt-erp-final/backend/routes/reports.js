@@ -41,6 +41,7 @@ function flattenTripForExcel(t) {
     profit:       t.profit, status: t.status,
     driverId:     t.driverId || null,
     driverName:   t.driverName || null,
+    driverPhone:  t.driverPhone || null,
   };
 }
 

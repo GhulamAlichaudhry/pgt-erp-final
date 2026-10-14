@@ -131,8 +131,9 @@ model Trip {
   invoiceTotal          Int      @default(0)
   profit                Int      @default(0)
   status                String   @default("Booked")
-  driverId              String?   // Staff.id when assigned
-  driverName            String?   // denormalized for display / excel
+  driverId              String?   // Staff.id when assigned (null for external/custom driver)
+  driverName            String?   // staff name or manually entered external driver
+  driverPhone           String?   // phone for external/custom driver (optional for staff)
   createdById String?
   createdBy User?    @relation(fields: [createdById], references: [id])
   createdAt DateTime @default(now())

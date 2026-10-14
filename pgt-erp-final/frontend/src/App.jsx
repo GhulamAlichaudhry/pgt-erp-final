@@ -573,6 +573,10 @@ const TripModal = ({init,clients,vendors,fleet,staff=[],trips=[],customVtypes,se
   const [newDest,sNDST]=useState("");   const [addingDest,sADST]=useState(false);
   const [newClientName,sNCL]=useState("");  const [addingClient,sACL]=useState(false);
   const [newVendorName,sNVN]=useState("");  const [addingVendor,sAVN]=useState(false);
+  const isExternalDriverInit = !!(init && !init.driverId && init.driverName);
+  const [addingDriver,sADR]=useState(isExternalDriverInit);
+  const [customDriverName,sCDN]=useState(isExternalDriverInit ? (init.driverName||"") : "");
+  const [customDriverPhone,sCDP]=useState(isExternalDriverInit ? (init.driverPhone||"") : "");
   const blank = {
     date:today(), client:"", broker:"", vehicle:"", builty:"", bl:"",
     vtype:"40 Ft Container", product:"", route:"", province:"Punjab", weight:"",
@@ -580,7 +584,7 @@ const TripModal = ({init,clients,vendors,fleet,staff=[],trips=[],customVtypes,se
     vFreightMode:"lumpSum", vRate:"", vFreight:"",
     munshiyana:"0", localShift:"0", clientHalting:"0", vendorHalting:"0",
     weightStationCharges:"0", vendorWeightStation:"0",
-    driverId:"", driverName:"",
+    driverId:"", driverName:"", driverPhone:"",
     isGSTInvoice:false, gstPct:"16", gstDeduct20:false,
     gstAmount:0, incomeTax:0, invoiceTotal:0,
     profit:"", status:"Booked"
@@ -596,10 +600,20 @@ const TripModal = ({init,clients,vendors,fleet,staff=[],trips=[],customVtypes,se
     weightStationCharges:   init.weightStationCharges||"0",
     province:               init.province||"Punjab",
     vendorWeightStation:    init.vendorWeightStation||"0",
+    driverId:               init.driverId||"",
+    driverName:             init.driverName||"",
+    driverPhone:            init.driverPhone||"",
     isGSTInvoice:           init.isGSTInvoice||false,
     gstPct:                 init.gstPct||"16",
     gstDeduct20:            init.gstDeduct20||false,
   } : blank);
+
+  const applyCustomDriver = () => {
+    const name = customDriverName.trim();
+    if (!name) { alert("Enter driver name"); return; }
+    sf(p => ({ ...p, driverId: "", driverName: name, driverPhone: customDriverPhone.trim() }));
+    sADR(false);
+  };
 
   const upd = (k,v) => {
     const n = {...f,[k]:v};
@@ -757,15 +771,61 @@ const TripModal = ({init,clients,vendors,fleet,staff=[],trips=[],customVtypes,se
               <input className="fc" list="vlist" placeholder="JW-6444" value={f.vehicle} onChange={e=>upd("vehicle",e.target.value)}/>
               <datalist id="vlist">{fleet.map(v=><option key={v.id} value={v.reg}/>)}</datalist>
             </div>
-            <div className="fgp"><label className="flab">Driver (Staff)</label>
-              <select className="fc" value={f.driverId||""} onChange={e=>{
-                const id=e.target.value;
-                const d=drivers.find(x=>x.id===id);
-                sf(p=>({...p, driverId:id, driverName:d?d.name:""}));
-              }}>
-                <option value="">— Unassigned —</option>
-                {drivers.map(d=><option key={d.id} value={d.id}>{d.id} · {d.name}{d.pos?` (${d.pos})`:""}</option>)}
-              </select>
+            <div className="fgp"><label className="flab">Driver</label>
+              {!addingDriver ? (
+                <div>
+                  <div style={{display:"flex",gap:5}}>
+                    <select className="fc" style={{flex:1}} value={f.driverId||""} onChange={e=>{
+                      const id=e.target.value;
+                      const d=drivers.find(x=>x.id===id);
+                      sCDN(""); sCDP("");
+                      sf(p=>({...p, driverId:id, driverName:d?d.name:"", driverPhone:d?.phone||""}));
+                    }}>
+                      <option value="">— Unassigned —</option>
+                      {drivers.map(d=><option key={d.id} value={d.id}>{d.id} · {d.name}{d.pos?` (${d.pos})`:""}</option>)}
+                    </select>
+                    <button type="button" title="Add external driver (name + phone)" onClick={()=>{
+                      sADR(true);
+                      sCDN(f.driverId ? "" : (f.driverName||""));
+                      sCDP(f.driverId ? "" : (f.driverPhone||""));
+                    }}
+                      style={{padding:"0 9px",background:"var(--am)",color:"#fff",border:"none",borderRadius:7,cursor:"pointer",fontSize:14,fontWeight:800}}>+</button>
+                  </div>
+                  {!f.driverId && f.driverName && (
+                    <div style={{marginTop:5,padding:"6px 9px",background:"#FFFBEB",border:"1px solid #FDE68A",borderRadius:7,fontSize:11,color:"#92400E"}}>
+                      External driver: <strong>{f.driverName}</strong>
+                      {f.driverPhone ? ` · ${f.driverPhone}` : ""}
+                      <button type="button" onClick={()=>{sf(p=>({...p,driverId:"",driverName:"",driverPhone:""}));sCDN("");sCDP("");}}
+                        style={{marginLeft:8,border:"none",background:"transparent",color:"#DC2626",cursor:"pointer",fontWeight:700,fontSize:11}}>Clear</button>
+                    </div>
+                  )}
+                  <div style={{fontSize:9,color:"var(--mu)",marginTop:3}}>Staff list, or + for outside driver name &amp; phone</div>
+                </div>
+              ) : (
+                <div style={{padding:"8px 10px",background:"#FFFBEB",border:"1.5px solid #FDE68A",borderRadius:8}}>
+                  <div style={{fontSize:10,fontWeight:800,color:"#92400E",marginBottom:6}}>External driver (not on staff list)</div>
+                  <div className="fg fg2" style={{marginBottom:6}}>
+                    <div className="fgp" style={{marginBottom:0}}>
+                      <label className="flab">Driver Name *</label>
+                      <input className="fc" placeholder="e.g. Ali Raza" value={customDriverName} autoFocus
+                        onChange={e=>sCDN(e.target.value)}
+                        onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();applyCustomDriver();} if(e.key==="Escape")sADR(false);}}/>
+                    </div>
+                    <div className="fgp" style={{marginBottom:0}}>
+                      <label className="flab">Phone Number</label>
+                      <input className="fc" placeholder="03XX-XXXXXXX" value={customDriverPhone}
+                        onChange={e=>sCDP(e.target.value)}
+                        onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();applyCustomDriver();} if(e.key==="Escape")sADR(false);}}/>
+                    </div>
+                  </div>
+                  <div style={{display:"flex",gap:5}}>
+                    <button type="button" onClick={applyCustomDriver}
+                      style={{padding:"5px 12px",background:"var(--gn)",color:"#fff",border:"none",borderRadius:7,cursor:"pointer",fontWeight:700,fontSize:12}}>✓ Use Driver</button>
+                    <button type="button" onClick={()=>sADR(false)}
+                      style={{padding:"5px 10px",background:"var(--bd)",border:"none",borderRadius:7,cursor:"pointer",fontSize:12}}>✕ Cancel</button>
+                  </div>
+                </div>
+              )}
             </div>
             <div className="fgp"><label className="flab">Vehicle Type</label>
               <div style={{display:"flex",gap:5}}>
@@ -1059,6 +1119,18 @@ const TripModal = ({init,clients,vendors,fleet,staff=[],trips=[],customVtypes,se
           const wsc  = parseFloat(f.weightStationCharges)||0;
           const vwsc = parseFloat(f.vendorWeightStation)||0;
           const profit = computeTripProfit({ cFr, wsc, ch, vFr, mu, vh, vwsc });
+          // If external-driver panel is open, take name/phone from it
+          let drvId = f.driverId || null;
+          let drvName = f.driverName || null;
+          let drvPhone = f.driverPhone || null;
+          if (addingDriver || (!drvId && customDriverName.trim())) {
+            if (!customDriverName.trim() && !drvName) { alert("Enter driver name or pick staff"); return; }
+            if (customDriverName.trim()) {
+              drvId = null;
+              drvName = customDriverName.trim();
+              drvPhone = customDriverPhone.trim() || null;
+            }
+          }
           const payload = {...f, id:isEdit?f.id:uid(),
             cFreight:cFr, vFreight:vFr, munshiyana:mu, localShift:ls,
             clientHalting:ch, vendorHalting:vh,
@@ -1066,8 +1138,9 @@ const TripModal = ({init,clients,vendors,fleet,staff=[],trips=[],customVtypes,se
             weightStationCharges:wsc,
             vendorWeightStation:vwsc,
             province:f.province||"Punjab",
-            driverId:f.driverId||null,
-            driverName:f.driverName||null,
+            driverId:drvId,
+            driverName:drvName,
+            driverPhone:drvPhone,
             isGSTInvoice:f.isGSTInvoice||false,
             gstPct:f.gstPct||"16",
             gstDeduct20:f.gstDeduct20||false,

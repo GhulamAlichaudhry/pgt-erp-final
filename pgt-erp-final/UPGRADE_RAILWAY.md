@@ -28,7 +28,7 @@ In Railway → service → **Settings**:
    Railway start command runs `npx prisma db push` then `node server.js` — **no seed wipe**.
 
 3. **Schema sync** happens automatically on start (`db push`). It only adds:
-- `trips.driverId`, `trips.driverName` (nullable)
+- `trips.driverId`, `trips.driverName`, `trips.driverPhone` (nullable)
 - table `payroll_lines`
 
 4. **Optional:** Login as Super Admin → Settings → Danger Zone → **Recompute All Profits & Balances**  
