@@ -6,6 +6,7 @@ import { computeTripProfit, BILLED_STATUSES } from '../lib/balances.js';
 import { findTripAnomalies } from '../lib/insights.js';
 import { syncClientBalance, syncVendorBalance } from '../lib/syncBalances.js';
 import { writeAudit } from '../lib/audit.js';
+import { pageParams } from '../lib/page.js';
 
 const router = Router();
 router.use(authenticate);
@@ -50,17 +51,39 @@ function parseHaltingFields(b) {
 // GET /v1/trips
 router.get('/', async (req, res, next) => {
   try {
-    const { q, status, clientId, from, to } = req.query;
+    const { q, status, clientId, from, to, province, client } = req.query;
     const where = {};
     if (status)   where.status   = status;
     if (clientId) where.clientId = parseInt(clientId);
+    if (province) where.province = province;
+    if (client)   where.client   = { name: client };
     if (from || to) where.date   = { gte: from || '2000-01-01', lte: to || '2099-12-31' };
-    const trips = await prisma.trip.findMany({ where, include: INCLUDE, orderBy: { date: 'desc' } });
-    const data = trips.map(flattenTrip);
-    const result = q ? data.filter(t =>
-      (t.vehicle + t.client + t.broker + t.product + (t.builty||'')).toLowerCase().includes(q.toLowerCase())
-    ) : data;
-    return res.json({ data: result });
+    if (q) {
+      where.OR = [
+        { builty: { contains: q, mode: 'insensitive' } },
+        { product: { contains: q, mode: 'insensitive' } },
+        { route: { contains: q, mode: 'insensitive' } },
+        { client: { name: { contains: q, mode: 'insensitive' } } },
+        { vendor: { name: { contains: q, mode: 'insensitive' } } },
+        { vehicle: { reg: { contains: q, mode: 'insensitive' } } },
+      ];
+    }
+    const page = pageParams(req.query);
+    const [total, trips] = await Promise.all([
+      prisma.trip.count({ where }),
+      prisma.trip.findMany({
+        where,
+        include: INCLUDE,
+        orderBy: { date: 'desc' },
+        ...(page.all ? {} : { skip: page.offset, take: page.limit }),
+      }),
+    ]);
+    return res.json({
+      data: trips.map(flattenTrip),
+      total,
+      limit: page.all ? total : page.limit,
+      offset: page.offset,
+    });
   } catch (e) { next(e); }
 });
 
@@ -315,6 +338,54 @@ router.delete('/recycle/:id', requireRole('Super Admin'), async (req, res, next)
   try {
     await prisma.deletedTrip.delete({ where:{id:parseInt(req.params.id)} });
     return res.json({ message:'Permanently deleted' });
+  } catch (e) { next(e); }
+});
+
+const MAX_DOC_BYTES = 1_500_000;
+
+router.get('/:id/documents', async (req, res, next) => {
+  try {
+    const rows = await prisma.tripDocument.findMany({
+      where: { tripId: parseInt(req.params.id) },
+      orderBy: { createdAt: 'desc' },
+      select: { id: true, tripId: true, kind: true, filename: true, mime: true, createdAt: true },
+    });
+    return res.json({ data: rows });
+  } catch (e) { next(e); }
+});
+
+router.post('/:id/documents', requireRole('Operations'), async (req, res, next) => {
+  try {
+    const tripId = parseInt(req.params.id);
+    const trip = await prisma.trip.findUnique({ where: { id: tripId } });
+    if (!trip) return res.status(404).json({ error: 'Trip not found' });
+    const mime = req.body.mime || 'image/jpeg';
+    const filename = String(req.body.filename || 'builty.jpg').slice(0, 180);
+    const raw = String(req.body.dataBase64 || '').replace(/^data:[^;]+;base64,/, '');
+    const data = Buffer.from(raw, 'base64');
+    if (!data.length) return res.status(400).json({ error: 'Photo data is required' });
+    if (data.length > MAX_DOC_BYTES) return res.status(400).json({ error: 'Photo must be under 1.5 MB' });
+    const doc = await prisma.tripDocument.create({
+      data: { tripId, kind: req.body.kind || 'builty', filename, mime, data, createdById: req.user?.id || null },
+    });
+    await writeAudit(prisma, {
+      table: 'trip_documents', recordId: doc.id, action: 'create',
+      newValues: { tripId, filename, mime }, userId: req.user?.id,
+    });
+    return res.status(201).json({ data: { id: doc.id, tripId, kind: doc.kind, filename, mime, createdAt: doc.createdAt } });
+  } catch (e) { next(e); }
+});
+
+router.get('/documents/:docId', async (req, res, next) => {
+  try {
+    const doc = await prisma.tripDocument.findUnique({ where: { id: parseInt(req.params.docId) } });
+    if (!doc) return res.status(404).json({ error: 'Document not found' });
+    return res.json({
+      data: {
+        id: doc.id, tripId: doc.tripId, kind: doc.kind, filename: doc.filename, mime: doc.mime,
+        dataBase64: doc.data.toString('base64'),
+      },
+    });
   } catch (e) { next(e); }
 });
 

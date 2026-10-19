@@ -1,12 +1,14 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import * as API from "./api.js";
 import { downloadFullExcel, downloadTripsExcel, downloadClientsExcel, downloadVendorsExcel } from './excel.js';
 import {
   BILLED_STATUSES,
-  computeClientBalance,
-  computeVendorBalance,
   computeTripProfit,
 } from './lib/balances.js';
+import { computeGstInvoice } from './lib/tax.js';
+import { buildClientLedger, buildVendorLedger } from './lib/statement.js';
+import FieldPage from './pages/FieldPage.jsx';
+import AuditPanel from './pages/AuditPanel.jsx';
 import {
   MARGIN_WARN_PCT,
   tripMarginPct,
@@ -473,91 +475,7 @@ const ConfirmDel = ({msg,onYes,onNo}) => (
   </div></div>
 );
 
-// ─── BALANCE AUTOMATION HELPERS ────────────────────────────
-// Balance formulas live in ./lib/balances.js (must match backend/lib/balances.js)
-
-// Build auto ledger for a client from trips + manual payments
-function buildClientLedger(client, trips, manualPayments) {
-  const entries = [];
-  let bal = client.ob||0;
-  if (client.ob > 0) {
-    entries.push({id:'ob-'+client.id, date:'', vno:'OB', desc:'Opening Balance', debit:client.ob, credit:0, balance:bal});
-  }
-  // Trip invoices (billed statuses)
-  const billedTrips = trips
-    .filter(t => t.client === client.name && BILLED_STATUSES.includes(t.status))
-    .sort((a,b) => a.date.localeCompare(b.date));
-  billedTrips.forEach(t => {
-    const halt     = (t.clientHalting||0);
-    const wsc      = t.weightStationCharges||0;
-    const baseAmt  = (t.cFreight||0) + halt + wsc;
-    const isGST    = t.isGSTInvoice||false;
-    // For GST trips: debit = invoiceTotal (final payable after GST + income tax)
-    // For non-GST trips: debit = base freight + extras
-    const totalDebit = isGST && t.invoiceTotal ? t.invoiceTotal : baseAmt;
-    bal += totalDebit;
-    entries.push({id:'t-'+t.id, date:t.date, vno:`INV-${t.builty||t.id}`,
-      desc:`${t.vehicle} · ${t.product} · ${t.route}`,
-      debit:totalDebit, credit:0, balance:bal,
-      statusBadge:t.status,
-      halting:halt, freightOnly:t.cFreight||0, wsc,
-      isGST, gstPct:t.gstPct||'16', gstDeduct20:t.gstDeduct20||false,
-      gstAmount:t.gstAmount||0, gstDeduction:t.gstDeduction||0,
-      totalInvoice:(t.totalInvoice||(t.baseAmt||0)+(t.gstAmount||0)),
-      incomeTax:t.incomeTax||0,
-      invoiceTotal:t.invoiceTotal||0, baseAmt});
-  });
-  // Manual payments received
-  (manualPayments||[])
-    .filter(p => p.clientId === client.id)
-    .sort((a,b) => a.date.localeCompare(b.date))
-    .forEach(p => {
-      bal -= (p.amount||0);
-      entries.push({id:'p-'+p.id, date:p.date, vno:`REC-${p.id}`,
-        desc:`Payment received · ${p.method||'Bank Transfer'} · ${p.ref||''}`,
-        debit:0, credit:p.amount, balance:bal});
-    });
-  return entries;
-}
-
-// Build auto ledger for a vendor from trips + manual payments
-function buildVendorLedger(vendor, trips, manualPayments) {
-  const entries = [];
-  // Use ONLY vendor.ob explicitly — vendor.balance is dynamic, NEVER use as opening balance
-  const ob = vendor.ob || 0;
-  let bal = ob;
-  // Show opening balance row if exists
-  if(ob > 0) {
-    entries.push({id:'ob-'+vendor.id, date:'', vno:'OB',
-      desc:'Opening Balance', debit:ob, credit:0, balance:bal,
-      vFreightOnly:0, vendorHalting:0, munshiyana:0});
-  }
-  const billedTrips = trips
-    .filter(t => t.broker === vendor.name && BILLED_STATUSES.includes(t.status))
-    .sort((a,b) => a.date.localeCompare(b.date));
-  billedTrips.forEach(t => {
-    const mu = t.munshiyana||0;
-    const vh = (t.vendorHalting||0);
-    const ch = (t.clientHalting||0);
-    const vwsc = t.vendorWeightStation||0;
-    const netPayable = (t.vFreight||0) + vh + vwsc - mu;  // Freight + Halting + VendorWSC - Munshiyana
-    bal += netPayable;
-    entries.push({id:'t-'+t.id, date:t.date, vno:`FR-${t.builty||t.id}`,
-      desc:`${t.vehicle} · ${t.product} · ${t.route} · [${t.status}]`,
-      debit:netPayable, credit:0, balance:bal,
-      munshiyana:mu, vendorHalting:vh, clientHalting:ch, vFreightOnly:t.vFreight||0});
-  });
-  (manualPayments||[])
-    .filter(p => p.vendorId === vendor.id)
-    .sort((a,b) => a.date.localeCompare(b.date))
-    .forEach(p => {
-      bal -= (p.amount||0);
-      entries.push({id:'p-'+p.id, date:p.date, vno:`PAY-${p.id}`,
-        desc:`Payment made · ${p.method||'Bank Transfer'} · ${p.ref||''}`,
-        debit:0, credit:p.amount, balance:bal});
-    });
-  return entries;
-}
+// Balance formulas live in ./lib/balances.js. Ledger rows live in ./lib/statement.js.
 
 // ─── TRIP MODAL ────────────────────────────────────────────
 // Freight modes: lumpSum (direct Rs amount) | perTon (weight × rate)
@@ -657,21 +575,16 @@ const TripModal = ({init,clients,vendors,fleet,staff=[],trips=[],customVtypes,se
     // Step 4: incomeTax = totalInvoice × 6%
     // Step 5: gstDeduction = gstRaw × 20% (only if gstDeduct20, applied separately at end)
     // Step 6: netReceivable = totalInvoice − incomeTax − gstDeduction
-    if(n.isGSTInvoice && cf > 0) {
-      const gstPctN      = parseFloat(n.gstPct)||16;
-      const subTotal     = cf + ch;                                         // freight + client halting
-      const gstRaw       = Math.round(subTotal * gstPctN / 100);           // full GST on subTotal
-      const totalInvoice = subTotal + gstRaw;                               // total before deductions
-      const incomeTx     = Math.round(totalInvoice * 0.06);                 // 6% on full total
-      const gstDeduction = n.gstDeduct20 ? Math.round(gstRaw * 0.20) : 0; // 20% of GST separately
-      n.gstAmount    = gstRaw;                                               // store full GST
-      n.gstDeduction = gstDeduction;
-      n.incomeTax    = incomeTx;
-      n.invoiceTotal = totalInvoice - incomeTx - gstDeduction;              // net receivable
-      n.totalInvoice = totalInvoice;                                         // store gross total too
-    } else {
-      n.gstAmount = 0; n.gstDeduction = 0; n.incomeTax = 0;
-      n.invoiceTotal = cf; n.totalInvoice = cf;
+    {
+      const tax = computeGstInvoice({
+        cFreight: cf, clientHalting: ch, gstPct: n.gstPct,
+        gstDeduct20: n.gstDeduct20, isGSTInvoice: n.isGSTInvoice,
+      });
+      n.gstAmount = tax.gstAmount;
+      n.gstDeduction = tax.gstDeduction;
+      n.incomeTax = tax.incomeTax;
+      n.invoiceTotal = tax.invoiceTotal;
+      n.totalInvoice = tax.totalInvoice;
     }
     sf(n);
   };
@@ -1286,7 +1199,10 @@ const LedgerModal = ({party,entries,type,onClose,onPayment,canPay=true,onEditPay
             </div>
             {wa.url ? (
               <a href={wa.url} target="_blank" rel="noreferrer" className="btn b-g b-sm" style={{textDecoration:"none"}}
-                onClick={()=>toast&&toast("WhatsApp reminder opened")}>💬 Send Reminder</a>
+                onClick={()=>{
+                  if(party?.id) API.logReminder(party.id, wa.message).catch(()=>{});
+                  toast&&toast("WhatsApp reminder opened and logged");
+                }}>💬 Send Reminder</a>
             ) : (
               <button className="btn b-o b-sm" disabled title="Phone required">💬 Send Reminder</button>
             )}
@@ -1513,12 +1429,21 @@ const Sparkline = ({data, color="#1B2A4A", h=28}) => {
 
 // ─── PAGES ───────────────────────────────────────────────
 const Dashboard = ({trips,clients,vendors,fleet,expenses=[],go,userRole="Super Admin"}) => {
+  const [overview, setOverview] = useState(null);
   // ── Period filter (Month / Year / Date range) ──
   const [dMo,setDMo]   = useState('');  // YYYY-MM
   const [dYr,setDYr]   = useState('');  // YYYY
   const [dFrom,setDFrom]= useState(''); // YYYY-MM-DD
   const [dTo,setDTo]   = useState('');  // YYYY-MM-DD
   const dHasFilter = !!(dMo||dYr||dFrom||dTo);
+  useEffect(() => {
+    const params = {};
+    if (dFrom) params.from = dFrom;
+    if (dTo) params.to = dTo;
+    if (dMo) params.month = dMo;
+    if (dYr) params.year = dYr;
+    API.fetchOverview(params).then(r => setOverview(r.data)).catch(() => setOverview(null));
+  }, [dMo, dYr, dFrom, dTo]);
   const dPeriodLbl = dFrom&&dTo ? `${dFrom} → ${dTo}`
     : dMo ? (()=>{const[y,m]=dMo.split('-');return ['','Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][+m]+' '+y;})()
     : dYr ? `Year ${dYr}` : 'All Time';
@@ -1532,14 +1457,14 @@ const Dashboard = ({trips,clients,vendors,fleet,expenses=[],go,userRole="Super A
   });
   // Only count billed trips in revenue/cost (same as what's in receivable)
   const billedTrips=fdTrips.filter(t=>BILLED_STATUSES.includes(t.status));
-  const rev=billedTrips.reduce((s,t)=>s+(t.cFreight||0),0);
-  const vPay=billedTrips.reduce((s,t)=>s+(t.vFreight||0),0);
+  const rev=overview ? overview.revenue : billedTrips.reduce((s,t)=>s+(t.cFreight||0),0);
+  const vPay=overview ? overview.vendorCost : billedTrips.reduce((s,t)=>s+(t.vFreight||0),0);
   const mu=billedTrips.reduce((s,t)=>s+(t.munshiyana||0),0);
   const ls=billedTrips.reduce((s,t)=>s+(t.localShift||0),0);
-  const prof=rev-vPay+mu-ls; // correct: munshiyana adds to margin
+  const prof=overview ? overview.netProfit : rev-vPay+mu-ls;
   // Live balances computed from trips
-  const recv=clients.reduce((s,c)=>s+computeClientBalance(c,trips,c._payments||[]),0);
-  const pay=vendors.reduce((s,v)=>s+computeVendorBalance(v,trips,v._payments||[]),0);
+  const recv=overview ? overview.totalReceivables : clients.reduce((s,c)=>s+(c.balance||0),0);
+  const pay=overview ? overview.totalPayables : vendors.reduce((s,v)=>s+(v.balance||0),0);
   const onTrip=fleet.filter(f=>f.status==="On Trip").length;
   const fStat=s=>fleet.filter(f=>f.status===s).length;
 
@@ -1552,7 +1477,10 @@ const Dashboard = ({trips,clients,vendors,fleet,expenses=[],go,userRole="Super A
     return String(Math.round(n));
   };
   const nowRef = new Date();
-  const monthData = [2,1,0].map(offset => {
+  const monthData = overview?.months?.length >= 2 ? overview.months.slice(-3).map(row => {
+    const [y, m] = row.key.split('-');
+    return { m: MN_SHORT[(+m || 1) - 1], key: row.key, yr: +y, rev: row.rev, cost: row.cost, prof: row.prof, exp: row.exp };
+  }) : [2,1,0].map(offset => {
     const d = new Date(nowRef.getFullYear(), nowRef.getMonth() - offset, 1);
     const key = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;
     const mt = trips.filter(t => (t.date||'').slice(0,7) === key);
@@ -1566,7 +1494,9 @@ const Dashboard = ({trips,clients,vendors,fleet,expenses=[],go,userRole="Super A
   });
   const trendLbl = `${monthData[0].m} ${monthData[0].yr} — ${monthData[monthData.length-1].m} ${monthData[monthData.length-1].yr}`;
 
-  const topC=Object.entries(fdTrips.reduce((a,t)=>{a[t.client]=(a[t.client]||0)+t.cFreight;return a},{})).sort((a,b)=>b[1]-a[1]).slice(0,5);
+  const topC=overview?.topClients?.length
+    ? overview.topClients.map(c => [c.name, c.revenue])
+    : Object.entries(fdTrips.reduce((a,t)=>{a[t.client]=(a[t.client]||0)+t.cFreight;return a},{})).sort((a,b)=>b[1]-a[1]).slice(0,5);
   const CLR=["#1B2A4A","#3B82F6","#16A34A","#8B5CF6","#F59E0B"];
   const mx2=Math.max(...monthData.map(d=>Math.max(d.prof,d.exp)),1)*1.1;
 
@@ -1754,11 +1684,13 @@ const Dashboard = ({trips,clients,vendors,fleet,expenses=[],go,userRole="Super A
         <div style={{background:"#fff",border:"1px solid var(--bd)",borderRadius:13,overflow:"hidden"}}>
           <div style={{background:"linear-gradient(135deg,#7C3AED,#6D28D9)",padding:"13px 17px"}}>
             <div style={{fontFamily:"'Sora',sans-serif",fontWeight:800,color:"#fff",fontSize:13}}>Trip Status</div>
-            <div style={{fontSize:10,color:"#ffffff60",marginTop:1}}>{trips.length} total trips</div>
+            <div style={{fontSize:10,color:"#ffffff60",marginTop:1}}>{overview?.tripCount ?? trips.length} total trips</div>
           </div>
           <div style={{padding:"13px 16px"}}>
-            {[["Booked","#3B82F6",trips.filter(t=>t.status==="Booked").length],["In Transit","#F59E0B",trips.filter(t=>t.status==="In Transit").length],["Delivered","#22C55E",trips.filter(t=>t.status==="Delivered").length],["Invoiced","#8B5CF6",trips.filter(t=>t.status==="Invoiced").length],["Paid","#10B981",trips.filter(t=>t.status==="Paid").length]].map(([s,c,n])=>{
-              const pct=trips.length?Math.round(n/trips.length*100):0;
+            {[["Booked","#3B82F6"],["In Transit","#F59E0B"],["Delivered","#22C55E"],["Invoiced","#8B5CF6"],["Paid","#10B981"]].map(([s,c])=>{
+              const n = overview?.statusCounts ? (overview.statusCounts[s] || 0) : trips.filter(t=>t.status===s).length;
+              const denom = overview?.tripCount ?? trips.length;
+              const pct=denom?Math.round(n/denom*100):0;
               return (
                 <div key={s} style={{marginBottom:10}}>
                   <div style={{display:"flex",justifyContent:"space-between",marginBottom:3,alignItems:"center"}}>
@@ -1843,10 +1775,10 @@ const Dashboard = ({trips,clients,vendors,fleet,expenses=[],go,userRole="Super A
           </div>
           <div style={{padding:"11px 13px",display:"flex",flexDirection:"column",gap:5}}>
             {[
-              {t:"warn",m:trips.filter(t=>t.status==="In Transit").length+" trips In Transit",pg:"trips"},
-              {t:lowMarginActiveTrips(fdTrips).length?"err":"ok",m:lowMarginActiveTrips(fdTrips).length?`${lowMarginActiveTrips(fdTrips).length} low-margin trips (<${MARGIN_WARN_PCT}%) — review before invoice`:"No low-margin active trips",pg:"trips"},
+              {t:"warn",m:(overview?.liveTrips ?? trips.filter(t=>t.status==="In Transit").length)+" trips In Transit",pg:"trips"},
+              {t:(overview ? overview.lowMarginCount : lowMarginActiveTrips(fdTrips).length)?"err":"ok",m:(overview ? overview.lowMarginCount : lowMarginActiveTrips(fdTrips).length)?`${overview ? overview.lowMarginCount : lowMarginActiveTrips(fdTrips).length} low-margin trips (<${MARGIN_WARN_PCT}%) — review before invoice`:"No low-margin active trips",pg:"trips"},
               {t:"err",m:clients.filter(c=>c.balance>500000).length+" clients over Rs 500K",pg:"clients"},
-              {t:"ok",m:trips.filter(t=>t.status==="Paid").length+" trips fully Paid"},
+              {t:"ok",m:(overview?.statusCounts ? (overview.statusCounts.Paid || 0) : trips.filter(t=>t.status==="Paid").length)+" trips fully Paid"},
               {t:"info",m:fleet.filter(f=>{const d=(new Date(f.ins)-new Date())/86400000;return d<60&&d>0;}).length+" vehicles insurance expiring",pg:"fleet"},
               {t:"warn",m:vendors.filter(v=>v.balance>500000).length+" brokers over Rs 500K",pg:"vendors"},
             ].map((a,i)=>{
@@ -1962,7 +1894,41 @@ const TripsPage = ({trips,setTrips,clients,setClients,vendors,setVendors,fleet,s
   const [modal,sm]=useState(null); const [edit,se]=useState(null); const [del,sd]=useState(null);
   const [showBin,setBin]=useState(false); const [binItems,sBin]=useState([]); const [binLoading,sBL]=useState(false);
   const loadBin=async()=>{sBL(true);try{const r=await API.fetchRecycleBin();sBin(r.data||[]);}catch(e){toast("Error: "+e.message);}finally{sBL(false);}};
-  const list=trips.filter(t=>{
+  const [pageNo, setPageNo] = useState(0);
+  const [remoteTrips, setRemoteTrips] = useState(null);
+  const [tripTotal, setTripTotal] = useState(trips.length);
+  const [reloadKey, setReloadKey] = useState(0);
+  const pageSize = 40;
+  const filterKey = [q, fCl, fSt, fMo, fYr, fFrom, fTo, fProv].join("\u0001");
+  const prevFilter = useRef(filterKey);
+  useEffect(() => {
+    let cancel = false;
+    const handle = setTimeout(async () => {
+      if (prevFilter.current !== filterKey) {
+        prevFilter.current = filterKey;
+        if (pageNo !== 0) { setPageNo(0); return; }
+      }
+      try {
+        const params = { limit: String(pageSize), offset: String(pageNo * pageSize) };
+        if (q) params.q = q;
+        if (fSt) params.status = fSt;
+        if (fProv) params.province = fProv;
+        if (fCl) params.client = fCl;
+        if (fFrom) params.from = fFrom;
+        if (fTo) params.to = fTo;
+        if (fMo) { params.from = `${fMo}-01`; params.to = `${fMo}-31`; }
+        else if (fYr) { params.from = `${fYr}-01-01`; params.to = `${fYr}-12-31`; }
+        const r = await API.fetchTrips(params);
+        if (cancel) return;
+        setRemoteTrips(r.data || []);
+        setTripTotal(r.total ?? (r.data || []).length);
+      } catch {
+        if (!cancel) setRemoteTrips(null);
+      }
+    }, 250);
+    return () => { cancel = true; clearTimeout(handle); };
+  }, [filterKey, pageNo, reloadKey, q, fSt, fProv, fCl, fFrom, fTo, fMo, fYr]);
+  const localList=trips.filter(t=>{
     const txt=(t.vehicle+t.client+t.broker+t.product+(t.builty||"")).toLowerCase().includes(q.toLowerCase());
     const cl=!fCl||t.client===fCl;
     const st=!fSt||t.status===fSt;
@@ -1973,23 +1939,15 @@ const TripsPage = ({trips,setTrips,clients,setClients,vendors,setVendors,fleet,s
     const prov=!fProv||t.province===fProv;
     return txt&&cl&&st&&mo&&yr&&from&&to&&prov;
   });
+  const list = remoteTrips || localList;
   const totR=list.reduce((s,t)=>s+(t.cFreight||0),0), totP=list.reduce((s,t)=>s+(t.profit||0),0);
 
-  // Auto-recompute client & vendor balances whenever trips change
-  const recomputeBalances = (updatedTrips, updatedClients, updatedVendors) => {
-    const allTrips = updatedTrips || trips;
-    if(updatedClients || clients.length) {
-      setClients(prev => (updatedClients||prev).map(c => ({
-        ...c, 
-        balance: computeClientBalance(c, allTrips, c._payments||[])
-      })));
-    }
-    if(updatedVendors || vendors.length) {
-      setVendors(prev => (updatedVendors||prev).map(v => ({
-        ...v,
-        balance: computeVendorBalance(v, allTrips, v._payments||[])
-      })));
-    }
+  const refreshParties = async () => {
+    try {
+      const parties = await API.fetchParties();
+      setClients(parties.clients);
+      setVendors(parties.vendors);
+    } catch { /* keep the balances already on screen */ }
   };
   return (
     <div>
@@ -2026,16 +1984,30 @@ const TripsPage = ({trips,setTrips,clients,setClients,vendors,setVendors,fleet,s
         </select>
         <button className="btn b-p" style={{marginLeft:"auto"}} onClick={()=>{se(null);sm("form");}}>➕ New Trip</button>
         {!addOnly&&<button className="btn b-o" style={{position:"relative"}} onClick={()=>{setBin(true);loadBin();}}>🗑 Recycle Bin{binItems.length>0&&<span style={{position:"absolute",top:-5,right:-5,background:"#DC2626",color:"#fff",borderRadius:"50%",width:16,height:16,fontSize:9,display:"flex",alignItems:"center",justifyContent:"center",fontWeight:800}}>{binItems.length}</span>}</button>}
-        <button className="btn b-o" onClick={()=>{
+        <button className="btn b-o" onClick={async()=>{
+          const params = { all: '1' };
+          if (q) params.q = q;
+          if (fSt) params.status = fSt;
+          if (fProv) params.province = fProv;
+          if (fCl) params.client = fCl;
+          if (fFrom) params.from = fFrom;
+          if (fTo) params.to = fTo;
+          const r = await API.fetchTrips(params).catch(()=>({ data: list }));
+          const rows = r.data || list;
           downloadCSV([
             ["#","Date","Vehicle","Type","Client","Broker","Builty","BL#","Product","Route","Weight (T)","Co.Freight","V.Freight","Munshiyana","Local/Shift","Profit","Status"],
-            ...list.map(t=>[t.id,t.date,t.vehicle,t.vtype,t.client,t.broker,t.builty||"",t.bl||"",t.product,t.route,t.weight||"",t.cFreight,t.vFreight,t.munshiyana,t.localShift,t.profit,t.status])
+            ...rows.map(t=>[t.id,t.date,t.vehicle,t.vtype,t.client,t.broker,t.builty||"",t.bl||"",t.product,t.route,t.weight||"",t.cFreight,t.vFreight,t.munshiyana,t.localShift,t.profit,t.status])
           ],"PGT_LogBook_"+today()+".csv");
           toast("Log Book exported to CSV/Excel!");
         }}>⬇ Export</button>
       </div>
+      <div style={{display:"flex",gap:8,alignItems:"center",margin:"8px 0",fontSize:12,color:"var(--mu)"}}>
+        <span>{tripTotal} trips · page {pageNo + 1} of {Math.max(1, Math.ceil(tripTotal / pageSize))}</span>
+        <button className="btn b-o b-xs" disabled={pageNo===0} onClick={()=>setPageNo(p=>Math.max(0,p-1))}>Previous</button>
+        <button className="btn b-o b-xs" disabled={(pageNo+1)*pageSize>=tripTotal} onClick={()=>setPageNo(p=>p+1)}>Next</button>
+      </div>
       <div className="ss">
-        {[["Trips",list.length,""],["Revenue",pkr(totR),"var(--nv)"],["Net Profit",pkr(totP),"var(--gn)"],["In Transit",trips.filter(t=>t.status==="In Transit").length,"var(--am)"],["Paid",trips.filter(t=>t.status==="Paid").length,"var(--gn)"]].map(([l,v,c],i)=>(
+        {[["Trips",list.length,""],["Revenue",pkr(totR),"var(--nv)"],["Net Profit",pkr(totP),"var(--gn)"],["In Transit",list.filter(t=>t.status==="In Transit").length,"var(--am)"],["Paid",list.filter(t=>t.status==="Paid").length,"var(--gn)"]].map(([l,v,c],i)=>(
           <div key={i} className="sp"><div className="spl">{l}</div><div className="spv" style={{color:c||"var(--nv)"}}>{v}</div></div>
         ))}
       </div>
@@ -2081,9 +2053,9 @@ const TripsPage = ({trips,setTrips,clients,setClients,vendors,setVendors,fleet,s
                       const nowActive=BILLED_STATUSES.includes(newStatus);
                       try{
                         await API.updateTripStatus(t.id,newStatus);
-                        const updatedTrips=trips.map(x=>x.id===t.id?{...x,status:newStatus}:x);
-                        setTrips(updatedTrips);
-                        recomputeBalances(updatedTrips);
+                        setRemoteTrips(prev => prev ? prev.map(x=>x.id===t.id?{...x,status:newStatus}:x) : prev);
+                        setTrips(prev => prev.map(x=>x.id===t.id?{...x,status:newStatus}:x));
+                        await refreshParties();
                         // Show informative toast
                         if(!wasActive&&nowActive){
                           toast(`✅ ${t.vehicle}: Rs ${(t.cFreight||0).toLocaleString()} added to ${t.client.split(',')[0]} receivable · Rs ${(t.vFreight||0).toLocaleString()} added to ${(t.broker||'').split(' ').slice(0,2).join(' ')} payable`);
@@ -2140,13 +2112,14 @@ const TripsPage = ({trips,setTrips,clients,setClients,vendors,setVendors,fleet,s
             toast("Trip saved: "+t.vehicle);
           }
           if(r.warnings?.length) toast("⚠ "+r.warnings[0]);
-          recomputeBalances(updatedTrips);
+          setReloadKey(k => k + 1);
+          await refreshParties();
           if(BILLED_STATUSES.includes(t.status)){
             toast(`💰 Auto-posted: ${t.vehicle} → ${t.client.split(',')[0]} +${pkr(t.cFreight)} receivable, ${(t.broker||'').split(' ')[0]} +${pkr(t.vFreight)} payable`);
           }
         }catch(e){toast("Error: "+e.message);}
       }}/>}
-      {del&&<ConfirmDel msg="Move this trip to Recycle Bin? You can restore it later." onYes={async()=>{try{await API.deleteTrip(del);setTrips(p=>p.filter(x=>x.id!==del));sd(null);toast("Trip moved to Recycle Bin ♻️");sBin(prev=>[...prev,{id:Date.now()}]);loadBin();}catch(e){toast("Error: "+e.message);}}} onNo={()=>sd(null)}/>}
+      {del&&<ConfirmDel msg="Move this trip to Recycle Bin? You can restore it later." onYes={async()=>{try{await API.deleteTrip(del);setTrips(p=>p.filter(x=>x.id!==del));setRemoteTrips(p=>p?p.filter(x=>x.id!==del):p);setReloadKey(k=>k+1);await refreshParties();sd(null);toast("Trip moved to Recycle Bin ♻️");sBin(prev=>[...prev,{id:Date.now()}]);loadBin();}catch(e){toast("Error: "+e.message);}}} onNo={()=>sd(null)}/>}
       {showBin&&(
         <div className="mov"><div className="mod mod-lg">
           <div className="mh" style={{background:"linear-gradient(135deg,#1e293b,#334155)"}}>
@@ -2180,6 +2153,8 @@ const TripsPage = ({trips,setTrips,clients,setClients,vendors,setVendors,fleet,s
                         <button className="btn b-p b-xs" title="Restore trip" onClick={async()=>{try{
                           const r=await API.restoreTrip(item.id);
                           setTrips(p=>[r.data,...p]);
+                          setReloadKey(k=>k+1);
+                          await refreshParties();
                           sBin(p=>p.filter(x=>x.id!==item.id));
                           toast("✅ Trip restored: "+s.vehicle);
                         }catch(e){toast("Restore failed: "+e.message);}}}>↩ Restore</button>
@@ -2210,8 +2185,15 @@ const FleetPage = ({fleet,setFleet,trips,toast,addOnly=false}) => {
   const list=fleet.filter(v=>(v.reg+v.type+v.broker).toLowerCase().includes(q.toLowerCase())&&(!fSt||v.status===fSt));
   const stats={trip:fleet.filter(f=>f.status==="On Trip").length,avail:fleet.filter(f=>f.status==="Available").length,maint:fleet.filter(f=>f.status==="Maintenance").length};
   const insWarn=ins=>{if(!ins)return false;const d=(new Date(ins)-new Date())/86400000;return d<30&&d>0;};
+  const [insAlerts, setInsAlerts] = useState([]);
+  useEffect(() => { API.fetchInsuranceAlerts().then(r => setInsAlerts(r.data || [])).catch(() => {}); }, []);
   return (
     <div>
+      {insAlerts.length > 0 && (
+        <div style={{background:"#FFFBEB",border:"1px solid #FDE68A",borderRadius:10,padding:"10px 12px",marginBottom:12,fontSize:12,color:"#92400E"}}>
+          Insurance due within 60 days: {insAlerts.map(v => v.reg).join(', ')}
+        </div>
+      )}
       {/* Fleet filter bar */}
       <div style={{background:"var(--card)",borderRadius:12,padding:"12px 16px",marginBottom:14,border:"1px solid var(--bd)",display:"flex",flexWrap:"wrap",gap:10,alignItems:"center"}}>
         <Srch v={q} oc={sq} ph="Reg, type, broker…"/>
@@ -2319,13 +2301,27 @@ const ClientsPage = ({clients,setClients,trips,toast,addOnly=false,customBanks=[
   const [q,sq]=useState(""); const [ledger,sL]=useState(null); const [payP,sP]=useState(null); const [editPay,sEP]=useState(null);
   const [editC,sEC]=useState(null); const [showForm,sf]=useState(false); const [del,sd]=useState(null);
   const [view,setView]=useState("list"); // list | heat
+  const [statement, setStatement] = useState(null);
+  const [heatTrips, setHeatTrips] = useState(null);
+  useEffect(() => {
+    if (view !== "heat") return;
+    let live = true;
+    API.fetchTrips({ all: "1" }).then(r => { if (live) setHeatTrips(r.data || []); }).catch(() => {});
+    return () => { live = false; };
+  }, [view]);
+  const openLedger = async (party) => {
+    sL(party);
+    setStatement(null);
+    try {
+      const r = await API.fetchClientStatement(party.id);
+      setStatement(r.data || []);
+    } catch {
+      setStatement(buildClientLedger(party, trips, party._payments || []));
+    }
+  };
   const list=clients.filter(c=>c.name.toLowerCase().includes(q.toLowerCase()));
-  // Compute balances live from trips
-  const total=clients.reduce((s,c)=>s+computeClientBalance(c,trips,c._payments||[]),0);
-  const heatRows=buildClientCreditHeat(
-    clients.map(c=>({...c,balance:computeClientBalance(c,trips,c._payments||[])})),
-    trips
-  ).filter(r=>!q||r.name.toLowerCase().includes(q.toLowerCase()));
+  const total=clients.reduce((s,c)=>s+(Number(c.balance)||0),0);
+  const heatRows=buildClientCreditHeat(clients, heatTrips || trips).filter(r=>!q||r.name.toLowerCase().includes(q.toLowerCase()));
   const bandStyle={
     clear:{bg:"#F8FAFC",fg:"#64748B",l:"Clear"},
     ok:{bg:"#F0FDF4",fg:"#166534",l:"On Time"},
@@ -2335,20 +2331,15 @@ const ClientsPage = ({clients,setClients,trips,toast,addOnly=false,customBanks=[
   };
   const handlePay=async(party,pd)=>{
     try {
-      const saved = await API.createPayment({
+      await API.createPayment({
         partyType:'client', clientId:party.id,
         date:pd.date, amount:pd.amount,
         bank:pd.bank||'', method:pd.method||'Online Transfer', ref:pd.ref||''
       });
-      const newPayment = saved?.data || {id:uid(),clientId:party.id,partyType:'client',date:pd.date,amount:pd.amount,method:pd.method,bank:pd.bank||'',ref:pd.ref||''};
-      setClients(p=>p.map(c=>{
-        if(c.id!==party.id) return c;
-        const payments=[...(c._payments||[]),newPayment];
-        return {...c, _payments:payments, balance:computeClientBalance(c,trips,payments)};
-      }));
+      const parties = await API.fetchParties();
+      setClients(parties.clients);
       toast(`✅ Rs ${pd.amount.toLocaleString()} received from ${party.name}`);
     } catch(e) {
-      // Do NOT silently save locally — payment was NOT stored in database
       toast(`❌ Payment not saved: ${e.message}. Please try again.`);
     }
   };
@@ -2485,7 +2476,7 @@ const ClientsPage = ({clients,setClients,trips,toast,addOnly=false,customBanks=[
                   const bs=bandStyle[r.band]||bandStyle.ok;
                   const client=clients.find(c=>c.id===r.id);
                   return (
-                    <tr key={r.id} style={{background:bs.bg,cursor:"pointer"}} onClick={()=>client&&sL(client)}>
+                    <tr key={r.id} style={{background:bs.bg,cursor:"pointer"}} onClick={()=>client&&openLedger(client)}>
                       <td className="c-mu">{i+1}</td>
                       <td className="c-nv fw7">{r.name}</td>
                       <td><span style={{fontSize:10,fontWeight:800,padding:"2px 8px",borderRadius:10,background:"#fff",color:bs.fg,border:`1px solid ${bs.fg}33`}}>{bs.l}</span></td>
@@ -2501,11 +2492,11 @@ const ClientsPage = ({clients,setClients,trips,toast,addOnly=false,customBanks=[
                       </td>
                       <td onClick={e=>e.stopPropagation()}>
                         <div style={{display:"flex",gap:4}}>
-                          <button className="btn b-o b-xs" onClick={()=>client&&sL(client)}>📒</button>
+                          <button className="btn b-o b-xs" onClick={()=>client&&openLedger(client)}>📒</button>
                           {r.balance>0&&(()=>{
                             const wa=buildWhatsAppReminder(client||r,{balance:r.balance,companyName:CO.name,companyPhone:CO.phone,
-                              unpaidTrips:trips.filter(t=>t.client===r.name&&BILLED_STATUSES.includes(t.status)&&t.status!=='Paid')});
-                            return wa.url?<a href={wa.url} target="_blank" rel="noreferrer" className="btn b-g b-xs" style={{textDecoration:"none"}} onClick={()=>toast("WhatsApp opened")}>💬</a>:null;
+                              unpaidTrips:(heatTrips||trips).filter(t=>t.client===r.name&&BILLED_STATUSES.includes(t.status)&&t.status!=='Paid')});
+                            return wa.url?<a href={wa.url} target="_blank" rel="noreferrer" className="btn b-g b-xs" style={{textDecoration:"none"}} onClick={()=>{ if(client?.id) API.logReminder(client.id, wa.message).catch(()=>{}); toast("WhatsApp reminder opened and logged"); }}>💬</a>:null;
                           })()}
                         </div>
                       </td>
@@ -2530,12 +2521,12 @@ const ClientsPage = ({clients,setClients,trips,toast,addOnly=false,customBanks=[
                 <tr key={c.id}>
                   <td className="c-mu">{i+1}</td><td className="c-nv fw7">{c.name}</td><td>{c.contact}</td>
                   <td style={{fontFamily:"monospace",fontSize:11,color:"var(--mu)"}}>{c.phone||"—"}</td>
-                  <td style={{textAlign:"right",fontWeight:700}}>{trips.filter(t=>t.client===c.name).length}</td>
+                  <td style={{textAlign:"right",fontWeight:700}}>{c.tripCount ?? "—"}</td>
                   <td style={{textAlign:"right",color:"var(--mu)"}}>{pkr(c.ob)}</td>
-                  <td style={{textAlign:"right"}}><span className="sf fw8" style={{fontSize:15,color:computeClientBalance(c,trips,c._payments||[])>0?"var(--nv)":computeClientBalance(c,trips,c._payments||[])<0?"var(--rd)":"var(--mu)"}}>{computeClientBalance(c,trips,c._payments||[])===0?"—":pkr(computeClientBalance(c,trips,c._payments||[]))}</span></td>
+                  <td style={{textAlign:"right"}}><span className="sf fw8" style={{fontSize:15,color:(Number(c.balance)||0)>0?"var(--nv)":(Number(c.balance)||0)<0?"var(--rd)":"var(--mu)"}}>{(Number(c.balance)||0)===0?"—":pkr(c.balance)}</span></td>
                   <td><div style={{display:"flex",gap:4,alignItems:"center"}}>
                     {c.isGSTClient&&<span style={{fontSize:9,background:"#1D4ED8",color:"#fff",padding:"2px 6px",borderRadius:10,fontWeight:700,flexShrink:0}}>GST {c.gstPct||16}%</span>}
-                    <button className="btn b-o b-xs" onClick={()=>sL(c)}>📒 Ledger</button>
+                    <button className="btn b-o b-xs" onClick={()=>openLedger(c)}>📒 Ledger</button>
                     {!addOnly&&<button className="btn b-am b-xs" onClick={()=>sP(c)}>💳 Pay</button>}
                     {!addOnly&&<button className="btn b-o b-xs" onClick={()=>{sEC(c);sf(true);}}>✏️</button>}
                     {!addOnly&&<button className="btn b-r b-xs" onClick={()=>sd(c.id)}>🗑</button>}
@@ -2550,7 +2541,7 @@ const ClientsPage = ({clients,setClients,trips,toast,addOnly=false,customBanks=[
         </div>
       </div>
       )}
-      {ledger&&<LedgerModal party={ledger} entries={getLedger(ledger)} type="client" trips={trips} toast={toast} onClose={()=>sL(null)} onPayment={p=>{sL(null);sP(p);}} canPay={!addOnly} onEditPayment={!addOnly?ep=>{const pid=ep.id.replace("p-","");const pm=(ledger?._payments||[]).find(p=>String(p.id)===pid)||{...ep,amount:ep.credit,id:pid};sL(null);sEP({...pm,_forParty:ledger});}:null}/>}
+      {ledger&&<LedgerModal party={ledger} entries={statement ?? getLedger(ledger)} type="client" trips={trips} toast={toast} onClose={()=>{sL(null);setStatement(null);}} onPayment={p=>{sL(null);sP(p);}} canPay={!addOnly} onEditPayment={!addOnly?ep=>{const pid=ep.id.replace("p-","");const pm=(ledger?._payments||[]).find(p=>String(p.id)===pid)||{...ep,amount:ep.credit,id:pid};sL(null);sEP({...pm,_forParty:ledger});}:null}/>}
       {payP&&<PaymentModal party={payP} type="client" onClose={()=>sP(null)} onSave={pd=>handlePay(payP,pd)} customBanks={customBanks} setCustomBanks={setCustomBanks}/>}
       {editPay&&<PaymentModal
         party={editPay._forParty||editPay}
@@ -2560,18 +2551,15 @@ const ClientsPage = ({clients,setClients,trips,toast,addOnly=false,customBanks=[
         setCustomBanks={setCustomBanks}
         onClose={()=>{ sEP(null); if(editPay._forParty) sL(editPay._forParty); }}
         onSave={async pd=>{
-          try{ await API.updatePayment(pd.id,{date:pd.date,amount:pd.amount,bank:pd.bank,method:pd.method,ref:pd.ref}); }catch(e){}
-          let freshClient = null;
-          setClients(prev=>prev.map(c=>{
-            if(!c._payments) return c;
-            const pmts=c._payments.map(pm=>String(pm.id)===String(pd.id)?{...pm,...pd,isEdited:true,oldAmount:editPay.amount,editedAt:new Date().toLocaleString(),editedBy:'user'}:pm);
-            const updated={...c,_payments:pmts,balance:computeClientBalance(c,trips,pmts)};
-            if(editPay._forParty && c.id===editPay._forParty.id) freshClient=updated;
-            return updated;
-          }));
-          sEP(null);
-          if(editPay._forParty) setTimeout(()=>sL(p=>freshClient||p),50);
-          toast('✅ Payment updated');
+          try {
+            await API.updatePayment(pd.id,{date:pd.date,amount:pd.amount,bank:pd.bank,method:pd.method,ref:pd.ref});
+            const parties = await API.fetchParties();
+            setClients(parties.clients);
+            const freshClient = parties.clients.find(c => c.id === editPay._forParty?.id) || null;
+            sEP(null);
+            if(freshClient) setTimeout(()=>sL(freshClient),50);
+            toast('✅ Payment updated');
+          } catch(e) { toast('Payment not saved: '+e.message); }
         }}/>}
       {showForm&&<ClientForm init={editC} onClose={()=>{sf(false);sEC(null);}} onSave={async c=>{try{if(editC){const r=await API.updateClient(c.id,c);setClients(p=>p.map(x=>x.id===c.id?(r.data||c):x));toast("Client updated");}else{const r=await API.createClient(c);setClients(p=>[...p,r.data||c]);toast("Client added: "+c.name);}}catch(e){toast("Error: "+e.message);}}}/>}
       {del&&<ConfirmDel msg="Delete this client?" onYes={async()=>{try{await API.deleteClient(del);setClients(p=>p.filter(x=>x.id!==del));sd(null);toast("Client deleted");}catch(e){toast("Error: "+e.message);}}} onNo={()=>sd(null)}/>}
@@ -2582,26 +2570,32 @@ const ClientsPage = ({clients,setClients,trips,toast,addOnly=false,customBanks=[
 const VendorsPage = ({vendors,setVendors,trips,toast,addOnly=false,customBanks=[],setCustomBanks=()=>{}}) => {
   const [q,sq]=useState(""); const [fTy,sTy]=useState(""); const [ledger,sL]=useState(null);
   const [payP,sP]=useState(null); const [editPay,sEP]=useState(null); const [editV,sEV]=useState(null); const [showForm,sf]=useState(false); const [del,sd]=useState(null);
+  const [statement, setStatement] = useState(null);
   const list=vendors.filter(v=>(v.name+(v.type||"")).toLowerCase().includes(q.toLowerCase())&&(!fTy||v.type===fTy));
-  const getBalance=(v)=>computeVendorBalance(v, trips||[], v._payments||[]);
+  const getBalance=(v)=>Number(v.balance)||0;
   const total=vendors.reduce((s,v)=>s+getBalance(v),0);
   const getLedger=(party)=>buildVendorLedger(party, trips||[], party._payments||[]);
+  const openLedger = async (party) => {
+    sL(party);
+    setStatement(null);
+    try {
+      const r = await API.fetchVendorStatement(party.id);
+      setStatement(r.data || []);
+    } catch {
+      setStatement(buildVendorLedger(party, trips || [], party._payments || []));
+    }
+  };
   const handlePay=async(party,pd)=>{
     try {
-      const saved = await API.createPayment({
+      await API.createPayment({
         partyType:'vendor', vendorId:party.id,
         date:pd.date, amount:pd.amount,
         bank:pd.bank||'', method:pd.method||'Online Transfer', ref:pd.ref||''
       });
-      const newPayment = saved?.data || {id:uid(),vendorId:party.id,partyType:'vendor',date:pd.date,amount:pd.amount,method:pd.method,bank:pd.bank||'',ref:pd.ref||''};
-      setVendors(p=>p.map(v=>{
-        if(v.id!==party.id) return v;
-        const payments=[...(v._payments||[]),newPayment];
-        return {...v,_payments:payments,balance:computeVendorBalance(v,trips||[],payments)};
-      }));
+      const parties = await API.fetchParties();
+      setVendors(parties.vendors);
       toast(`✅ Rs ${pd.amount.toLocaleString()} paid to ${party.name}`);
     } catch(e) {
-      // Do NOT silently save locally — payment was NOT stored in database
       toast(`❌ Payment not saved: ${e.message}. Please try again.`);
     }
   };
@@ -2672,7 +2666,7 @@ const VendorsPage = ({vendors,setVendors,trips,toast,addOnly=false,customBanks=[
                   <td style={{textAlign:"right"}}><span className="sf fw7" style={{fontSize:13,color:(v.ob||0)>0?"#B45309":"var(--mu)"}}>{(v.ob||0)===0?"—":pkr(v.ob||0)}</span></td>
                   <td style={{textAlign:"right"}}><span className="sf fw8" style={{fontSize:15,color:getBalance(v)>0?"var(--rd)":"var(--mu)"}}>{getBalance(v)===0?"—":pkr(getBalance(v))}</span></td>
                   <td><div style={{display:"flex",gap:4}}>
-                    <button className="btn b-o b-xs" onClick={()=>sL(v)}>📒 Ledger</button>
+                    <button className="btn b-o b-xs" onClick={()=>openLedger(v)}>📒 Ledger</button>
                     {!addOnly&&<button className="btn b-pu b-xs" onClick={()=>sP(v)}>💳 Pay</button>}
                     {!addOnly&&<button className="btn b-o b-xs" onClick={()=>{sEV(v);sf(true);}}>✏️</button>}
                     {!addOnly&&<button className="btn b-r b-xs" onClick={()=>sd(v.id)}>🗑</button>}
@@ -2686,7 +2680,7 @@ const VendorsPage = ({vendors,setVendors,trips,toast,addOnly=false,customBanks=[
           <span className="sf fw8" style={{color:"var(--rd)"}}>Total: {pkr(total)}</span>
         </div>
       </div>
-      {ledger&&<LedgerModal party={ledger} entries={getLedger(ledger)} type="vendor" onClose={()=>sL(null)} onPayment={p=>{sL(null);sP(p);}} canPay={!addOnly} onEditPayment={!addOnly?ep=>{const pid=ep.id.replace("p-","");const pm=(ledger?._payments||[]).find(p=>String(p.id)===pid)||{...ep,amount:ep.credit,id:pid};sL(null);sEP({...pm,_forParty:ledger});}:null}/>}
+      {ledger&&<LedgerModal party={ledger} entries={statement ?? getLedger(ledger)} type="vendor" onClose={()=>{sL(null);setStatement(null);}} onPayment={p=>{sL(null);sP(p);}} canPay={!addOnly} onEditPayment={!addOnly?ep=>{const pid=ep.id.replace("p-","");const pm=(ledger?._payments||[]).find(p=>String(p.id)===pid)||{...ep,amount:ep.credit,id:pid};sL(null);sEP({...pm,_forParty:ledger});}:null}/>}
       {payP&&<PaymentModal party={payP} type="vendor" onClose={()=>sP(null)} onSave={pd=>handlePay(payP,pd)} customBanks={customBanks} setCustomBanks={setCustomBanks}/>}
       {editPay&&<PaymentModal
         party={editPay._forParty||editPay}
@@ -2696,18 +2690,15 @@ const VendorsPage = ({vendors,setVendors,trips,toast,addOnly=false,customBanks=[
         setCustomBanks={setCustomBanks}
         onClose={()=>{ sEP(null); if(editPay._forParty) sL(editPay._forParty); }}
         onSave={async pd=>{
-          try{ await API.updatePayment(pd.id,{date:pd.date,amount:pd.amount,bank:pd.bank,method:pd.method,ref:pd.ref}); }catch(e){}
-          let freshVendor = null;
-          setVendors(prev=>prev.map(v=>{
-            if(!v._payments) return v;
-            const pmts=v._payments.map(pm=>String(pm.id)===String(pd.id)?{...pm,...pd,isEdited:true,oldAmount:editPay.amount,editedAt:new Date().toLocaleString(),editedBy:'user'}:pm);
-            const updated={...v,_payments:pmts,balance:computeVendorBalance(v,trips||[],pmts)};
-            if(editPay._forParty && v.id===editPay._forParty.id) freshVendor=updated;
-            return updated;
-          }));
-          sEP(null);
-          if(editPay._forParty) setTimeout(()=>sL(p=>freshVendor||p),50);
-          toast('✅ Payment updated');
+          try {
+            await API.updatePayment(pd.id,{date:pd.date,amount:pd.amount,bank:pd.bank,method:pd.method,ref:pd.ref});
+            const parties = await API.fetchParties();
+            setVendors(parties.vendors);
+            const freshVendor = parties.vendors.find(v => v.id === editPay._forParty?.id) || null;
+            sEP(null);
+            if(freshVendor) setTimeout(()=>sL(freshVendor),50);
+            toast('✅ Payment updated');
+          } catch(e) { toast('Payment not saved: '+e.message); }
         }}/>}
       {showForm&&<VForm init={editV} onClose={()=>{sf(false);sEV(null);}} onSave={async v=>{try{if(editV){const r=await API.updateVendor(v.id,v);setVendors(p=>p.map(x=>x.id===v.id?(r.data||v):x));toast("Vendor updated");}else{const r=await API.createVendor(v);setVendors(p=>[...p,r.data||v]);toast("Vendor added");}}catch(e){toast("Error: "+e.message);}}}/>}
       {del&&<ConfirmDel msg="Delete this vendor?" onYes={async()=>{try{await API.deleteVendor(del);setVendors(p=>p.filter(x=>x.id!==del));sd(null);toast("Vendor deleted");}catch(e){toast("Error: "+e.message);}}} onNo={()=>sd(null)}/>}
@@ -3674,7 +3665,13 @@ function buildLH(title, kpis=[]) {
   </div>`;
 }
 
-const ReportsPage = ({trips,clients,vendors,fleet,staff,expenses,payroll,toast}) => {
+const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,payroll,toast}) => {
+  const [trips, setReportTrips] = useState(recentTrips);
+  useEffect(() => {
+    let live = true;
+    API.fetchTrips({ all: '1' }).then(r => { if (live) setReportTrips(r.data || []); }).catch(() => {});
+    return () => { live = false; };
+  }, []);
   const [downloading,setDownloading] = useState(false);
   const [selClient,setSelClient]     = useState('');
   const [selVendor,setSelVendor]     = useState('');
@@ -4478,10 +4475,7 @@ const ReportsPage = ({trips,clients,vendors,fleet,staff,expenses,payroll,toast})
   const insightProv = buildProvinceSummary(fTrips).slice(0, 4);
   const insightVeh = buildVehicleScorecard(fleet, fTrips).slice(0, 3);
   const insightLow = lowMarginActiveTrips(fTrips);
-  const insightHeat = buildClientCreditHeat(
-    clients.map(c => ({ ...c, balance: computeClientBalance(c, trips, c._payments || []) })),
-    trips
-  ).filter(r => r.band === 'critical' || r.band === 'late').slice(0, 3);
+  const insightHeat = buildClientCreditHeat(clients, trips).filter(r => r.band === 'critical' || r.band === 'late').slice(0, 3);
 
   return (
     <div>
@@ -4727,7 +4721,7 @@ const SettingsPage = ({company,setCompany,users,setUsers,currentUser,onFullReset
           {/* Role permissions hint */}
           <div style={{background:"#F8FAFC",border:"1px solid var(--bd)",borderRadius:8,padding:"9px 12px",fontSize:11,color:"var(--mu)"}}>
             <strong style={{color:"var(--nv)"}}>Permissions for {uf.role}: </strong>
-            {{"Super Admin":"Full access to all modules, users, and settings.","Accounts Manager":"Finance, ledgers, payroll. Cannot manage users or settings.","Operations":"Trips and fleet management only.","Data Entry":"Can add trips and expenses. Cannot edit or delete.","Report Viewer":"Read-only access to dashboard and reports."}[uf.role]}
+            {{"Super Admin":"Full access to all modules, users, and settings.","Accounts Manager":"Finance, ledgers, payroll, and the audit trail.","Operations":"Trips, field desk, and fleet.","Data Entry":"Can add trips and expenses. Cannot edit or delete.","Report Viewer":"Read-only access to reports."}[uf.role]}
           </div>
         </div>
         <div className="mft">
@@ -4749,9 +4743,12 @@ const SettingsPage = ({company,setCompany,users,setUsers,currentUser,onFullReset
       <div className="tabs">
         <button className={"tab"+(tab==="company"?" on":"")} onClick={()=>st("company")}>🏢 Company Info</button>
         <button className={"tab"+(tab==="users"?" on":"")} onClick={()=>st("users")}>👥 Users & Roles</button>
+        {["Super Admin","Manager Finance","Accounts Manager"].includes(currentUser?.role)&&<button className={"tab"+(tab==="audit"?" on":"")} onClick={()=>st("audit")}>Audit</button>}
         {currentUser?.role==="Super Admin"&&<button className={"tab"+(tab==="backup"?" on":"")} onClick={()=>st("backup")}>💾 Backup</button>}
         {currentUser?.role==="Super Admin"&&<button className={"tab"+(tab==="danger"?" on":"")} onClick={()=>st("danger")} style={{marginLeft:"auto",color:"#DC2626",borderColor:"#FECACA"}}>🔴 Danger Zone</button>}
       </div>
+
+      {tab==="audit"&&<AuditPanel toast={toast}/>}
 
       {/* ── COMPANY TAB ── */}
       {tab==="company"&&(
@@ -4995,7 +4992,7 @@ const SettingsPage = ({company,setCompany,users,setUsers,currentUser,onFullReset
             <div style={{padding:"20px 22px"}}>
               {/* Warning list */}
               <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8,marginBottom:18}}>
-                {["All trips / log book","All client records & balances","All vendor records & balances","All fleet vehicles","All staff & payroll history","All expenses & cash register","All ledger entries","All audit logs"].map((item,i)=>(
+                {["All trips / log book","All client records & balances","All vendor records & balances","All fleet vehicles","All staff & payroll history","All expenses & cash register","All ledger entries","Builty photos and invoice drafts"].map((item,i)=>(
                   <div key={i} style={{display:"flex",alignItems:"center",gap:7,padding:"6px 10px",background:"#FEF2F2",borderRadius:7,border:"1px solid #FECACA"}}>
                     <span style={{color:"#DC2626",fontWeight:900,fontSize:13}}>✕</span>
                     <span style={{fontSize:12,color:"#7F1D1D",fontWeight:600}}>{item}</span>
@@ -5003,7 +5000,7 @@ const SettingsPage = ({company,setCompany,users,setUsers,currentUser,onFullReset
                 ))}
               </div>
               <div style={{background:"#FFFBEB",border:"1px solid #FDE68A",borderRadius:8,padding:"11px 14px",marginBottom:18,fontSize:12,color:"#92400E"}}>
-                ⚠️ <strong>Only Super Admin can perform this action.</strong> This will permanently delete ALL data from the database. The company profile and user accounts will be preserved. Ensure you have a backup before proceeding.
+                ⚠️ <strong>Only Super Admin can perform this action.</strong> This deletes operational data. Company profile, user accounts, and the audit trail are kept. Ensure you have a backup before proceeding.
               </div>
               {!showReset?(
                 <button style={{background:"#DC2626",color:"#fff",border:"none",borderRadius:9,padding:"11px 22px",fontWeight:800,fontSize:13,cursor:"pointer",width:"100%",letterSpacing:".3px"}}
@@ -5042,11 +5039,13 @@ const SettingsPage = ({company,setCompany,users,setUsers,currentUser,onFullReset
                           onClick={()=>{setShowReset(false);setResetStep(0);setResetCode("");setResetConfirm("");}}>Cancel</button>
                         <button style={{flex:2,padding:"11px",background:resetConfirm==="YES DELETE ALL DATA"?"#7F1D1D":"#94A3B8",color:"#fff",border:"none",borderRadius:8,cursor:resetConfirm==="YES DELETE ALL DATA"?"pointer":"not-allowed",fontWeight:900,fontSize:14}}
                           disabled={resetConfirm!=="YES DELETE ALL DATA"}
-                          onClick={()=>{
+                          onClick={async ()=>{
                             if(resetConfirm!=="YES DELETE ALL DATA") return;
-                            onFullReset();
-                            setShowReset(false);setResetStep(0);setResetCode("");setResetConfirm("");
-                            toast("🔴 Full reset complete — all data cleared. Fresh start!");
+                            try {
+                              await onFullReset();
+                              setShowReset(false);setResetStep(0);setResetCode("");setResetConfirm("");
+                              toast("Full reset complete. Audit history was kept.");
+                            } catch(e) { toast("Reset did not run: "+e.message); }
                           }}>🔴 PERMANENTLY DELETE ALL DATA</button>
                       </div>
                     </div>
@@ -5098,47 +5097,23 @@ const SettingsPage = ({company,setCompany,users,setUsers,currentUser,onFullReset
 };
 
 
-// Local credentials for offline / backend-not-yet-running fallback
-const LOCAL_USERS = [
-  {id:"usr-001",name:"Awais (Owner)",email:"ceo@pgtinternational.com",password:"admin123",role:"Super Admin",branch:"SWL",phone:"0300-1210706",initials:"AW"},
-  {id:"usr-002",name:"Mazhar Javeed",email:"mazhar@pgtinternational.com",password:"admin123",role:"Accounts Manager",branch:"SWL",phone:"0300-2000001",initials:"MJ"},
-  {id:"usr-003",name:"Karachi Ops",email:"ops@pgtinternational.com",password:"admin123",role:"Operations",branch:"KHI",phone:"0300-3000001",initials:"KO"},
-];
-
 const LoginPage = ({onLogin}) => {
   const savedEmail = typeof localStorage !== 'undefined' ? (localStorage.getItem('pgt_saved_email')||'') : '';
   const [em,se]=useState(savedEmail); const [pw,sp]=useState("");
   const [err,setErr]=useState(""); const [loading,setLoading]=useState(false);
-  const [backendStatus,setBs]=useState("unknown"); // unknown | online | offline
 
   const doLogin = async () => {
     if(!em||!pw){setErr("Email and password required");return;}
     setLoading(true); setErr("");
     try {
-      // Try backend first
       const user = await API.login(em.trim(), pw);
-      setBs("online");
       try{localStorage.setItem('pgt_saved_email',em.trim());}catch(e){}
       onLogin(user);
     } catch(e) {
-      // Only use local fallback for genuine network/server errors — NEVER for wrong password
       const isNetErr = e.message?.includes("fetch") || e.message?.includes("Failed") || e.message?.includes("network") || e.message?.includes("502") || e.message?.includes("503") || e.message?.includes("ECONNREFUSED");
-      if(isNetErr) {
-        // Backend unreachable — allow offline access with local credentials only
-        const local = LOCAL_USERS.find(u=>u.email.toLowerCase()===em.trim().toLowerCase() && u.password===pw);
-        if(local) {
-          setBs("offline");
-          const {password:_,...safeUser} = local;
-          try{localStorage.setItem('pgt_saved_email',em.trim());}catch(e){}
-          onLogin({...safeUser, _offlineMode:true});
-          return;
-        }
-        setErr("⚡ Cannot connect to server. Check your internet connection or try again.");
-      } else if(e.message?.toLowerCase().includes("invalid")||e.message?.toLowerCase().includes("credentials")||e.message?.toLowerCase().includes("password")) {
-        setErr("❌ Invalid email or password.");
-      } else {
-        setErr(e.message||"Login failed. Please try again.");
-      }
+      if(isNetErr) setErr("Cannot connect to the server. Start the API and try again.");
+      else if(e.message?.toLowerCase().includes("invalid")||e.message?.toLowerCase().includes("credentials")||e.message?.toLowerCase().includes("password")) setErr("Invalid email or password.");
+      else setErr(e.message||"Login failed. Please try again.");
     } finally { setLoading(false); }
   };
   return (
@@ -5151,10 +5126,7 @@ const LoginPage = ({onLogin}) => {
         <div style={{background:"var(--bg)",borderRadius:9,padding:"10px 13px",marginBottom:20,fontSize:12,color:"var(--mu)"}}>
           📍 {CO.address}<br/>📞 {CO.phone} · NTN: {CO.ntn}<br/>🏦 {CO.bankName} · {CO.bankNum}
         </div>
-        {backendStatus==="offline"&&<div style={{background:"#FFFBEB",border:"1px solid #FDE68A",borderRadius:8,padding:"8px 12px",marginBottom:10,fontSize:11,color:"#B45309",display:"flex",gap:7,alignItems:"center"}}>
-          ⚡ <strong>Offline Mode</strong> — Backend not running. Using local credentials. Start the backend for full functionality.
-        </div>}
-        {err&&<div style={{background:"#FEF2F2",border:"1px solid #FECACA",borderRadius:8,padding:"9px 12px",marginBottom:12,fontSize:12,color:"#DC2626",fontWeight:600}}>⚠️ {err}</div>}
+        {err&&<div style={{background:"#FEF2F2",border:"1px solid #FECACA",borderRadius:8,padding:"9px 12px",marginBottom:12,fontSize:12,color:"#DC2626",fontWeight:600}}>{err}</div>}
         {[["Email","email",em,se],["Password","password",pw,sp]].map(([l,t,v,sv])=>(
           <div key={l} style={{marginBottom:13}}>
             <label style={{display:"block",fontSize:11,fontWeight:700,color:"var(--mu)",marginBottom:5,textTransform:"uppercase",letterSpacing:".5px"}}>{l}</label>
@@ -5172,6 +5144,7 @@ const LoginPage = ({onLogin}) => {
 const NAV = [
   {id:"dashboard",l:"Dashboard",em:"📊",g:"MAIN"},
   {id:"trips",l:"Log Book / Trips",em:"📦",g:"OPERATIONS"},
+  {id:"field",l:"Field desk",em:"📱",g:"OPERATIONS"},
   {id:"fleet",l:"Fleet Management",em:"🚛",g:"OPERATIONS"},
   {id:"clients",l:"Clients (Receivable)",em:"👥",g:"ACCOUNTS"},
   {id:"vendors",l:"Vendors (Payable)",em:"🏠",g:"ACCOUNTS"},
@@ -5180,17 +5153,17 @@ const NAV = [
   {id:"reports",l:"Reports & Docs",em:"📋",g:"MANAGEMENT"},
   {id:"settings",l:"Settings",em:"⚙️",g:"SYSTEM"},
 ];
-const PT={dashboard:"Operations Dashboard",trips:"Log Book & Trip Management",fleet:"Fleet Management",clients:"Client Receivables",vendors:"Vendor Payables",expenses:"Cash Flow Management",staff:"Staff & Payroll Management",reports:"Reports & Documents",settings:"System Settings"};
+const PT={dashboard:"Operations Dashboard",trips:"Log Book & Trip Management",field:"Field desk",fleet:"Fleet Management",clients:"Client Receivables",vendors:"Vendor Payables",expenses:"Cash Flow Management",staff:"Staff & Payroll Management",reports:"Reports & Documents",settings:"System Settings"};
 
 // ─── ROLE-BASED ACCESS CONTROL ─────────────────────────────
 // Each role defines which pages it can reach and where it lands after login.
 // addOnly:true means user can add new records but cannot edit or delete existing ones.
 const ROLE_ACCESS = {
-  "Super Admin":      { pages:["dashboard","trips","fleet","clients","vendors","expenses","staff","reports","settings"], default:"dashboard" },
-  "Manager Finance":  { pages:["dashboard","trips","fleet","clients","vendors","expenses","staff","reports","settings"], default:"dashboard" },
-  "Accounts Manager": { pages:["dashboard","clients","vendors","expenses","staff","reports"],                           default:"clients"   },
-  "Operations":       { pages:["trips","fleet","clients","vendors"],                                                     default:"trips"     },
-  "Data Entry":       { pages:["trips","expenses"],                                                                       default:"trips", addOnly:true },
+  "Super Admin":      { pages:["dashboard","trips","field","fleet","clients","vendors","expenses","staff","reports","settings"], default:"dashboard" },
+  "Manager Finance":  { pages:["dashboard","trips","field","fleet","clients","vendors","expenses","staff","reports","settings"], default:"dashboard" },
+  "Accounts Manager": { pages:["dashboard","clients","vendors","expenses","staff","reports","settings"],                           default:"clients"   },
+  "Operations":       { pages:["trips","field","fleet","clients","vendors"],                                                     default:"trips"     },
+  "Data Entry":       { pages:["trips","field","expenses"],                                                                       default:"trips", addOnly:true },
   "Report Viewer":    { pages:["reports"],                                                                                default:"reports"   },
 };
 const canAccess = (role, pageId) => ROLE_ACCESS[role]?.pages.includes(pageId) ?? false;
@@ -5206,7 +5179,7 @@ const isPageAddOnly = (role, pageId) => {
 
 // ─── APP ──────────────────────────────────────────────────
 export default function App() {
-  const [user,su]=useState(null); const [page,sp]=useState("dashboard");  // overridden by handleLogin
+  const [user,su]=useState(() => API.readSession()); const [page,sp]=useState("dashboard");  // overridden by handleLogin
   const [trips,st]=useState([]); const [clients,sc]=useState([]);
   const [customBanks,setCustomBanks]=useState([]);
   const [vendors,sv]=useState([]); const [fleet,sf]=useState([]);
@@ -5225,16 +5198,13 @@ export default function App() {
   const closeSb=()=>setSbOpen(false);
 
   // Load all data from API after login
-  const loadData = useCallback(async (currentUser) => {
-    // If logged in offline (no real token), skip API calls entirely
-    if(currentUser?._offlineMode) { setDataLoading(false); return; }
+  const loadData = useCallback(async () => {
     setDataLoading(true);
     try {
       const d = await API.fetchAll();
       const trips = d.trips || [];
-      // Recompute live balances from trips on load
-      const clients = (d.clients||[]).map(c=>({...c, balance:computeClientBalance(c,trips,c._payments||[])}));
-      const vendors = (d.vendors||[]).map(v=>({...v, balance:computeVendorBalance(v,trips,v._payments||[])}));
+      const clients = d.clients || [];
+      const vendors = d.vendors || [];
       st(trips); sc(clients); sv(vendors); sf(d.fleet);
       if(d.customBanks) setCustomBanks(d.customBanks);
       sExp(d.expenses); ss(d.staff); sPay(d.payroll); setSysUsers(d.users);
@@ -5259,27 +5229,34 @@ export default function App() {
 
   const handleLogin = useCallback(async (userData) => {
     su(userData);
-    // Land each role on their designated start page
     sp(defaultPage(userData.role));
-    // Load data immediately, passing userData so loadData knows if offline
-    if(!userData._offlineMode) {
-      // Small delay to ensure token is set in api.js before requests fire
-      setTimeout(() => loadData(userData), 50);
-    }
-  }, [loadData]);
+  }, []);
 
   // Full application reset — wipes all operational data
   const handleFullReset = useCallback(async () => {
-    try {
-      await API.resetAllData();
-    } catch(e) {
-      toast("Reset API error: "+e.message);
-    }
+    await API.resetAllData();
     st([]); sc([]); sv([]); sf([]); ss([]); sExp([]); sPay([]);
   }, []);
 
+  const landedFor = useRef(null);
   useEffect(() => {
-    if (user && !user._offlineMode) loadData(user);
+    if (!user) return;
+    if (!['dashboard', 'clients', 'vendors'].includes(page)) return;
+    let live = true;
+    API.fetchParties().then(p => {
+      if (!live) return;
+      sc(p.clients);
+      sv(p.vendors);
+    }).catch(() => {});
+    return () => { live = false; };
+  }, [page, user]);
+  useEffect(() => {
+    if (!user) { landedFor.current = null; return; }
+    if (landedFor.current !== user.id) {
+      landedFor.current = user.id;
+      sp(defaultPage(user.role));
+    }
+    loadData();
   }, [user, loadData]);
 
   if(!user) return <><style>{CSS}</style><LoginPage onLogin={handleLogin}/></>;
@@ -5333,7 +5310,7 @@ export default function App() {
             <div className="sb-user">
               <div className="sb-av">{user.initials}</div>
               <div style={{flex:1}}><div className="sb-uname">{user.name.split(" ")[0]}</div><div className="sb-role">{user.role}</div></div>
-              <button style={{background:"none",border:"none",cursor:"pointer",color:"#fff5",fontSize:15}} onClick={()=>su(null)} title="Logout">⇥</button>
+              <button style={{background:"none",border:"none",cursor:"pointer",color:"#fff5",fontSize:15}} onClick={()=>{ API.clearSession(); su(null); }} title="Logout">⇥</button>
             </div>
           </div>
         </div>
@@ -5350,7 +5327,6 @@ export default function App() {
               </div>
             </div>
             <div style={{display:"flex",alignItems:"center",gap:9}}>
-              {user?._offlineMode&&<div style={{fontSize:10,background:"#FFFBEB",color:"#B45309",padding:"4px 10px",borderRadius:20,border:"1px solid #FDE68A",fontWeight:700}}>⚡ OFFLINE MODE</div>}
               <div style={{fontSize:11,color:"var(--mu)",background:"var(--bg)",padding:"5px 11px",borderRadius:7,border:"1px solid var(--bd)"}}>
                 📅 {new Date().toLocaleDateString("en-PK",{day:"2-digit",month:"short",year:"numeric"})}
               </div>
@@ -5372,6 +5348,7 @@ export default function App() {
             ) : (<>
             {page==="dashboard"&&<Dashboard trips={trips} clients={clients} vendors={vendors} fleet={fleet} expenses={expenses} go={sp} userRole={user.role}/>}
             {page==="trips"&&<TripsPage trips={trips} setTrips={st} clients={clients} setClients={sc} vendors={vendors} setVendors={sv} fleet={fleet} staff={staff} toast={toast} customVtypes={customVtypes} setCVT={sCVT} customProducts={customProducts} setCPR={sCPR} customDests={customDests} setCDST={sCDST} addOnly={isAddOnly(user.role)}/>}
+            {page==="field"&&<FieldPage toast={toast}/>}
             {page==="fleet"&&<FleetPage fleet={fleet} setFleet={sf} trips={trips} toast={toast} addOnly={isAddOnly(user.role)}/>}
             {page==="clients"&&<ClientsPage clients={clients} setClients={sc} trips={trips} toast={toast} addOnly={isPageAddOnly(user.role,"clients")} customBanks={customBanks} setCustomBanks={setCustomBanks}/>}
             {page==="vendors"&&<VendorsPage vendors={vendors} setVendors={sv} trips={trips} toast={toast} addOnly={isPageAddOnly(user.role,"vendors")} customBanks={customBanks} setCustomBanks={setCustomBanks}/>}

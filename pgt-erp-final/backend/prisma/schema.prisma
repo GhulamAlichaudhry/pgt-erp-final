@@ -307,3 +307,47 @@ model CustomOption {
   @@unique([category, value])
   @@map("custom_options")
 }
+
+// Local tax invoice. fbrInvoiceNo is set only after FBR returns one.
+model TaxInvoice {
+  id           Int      @id @default(autoincrement())
+  tripId       Int?
+  clientId     Int?
+  status       String   @default("draft")
+  localNumber  String   @unique
+  fbrInvoiceNo String?
+  qrPayload    String?
+  payload      String
+  error        String?
+  createdById  String?
+  createdAt    DateTime @default(now())
+
+  @@map("tax_invoices")
+}
+
+model TripDocument {
+  id          Int      @id @default(autoincrement())
+  tripId      Int
+  kind        String   @default("builty")
+  filename    String
+  mime        String
+  data        Bytes
+  createdById String?
+  createdAt   DateTime @default(now())
+
+  @@index([tripId])
+  @@map("trip_documents")
+}
+
+model ReminderLog {
+  id          Int      @id @default(autoincrement())
+  clientId    Int?
+  phone       String?
+  channel     String   @default("whatsapp")
+  body        String
+  createdById String?
+  createdAt   DateTime @default(now())
+
+  @@index([clientId])
+  @@map("reminder_logs")
+}

@@ -3,6 +3,8 @@ import { Router } from 'express';
 import { prisma }  from '../server.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
 import { withLiveClientBalances } from '../lib/syncBalances.js';
+import { buildClientLedger } from '../../frontend/src/lib/statement.js';
+import { writeAudit } from '../lib/audit.js';
 
 const router = Router();
 router.use(authenticate);
@@ -10,11 +12,16 @@ router.use(authenticate);
 // GET /v1/clients — balances recomputed from trips + payments
 router.get('/', async (req, res, next) => {
   try {
-    const clients = await prisma.client.findMany({
-      where: { isActive: true },
-      orderBy: { name: 'asc' }
-    });
-    const data = await withLiveClientBalances(prisma, clients);
+    const [clients, counts] = await Promise.all([
+      prisma.client.findMany({
+        where: { isActive: true },
+        orderBy: { name: 'asc' }
+      }),
+      prisma.trip.groupBy({ by: ['clientId'], _count: { _all: true } }),
+    ]);
+    const countMap = new Map(counts.map(row => [row.clientId, row._count._all]));
+    const data = (await withLiveClientBalances(prisma, clients))
+      .map(c => ({ ...c, tripCount: countMap.get(c.id) || 0 }));
     return res.json({ data });
   } catch (e) { next(e); }
 });
@@ -36,6 +43,54 @@ router.get('/:id/ledger', async (req, res, next) => {
       orderBy: { entryDate: 'asc' }
     });
     return res.json({ data: entries });
+  } catch (e) { next(e); }
+});
+
+// GET /v1/clients/:id/statement — same rows the ledger screen shows, built on the server
+router.get('/:id/statement', async (req, res, next) => {
+  try {
+    const client = await prisma.client.findUnique({ where: { id: parseInt(req.params.id) } });
+    if (!client) return res.status(404).json({ error: 'Client not found' });
+    const [trips, payments] = await Promise.all([
+      prisma.trip.findMany({
+        where: { clientId: client.id },
+        include: { vehicle: true },
+        orderBy: { date: 'asc' },
+      }),
+      prisma.payment.findMany({ where: { clientId: client.id, partyType: 'client' } }),
+    ]);
+    const flat = trips.map(t => ({
+      id: t.id, date: t.date, client: client.name, status: t.status,
+      cFreight: t.cFreight, clientHalting: t.clientHalting, weightStationCharges: t.weightStationCharges,
+      isGSTInvoice: t.isGSTInvoice, invoiceTotal: t.invoiceTotal, gstPct: t.gstPct,
+      gstDeduct20: t.gstDeduct20, gstAmount: t.gstAmount, gstDeduction: t.gstDeduction,
+      totalInvoice: t.totalInvoice, incomeTax: t.incomeTax,
+      vehicle: t.vehicle?.reg || '', product: t.product, route: t.route, builty: t.builty,
+    }));
+    return res.json({ data: buildClientLedger(client, flat, payments) });
+  } catch (e) { next(e); }
+});
+
+router.post('/:id/reminders', requireRole('Operations'), async (req, res, next) => {
+  try {
+    const client = await prisma.client.findUnique({ where: { id: parseInt(req.params.id) } });
+    if (!client) return res.status(404).json({ error: 'Client not found' });
+    const body = String(req.body.body || '').slice(0, 4000);
+    if (!body) return res.status(400).json({ error: 'Reminder text is required' });
+    const row = await prisma.reminderLog.create({
+      data: {
+        clientId: client.id,
+        phone: client.phone || null,
+        channel: 'whatsapp',
+        body,
+        createdById: req.user?.id || null,
+      },
+    });
+    await writeAudit(prisma, {
+      table: 'reminder_logs', recordId: row.id, action: 'create',
+      newValues: { clientId: client.id, phone: client.phone }, userId: req.user?.id,
+    });
+    return res.status(201).json({ data: { id: row.id, createdAt: row.createdAt } });
   } catch (e) { next(e); }
 });
 

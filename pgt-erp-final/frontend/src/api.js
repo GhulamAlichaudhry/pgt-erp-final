@@ -2,6 +2,7 @@
 // All requests go through here. Token refresh is automatic.
 
 const BASE = '/v1';
+const SESSION_KEY = 'pgt_session';
 
 let _accessToken = null;
 let _refreshToken = null;
@@ -14,6 +15,31 @@ export const setTokens = (access, refresh) => {
 export const clearTokens = () => {
   _accessToken  = null;
   _refreshToken = null;
+};
+
+export const saveSession = (user, access, refresh) => {
+  setTokens(access, refresh);
+  try {
+    sessionStorage.setItem(SESSION_KEY, JSON.stringify({ user, access_token: access, refresh_token: refresh }));
+  } catch { /* private mode */ }
+};
+
+export const clearSession = () => {
+  clearTokens();
+  try { sessionStorage.removeItem(SESSION_KEY); } catch { /* ignore */ }
+};
+
+export const readSession = () => {
+  try {
+    const raw = sessionStorage.getItem(SESSION_KEY);
+    if (!raw) return null;
+    const saved = JSON.parse(raw);
+    if (!saved?.access_token || !saved?.user) return null;
+    setTokens(saved.access_token, saved.refresh_token);
+    return saved.user;
+  } catch {
+    return null;
+  }
 };
 
 async function refreshAccessToken() {
@@ -40,7 +66,15 @@ async function request(path, opts = {}, retry = true) {
 
   if (res.status === 401 && retry && _refreshToken) {
     try {
-      await refreshAccessToken();
+      const access = await refreshAccessToken();
+      try {
+        const raw = sessionStorage.getItem(SESSION_KEY);
+        if (raw) {
+          const saved = JSON.parse(raw);
+          saved.access_token = access;
+          sessionStorage.setItem(SESSION_KEY, JSON.stringify(saved));
+        }
+      } catch { /* ignore */ }
       return request(path, opts, false);
     } catch {
       clearTokens();
@@ -75,7 +109,7 @@ export const login = async (email, password) => {
     throw new Error(body.error || 'Login failed');
   }
   const data = await res.json();
-  setTokens(data.access_token, data.refresh_token);
+  saveSession(data.user, data.access_token, data.refresh_token);
   return data.user;
 };
 
@@ -83,10 +117,15 @@ export const changePassword = (currentPassword, newPassword) =>
   request('/auth/change-password', { method:'PUT', body:JSON.stringify({currentPassword,newPassword}) });
 
 // ── DATA LOADERS (called once on login) ─────────────────────────
+export const fetchTrips = (params = {}) => {
+  const qs = new URLSearchParams(params).toString();
+  return request('/trips' + (qs ? `?${qs}` : ''));
+};
+
 export const fetchAll = async () => {
   const safe = (p) => p.catch(() => ({ data: [] }));
   const [trips, clients, vendors, fleet, expenses, staff, payroll, users, payments, customBanks] = await Promise.all([
-    safe(request('/trips')),
+    safe(request('/trips?limit=50&offset=0')),
     safe(request('/clients')),
     safe(request('/vendors')),
     safe(request('/fleet')),
@@ -113,6 +152,7 @@ export const fetchAll = async () => {
   }));
 
   return {
+    tripTotal:   trips.total ?? (trips.data || []).length,
     trips:       trips.data    || [],
     clients:     clientsWithPay,
     vendors:     vendorsWithPay,
@@ -132,6 +172,25 @@ export const updateTripStatus = (id,status) => request(`/trips/${id}/status`, { 
 export const deleteTrip    = (id)      => request(`/trips/${id}`,  { method:'DELETE' });
 
 // ── CLIENTS ──────────────────────────────────────────────────────
+export const fetchClients  = ()        => request('/clients');
+export const fetchVendors  = ()        => request('/vendors');
+export const fetchPayments = ()        => request('/payments');
+export const fetchParties  = async () => {
+  const [clients, vendors, payments] = await Promise.all([
+    fetchClients(), fetchVendors(), fetchPayments(),
+  ]);
+  const paymentList = payments.data || [];
+  return {
+    clients: (clients.data || []).map(c => ({
+      ...c,
+      _payments: paymentList.filter(p => p.partyType === 'client' && p.clientId === c.id),
+    })),
+    vendors: (vendors.data || []).map(v => ({
+      ...v,
+      _payments: paymentList.filter(p => p.partyType === 'vendor' && p.vendorId === v.id),
+    })),
+  };
+};
 export const createClient  = (data)    => request('/clients',       { method:'POST',   body:JSON.stringify(data) });
 export const updateClient  = (id,data) => request(`/clients/${id}`, { method:'PUT',    body:JSON.stringify(data) });
 export const deleteClient  = (id)      => request(`/clients/${id}`, { method:'DELETE' });
@@ -170,7 +229,24 @@ export const fetchPayrollLines = (id)  => request(`/payroll/${id}/lines`);
 
 // ── ADMIN ────────────────────────────────────────────────────────
 export const recomputeProfits = ()     => request('/admin/recompute-profits', { method:'POST', body:'{}' });
-export const resetAllData     = ()     => request('/admin/reset-all', { method:'POST', body:'{}' });
+export const resetAllData     = ()     => request('/admin/reset-all', { method:'POST', body: JSON.stringify({ confirm: 'RESET PGT ERP' }) });
+export const fetchAudit       = (params = {}) => {
+  const qs = new URLSearchParams(params).toString();
+  return request('/admin/audit' + (qs ? `?${qs}` : ''));
+};
+export const fetchOverview    = (params = {}) => {
+  const qs = params instanceof URLSearchParams ? params.toString() : new URLSearchParams(params).toString();
+  return request('/reports/overview' + (qs ? `?${qs}` : ''));
+};
+export const fetchClientStatement = (id) => request(`/clients/${id}/statement`);
+export const fetchVendorStatement = (id) => request(`/vendors/${id}/statement`);
+export const logReminder = (clientId, body) => request(`/clients/${clientId}/reminders`, { method:'POST', body: JSON.stringify({ body }) });
+export const fetchInvoices = () => request('/invoices');
+export const registerTripInvoice = (tripId, buyerNtn) => request(`/invoices/from-trip/${tripId}`, { method:'POST', body: JSON.stringify({ buyerNtn: buyerNtn || '' }) });
+export const fetchTripDocuments = (tripId) => request(`/trips/${tripId}/documents`);
+export const uploadTripDocument = (tripId, file) => request(`/trips/${tripId}/documents`, { method:'POST', body: JSON.stringify(file) });
+export const fetchTripDocument = (docId) => request(`/trips/documents/${docId}`);
+export const fetchInsuranceAlerts = () => request('/fleet/alerts/insurance');
 
 // ── USERS ────────────────────────────────────────────────────────
 export const createUser    = (data)    => request('/users',         { method:'POST',   body:JSON.stringify(data) });

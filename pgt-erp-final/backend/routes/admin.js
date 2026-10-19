@@ -10,8 +10,38 @@ const router = Router();
 router.use(authenticate);
 
 // POST /v1/admin/reset-all  (Super Admin only — deletes all operational data)
+router.get('/audit', requireRole('Accounts Manager'), async (req, res, next) => {
+  try {
+    const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 40));
+    const offset = Math.max(0, parseInt(req.query.offset, 10) || 0);
+    const [total, rows] = await Promise.all([
+      prisma.auditLog.count(),
+      prisma.auditLog.findMany({
+        orderBy: { createdAt: 'desc' },
+        skip: offset,
+        take: limit,
+        include: { user: { select: { name: true, email: true } } },
+      }),
+    ]);
+    return res.json({
+      data: rows.map(r => ({
+        id: r.id, table: r.table, recordId: r.recordId, action: r.action,
+        oldValues: r.oldValues, newValues: r.newValues, ip: r.ip,
+        createdAt: r.createdAt, user: r.user?.name || null, email: r.user?.email || null,
+      })),
+      total, limit, offset,
+    });
+  } catch (e) { next(e); }
+});
+
 router.post('/reset-all', requireRole('Super Admin'), async (req, res, next) => {
   try {
+    if (req.body?.confirm !== 'RESET PGT ERP') {
+      return res.status(400).json({ error: 'Confirmation phrase required' });
+    }
+    await prisma.tripDocument.deleteMany({});
+    await prisma.taxInvoice.deleteMany({});
+    await prisma.reminderLog.deleteMany({});
     await prisma.ledgerEntry.deleteMany({});
     await prisma.payment.deleteMany({});
     await prisma.deletedTrip.deleteMany({});
@@ -25,7 +55,6 @@ router.post('/reset-all', requireRole('Super Admin'), async (req, res, next) => 
     await prisma.client.deleteMany({});
     await prisma.vendor.deleteMany({});
     await prisma.customOption.deleteMany({});
-    await prisma.auditLog.deleteMany({});
     await writeAudit(prisma, {
       table: 'system', recordId: 'reset-all', action: 'reset',
       newValues: { at: new Date().toISOString() }, userId: req.user?.id,

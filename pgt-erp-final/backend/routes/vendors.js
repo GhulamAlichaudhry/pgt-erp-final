@@ -3,6 +3,7 @@ import { Router } from 'express';
 import { prisma }  from '../server.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
 import { withLiveVendorBalances } from '../lib/syncBalances.js';
+import { buildVendorLedger } from '../../frontend/src/lib/statement.js';
 
 const router = Router();
 router.use(authenticate);
@@ -10,11 +11,16 @@ router.use(authenticate);
 // GET /v1/vendors — balances recomputed from trips + payments
 router.get('/', async (req, res, next) => {
   try {
-    const vendors = await prisma.vendor.findMany({
-      where: { isActive: true },
-      orderBy: { name: 'asc' }
-    });
-    const data = await withLiveVendorBalances(prisma, vendors);
+    const [vendors, counts] = await Promise.all([
+      prisma.vendor.findMany({
+        where: { isActive: true },
+        orderBy: { name: 'asc' }
+      }),
+      prisma.trip.groupBy({ by: ['vendorId'], _count: { _all: true } }),
+    ]);
+    const countMap = new Map(counts.map(row => [row.vendorId, row._count._all]));
+    const data = (await withLiveVendorBalances(prisma, vendors))
+      .map(v => ({ ...v, tripCount: countMap.get(v.id) || 0 }));
     return res.json({ data });
   } catch (e) { next(e); }
 });
@@ -25,6 +31,29 @@ router.get('/:id', async (req, res, next) => {
     const vendor = await prisma.vendor.findUnique({ where: { id: parseInt(req.params.id) } });
     if (!vendor) return res.status(404).json({ error: 'Vendor not found' });
     return res.json({ data: vendor });
+  } catch (e) { next(e); }
+});
+
+// GET /v1/vendors/:id/statement — same rows the ledger screen shows
+router.get('/:id/statement', async (req, res, next) => {
+  try {
+    const vendor = await prisma.vendor.findUnique({ where: { id: parseInt(req.params.id) } });
+    if (!vendor) return res.status(404).json({ error: 'Vendor not found' });
+    const [trips, payments] = await Promise.all([
+      prisma.trip.findMany({
+        where: { vendorId: vendor.id },
+        include: { vehicle: true },
+        orderBy: { date: 'asc' },
+      }),
+      prisma.payment.findMany({ where: { vendorId: vendor.id, partyType: 'vendor' } }),
+    ]);
+    const flat = trips.map(t => ({
+      id: t.id, date: t.date, broker: vendor.name, status: t.status,
+      vFreight: t.vFreight, munshiyana: t.munshiyana, vendorHalting: t.vendorHalting,
+      clientHalting: t.clientHalting, vendorWeightStation: t.vendorWeightStation,
+      vehicle: t.vehicle?.reg || '', product: t.product, route: t.route, builty: t.builty,
+    }));
+    return res.json({ data: buildVendorLedger(vendor, flat, payments) });
   } catch (e) { next(e); }
 });
 

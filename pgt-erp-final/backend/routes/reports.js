@@ -2,7 +2,8 @@
 import { Router } from 'express';
 import { prisma }  from '../server.js';
 import { authenticate } from '../middleware/auth.js';
-import { computeClientBalance, computeVendorBalance } from '../lib/balances.js';
+import { computeClientBalance, computeVendorBalance, BILLED_STATUSES } from '../lib/balances.js';
+import { isLowMarginTrip } from '../../frontend/src/lib/insights.js';
 import { withLiveClientBalances, withLiveVendorBalances } from '../lib/syncBalances.js';
 
 const router = Router();
@@ -80,6 +81,76 @@ router.get('/payables', async (req, res, next) => {
     data.sort((a, b) => (b.balance || 0) - (a.balance || 0));
     const total = data.reduce((s, v) => s + (v.balance || 0), 0);
     return res.json({ data, total });
+  } catch (e) { next(e); }
+});
+
+// GET /v1/reports/overview — aggregates for the dashboard, without shipping every trip
+router.get('/overview', async (req, res, next) => {
+  try {
+    const { from, to, month, year } = req.query;
+    let gte = from || '2000-01-01';
+    let lte = to || '2099-12-31';
+    if (month) { gte = `${month}-01`; lte = `${month}-31`; }
+    else if (year) { gte = `${year}-01-01`; lte = `${year}-12-31`; }
+    const [trips, expenses, clientsRaw, vendorsRaw, fleetOnTrip] = await Promise.all([
+      prisma.trip.findMany({
+        where: { date: { gte, lte } },
+        select: {
+          date: true, cFreight: true, vFreight: true, profit: true, status: true,
+          vendorHalting: true, vendorWeightStation: true,
+          client: { select: { name: true } },
+        },
+      }),
+      prisma.expense.findMany({
+        where: { date: { gte, lte }, type: 'out' },
+        select: { date: true, amt: true },
+      }),
+      prisma.client.findMany({ where: { isActive: true } }),
+      prisma.vendor.findMany({ where: { isActive: true } }),
+      prisma.fleet.count({ where: { status: 'On Trip' } }),
+    ]);
+    const statusCounts = {};
+    for (const t of trips) statusCounts[t.status] = (statusCounts[t.status] || 0) + 1;
+    const billed = trips.filter(t => BILLED_STATUSES.includes(t.status));
+    const clients = await withLiveClientBalances(prisma, clientsRaw);
+    const vendors = await withLiveVendorBalances(prisma, vendorsRaw);
+    const monthMap = new Map();
+    for (const t of trips) {
+      const key = String(t.date || '').slice(0, 7);
+      if (!key) continue;
+      const row = monthMap.get(key) || { key, rev: 0, cost: 0, prof: 0, exp: 0 };
+      row.rev += t.cFreight || 0;
+      row.cost += (t.vFreight || 0) + (t.vendorHalting || 0) + (t.vendorWeightStation || 0);
+      row.prof += t.profit || 0;
+      monthMap.set(key, row);
+    }
+    for (const e of expenses) {
+      const key = String(e.date || '').slice(0, 7);
+      if (!monthMap.has(key)) monthMap.set(key, { key, rev: 0, cost: 0, prof: 0, exp: 0 });
+      monthMap.get(key).exp += e.amt || 0;
+    }
+    const months = [...monthMap.values()].sort((a, b) => a.key.localeCompare(b.key)).slice(-6);
+    const byClient = new Map();
+    for (const t of trips) {
+      const name = t.client?.name || 'Unknown';
+      byClient.set(name, (byClient.get(name) || 0) + (t.cFreight || 0));
+    }
+    const topClients = [...byClient.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5)
+      .map(([name, revenue]) => ({ name, revenue }));
+    return res.json({ data: {
+      tripCount: trips.length,
+      liveTrips: statusCounts['In Transit'] || 0,
+      statusCounts,
+      revenue: billed.reduce((s, t) => s + (t.cFreight || 0), 0),
+      vendorCost: billed.reduce((s, t) => s + (t.vFreight || 0), 0),
+      netProfit: billed.reduce((s, t) => s + (t.profit || 0), 0),
+      totalReceivables: clients.reduce((s, c) => s + (c.balance || 0), 0),
+      totalPayables: vendors.reduce((s, v) => s + (v.balance || 0), 0),
+      fleetOnTrip,
+      lowMarginCount: trips.filter(t => ['Booked', 'In Transit', 'Delivered'].includes(t.status) && isLowMarginTrip(t)).length,
+      months,
+      topClients,
+    }});
   } catch (e) { next(e); }
 });
 

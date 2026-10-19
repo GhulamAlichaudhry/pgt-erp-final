@@ -26,6 +26,7 @@ import reportsRouter  from './routes/reports.js';
 import adminRouter    from './routes/admin.js';
 import staffRouter    from './routes/staff.js';
 import paymentsRouter from './routes/payments.js';
+import invoicesRouter from './routes/invoices.js';
 
 export const prisma = new PrismaClient({ log: ['warn', 'error'] });
 
@@ -64,6 +65,7 @@ app.use('/v1/reports',  reportsRouter);
 app.use('/v1/admin',    adminRouter);
 app.use('/v1/staff',    staffRouter);
 app.use('/v1/payments', paymentsRouter);
+app.use('/v1/invoices', invoicesRouter);
 
 // ── HEALTH CHECK ──────────────────────────────────────────────
 app.get('/health', (req, res) => {
@@ -90,6 +92,21 @@ app.use((err, req, res, _next) => {
 });
 
 // ── START ─────────────────────────────────────────────────────
+const WEAK_SECRETS = new Set([
+  'pgt-erp-jwt-secret-change-in-prod',
+  'pgt-erp-refresh-secret-change-in-prod',
+  'CHANGE_THIS_TO_A_LONG_RANDOM_STRING',
+  'CHANGE_THIS_TO_ANOTHER_LONG_RANDOM_STRING',
+]);
+if (process.env.NODE_ENV === 'production') {
+  const access = process.env.JWT_SECRET;
+  const refresh = process.env.JWT_REFRESH_SECRET;
+  if (!access || !refresh || WEAK_SECRETS.has(access) || WEAK_SECRETS.has(refresh)) {
+    console.error('Refusing to start: set JWT_SECRET and JWT_REFRESH_SECRET to long random values.');
+    process.exit(1);
+  }
+}
+
 const PORT = process.env.PORT || 3001;
 app.listen(PORT, '0.0.0.0', () => {
   console.log('');
