@@ -15,6 +15,7 @@ import {
   isOriginAllowed,
   isProduction,
 } from './lib/runtimeConfig.js';
+import { logAskPgtError } from './lib/agent/llm.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -129,6 +130,7 @@ app.get('*', (req, res) => {
 
 // ── ERROR HANDLER ─────────────────────────────────────────────
 app.use((err, req, res, _next) => {
+  logAskPgtError(err);
   console.error('[ERROR]', err.message);
   res.status(err.status || 500).json({ error: err.message || 'Internal Server Error' });
 });
