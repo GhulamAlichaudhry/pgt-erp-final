@@ -52,6 +52,7 @@ import adminRouter    from './routes/admin.js';
 import staffRouter    from './routes/staff.js';
 import paymentsRouter from './routes/payments.js';
 import invoicesRouter from './routes/invoices.js';
+import fbrRouter      from './routes/fbr.js';
 
 export const prisma = new PrismaClient({ log: ['warn', 'error'] });
 
@@ -102,6 +103,7 @@ app.use('/v1/admin',    adminRouter);
 app.use('/v1/staff',    staffRouter);
 app.use('/v1/payments', paymentsRouter);
 app.use('/v1/invoices', invoicesRouter);
+app.use('/v1/fbr',      fbrRouter);
 
 // ── HEALTH CHECK ──────────────────────────────────────────────
 app.get('/health', (req, res) => {
@@ -130,6 +132,9 @@ app.use((err, req, res, _next) => {
 // ── START ─────────────────────────────────────────────────────
 const PORT = process.env.PORT || 3001;
 if (isDirectRun) {
+  import('./lib/fbrQueue.js')
+    .then(({ startFbrQueue }) => startFbrQueue(prisma))
+    .catch((error) => console.error('[FBR queue] not started', error.message));
   app.listen(PORT, '0.0.0.0', () => {
     console.log('');
     console.log('  ╔══════════════════════════════════════════════╗');

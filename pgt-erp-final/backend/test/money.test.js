@@ -65,29 +65,66 @@ test('duplicate trip on the same day is a blocker', () => {
   assert.ok(result.warnings.some(w => w.includes('exceeds')));
 });
 
-test('FBR payload is a draft until the gateway returns a number', async () => {
+test('FBR payload stays a local draft until validate and post both succeed', async () => {
   const payload = buildFbrPayload({
-    sellerNtn: 'B223032', buyerNtn: '1234567', buyerName: 'Beta',
-    invoiceDate: '2026-02-01', localNumber: 'PGT-1',
-    items: [{ description: 'Yarn KHI', exclusive: 100000, gst: 16000, total: 116000 }],
+    environment: 'sandbox',
+    invoiceDate: '2026-02-01',
+    sellerNTNCNIC: '1234567',
+    sellerBusinessName: 'PGT International (Private) Limited',
+    sellerProvince: 'Punjab',
+    sellerAddress: 'Sahiwal',
+    buyerNTNCNIC: '7654321',
+    buyerBusinessName: 'Beta',
+    buyerProvince: 'Sindh',
+    buyerAddress: 'Karachi',
+    buyerRegistrationType: 'Registered',
+    scenarioId: 'SN019',
+    items: [{
+      description: 'Yarn KHI',
+      hsCode: '9812.9000',
+      rate: '16%',
+      uoM: 'Numbers, pieces, units',
+      exclusive: 100000,
+      gst: 16000,
+      saleType: 'Services',
+    }],
   });
-  assert.equal(payload.sellerNTNCNIC, 'B223032');
+  assert.equal(payload.sellerNTNCNIC, '1234567');
   assert.equal(payload.items[0].salesTaxApplicable, 16000);
+  assert.equal(payload.scenarioId, 'SN019');
 
   const draft = await submitToFbr(payload, { env: {} });
   assert.equal(draft.status, 'draft');
   assert.equal(draft.fbrInvoiceNo, null);
 
+  const valid = {
+    validationResponse: {
+      statusCode: '00', status: 'Valid', error: '',
+      invoiceStatuses: [{ itemSNo: '1', statusCode: '00', status: 'Valid', error: '' }],
+    },
+  };
   const registered = await submitToFbr(payload, {
-    env: { FBR_API_URL: 'https://fbr.example/invoice', FBR_TOKEN: 'tok' },
-    fetchImpl: async () => ({ ok: true, json: async () => ({ invoiceNumber: 'FBR-99', qrCode: 'QR' }) }),
+    env: { FBR_ENV: 'sandbox', FBR_TOKEN: 'tok' },
+    fetchImpl: async (url) => ({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify(String(url).includes('postinvoice')
+        ? { ...valid, invoiceNumber: '7000007DI1747119701593', dated: '2026-02-01 12:00:00' }
+        : valid),
+    }),
   });
   assert.equal(registered.status, 'registered');
-  assert.equal(registered.fbrInvoiceNo, 'FBR-99');
+  assert.equal(registered.fbrInvoiceNo, '7000007DI1747119701593');
 
   const failed = await submitToFbr(payload, {
-    env: { FBR_API_URL: 'https://fbr.example/invoice', FBR_TOKEN: 'tok' },
-    fetchImpl: async () => ({ ok: true, json: async () => ({ ok: true }) }),
+    env: { FBR_ENV: 'sandbox', FBR_TOKEN: 'tok' },
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({
+        validationResponse: { statusCode: '01', status: 'Invalid', errorCode: '0046', error: 'Provide rate.', invoiceStatuses: null },
+      }),
+    }),
   });
   assert.equal(failed.status, 'failed');
   assert.equal(failed.fbrInvoiceNo, null);
