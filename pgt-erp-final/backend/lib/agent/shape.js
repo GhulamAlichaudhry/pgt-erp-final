@@ -17,16 +17,49 @@ export function emptyBuckets() {
   return { '0-30': 0, '31-60': 0, '61-90': 0, '90+': 0 };
 }
 
-/** Oldest-first allocation of receipts against opening balance and billed trips. */
-export function fifoOpen({ openingBalance = 0, openingDate = '2000-01-01', invoices = [], paymentsTotal = 0 }) {
+/**
+ * A date is usable for aging only when it is a real day from 2001 onward and not in the future.
+ * Year 2000 and epoch dates are treated as placeholders, not as 9,000-day debts.
+ */
+export function classifyAgeDate(date, today) {
+  const text = String(date || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) {
+    return { ok: false, date: text || null, reason: 'Date is missing or not YYYY-MM-DD.' };
+  }
+  const [y, m, d] = text.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) {
+    return { ok: false, date: text, reason: 'Date is not a real calendar day.' };
+  }
+  if (text < '2001-01-01') {
+    return {
+      ok: false,
+      date: text,
+      reason: 'Date is before 2001 (year 2000 or an epoch placeholder) and was not used for aging.',
+    };
+  }
+  if (signedDays(today, text) > 1) {
+    return { ok: false, date: text, reason: 'Date is in the future and was not used for aging.' };
+  }
+  return { ok: true, date: text };
+}
+
+/** Oldest-first allocation of receipts. Opening balance has no stored date, so it is not given one. */
+export function fifoOpen({ openingBalance = 0, invoices = [], paymentsTotal = 0 }) {
   const items = [];
   if (openingBalance > 0) {
-    items.push({ date: openingDate, amount: openingBalance, ref: 'Opening balance' });
+    items.push({
+      date: '',
+      undated: true,
+      amount: openingBalance,
+      ref: 'Opening balance',
+      reason: 'Opening balance has no date on the client or vendor record.',
+    });
   }
   for (const inv of invoices) {
     if ((inv.amount || 0) > 0) items.push(inv);
   }
-  items.sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.ref).localeCompare(String(b.ref)));
+  items.sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')) || String(a.ref).localeCompare(String(b.ref)));
   let credit = Math.max(0, paymentsTotal);
   const open = [];
   for (const item of items) {
@@ -44,13 +77,46 @@ export function fifoOpen({ openingBalance = 0, openingDate = '2000-01-01', invoi
 
 function openBuckets(open, today) {
   const buckets = emptyBuckets();
-  let oldestDays = 0;
+  let oldestDays = null;
+  let undatedAmount = 0;
+  const dateIssues = [];
   for (const item of open) {
-    const days = daysBetween(item.date, today);
-    if (days > oldestDays) oldestDays = days;
+    if (item.undated) {
+      undatedAmount += item.amount;
+      dateIssues.push({
+        ref: item.ref,
+        date: null,
+        amount: item.amount,
+        reason: item.reason,
+      });
+      continue;
+    }
+    const check = classifyAgeDate(item.date, today);
+    if (!check.ok) {
+      undatedAmount += item.amount;
+      dateIssues.push({
+        ref: item.ref,
+        date: check.date,
+        amount: item.amount,
+        reason: check.reason,
+      });
+      continue;
+    }
+    const days = daysBetween(check.date, today);
+    if (oldestDays == null || days > oldestDays) oldestDays = days;
     buckets[bucketFor(days)] += item.amount;
   }
-  return { buckets, oldestDays };
+  return { buckets, oldestDays, undatedAmount, dateIssues };
+}
+
+export function rankBy(rows, sort = 'balance') {
+  const copy = [...rows];
+  if (sort === 'oldest') {
+    copy.sort((a, b) => (b.oldestDays ?? -1) - (a.oldestDays ?? -1) || b.balance - a.balance);
+  } else {
+    copy.sort((a, b) => b.balance - a.balance || String(a.name).localeCompare(String(b.name)));
+  }
+  return copy;
 }
 
 export function ageClients({ clients = [], trips = [], payments = [], today }) {
@@ -64,7 +130,7 @@ export function ageClients({ clients = [], trips = [], payments = [], today }) {
       .map(t => ({
         date: String(t.date || '').slice(0, 10),
         amount: tripClientBilled(t),
-        ref: t.builty || `Trip ${t.id}`,
+        ref: t.id != null ? `Trip ${t.id}${t.builty ? ` builty ${untrustedText(t.builty, 24)}` : ''}` : (untrustedText(t.builty, 40) || 'Trip'),
       }));
     const paid = mine.reduce((s, p) => s + (Number(p.amount) || 0), 0);
     const open = fifoOpen({
@@ -79,12 +145,13 @@ export function ageClients({ clients = [], trips = [], payments = [], today }) {
       balance: live,
       creditDays: client.creditDays || 30,
       oldestDays: aged.oldestDays,
+      undatedAmount: aged.undatedAmount,
+      dateIssues: aged.dateIssues,
       buckets: aged.buckets,
       phone: untrustedText(client.phone, 30),
     });
   }
-  rows.sort((a, b) => b.oldestDays - a.oldestDays || b.balance - a.balance);
-  return rows;
+  return rankBy(rows, 'oldest');
 }
 
 export function ageVendors({ vendors = [], trips = [], payments = [], today }) {
@@ -98,7 +165,7 @@ export function ageVendors({ vendors = [], trips = [], payments = [], today }) {
       .map(t => ({
         date: String(t.date || '').slice(0, 10),
         amount: tripVendorOwed(t),
-        ref: t.builty || `Trip ${t.id}`,
+        ref: t.id != null ? `Trip ${t.id}${t.builty ? ` builty ${untrustedText(t.builty, 24)}` : ''}` : (untrustedText(t.builty, 40) || 'Trip'),
       }));
     const paid = mine.reduce((s, p) => s + (Number(p.amount) || 0), 0);
     const open = fifoOpen({ openingBalance: vendor.ob || 0, invoices, paymentsTotal: paid });
@@ -108,11 +175,12 @@ export function ageVendors({ vendors = [], trips = [], payments = [], today }) {
       name: untrustedText(vendor.name, 120),
       balance: live,
       oldestDays: aged.oldestDays,
+      undatedAmount: aged.undatedAmount,
+      dateIssues: aged.dateIssues,
       buckets: aged.buckets,
     });
   }
-  rows.sort((a, b) => b.balance - a.balance);
-  return rows;
+  return rankBy(rows, 'balance');
 }
 
 export function bucketTotals(rows) {
