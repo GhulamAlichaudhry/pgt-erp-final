@@ -11,6 +11,11 @@ export function aiConfig(env = process.env) {
   };
 }
 
+/** Output budget. Gemini 3 thinking tokens count against this cap. */
+export const MAX_OUTPUT_TOKENS = 1500;
+
+export const PROVIDER_BUSY_MESSAGE = 'Ask PGT is busy, try again in a minute';
+
 export function redactSecrets(text, secret) {
   let out = String(text ?? '');
   if (secret) out = out.split(secret).join('[redacted]');
@@ -31,9 +36,19 @@ export function parseCompletion(body) {
     else if (typeof raw === 'string' && raw.trim()) {
       try { args = JSON.parse(raw); } catch { args = { __badJson: true }; }
     }
-    return { id: call.id || `call_${call.function?.name || 'tool'}`, name: call.function?.name, arguments: args };
+    const parsed = {
+      id: call.id || `call_${call.function?.name || 'tool'}`,
+      name: call.function?.name,
+      arguments: args,
+    };
+    // Gemini 3 puts a thought signature here. Keep the object intact; omit the key otherwise.
+    if (call.extra_content != null) parsed.extra_content = call.extra_content;
+    if (typeof raw === 'string') parsed.rawArguments = raw;
+    return parsed;
   });
-  return { content: message.content || '', toolCalls };
+  const parsed = { content: message.content || '', toolCalls };
+  if (message.extra_content != null) parsed.extra_content = message.extra_content;
+  return parsed;
 }
 
 export async function completeChat({ messages, tools, env = process.env, fetchImpl = fetch }) {
@@ -47,7 +62,7 @@ export async function completeChat({ messages, tools, env = process.env, fetchIm
   const payload = {
     model: cfg.model,
     temperature: 0.2,
-    max_tokens: 700,
+    max_tokens: MAX_OUTPUT_TOKENS,
     messages,
   };
   if (tools?.length) {
@@ -72,8 +87,12 @@ export async function completeChat({ messages, tools, env = process.env, fetchIm
   }
   if (!res.ok) {
     const raw = typeof res.text === 'function' ? await res.text() : '';
-    const error = new Error(`Ask PGT could not complete the question (${res.status})`);
-    error.status = 502;
+    const error = new Error(
+      res.status === 429
+        ? PROVIDER_BUSY_MESSAGE
+        : `Ask PGT could not complete the question (${res.status})`,
+    );
+    error.status = res.status === 429 ? 429 : 502;
     error.detail = redactSecrets(raw, cfg.apiKey);
     throw error;
   }

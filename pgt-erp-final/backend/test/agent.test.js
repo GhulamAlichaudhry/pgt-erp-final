@@ -12,7 +12,7 @@ import { briefingDue } from '../lib/agent/schedule.js';
 import { generateApiKey, hashApiKey, presentApiKey, resolveApiKey, API_KEY_ROLE } from '../lib/agent/keys.js';
 import { rateLimitHit, resetRateLimits } from '../lib/agent/rateLimit.js';
 import { runAgentChat, sanitizeHistory, SYSTEM_RULES } from '../lib/agent/chat.js';
-import { aiConfig, completeChat } from '../lib/agent/llm.js';
+import { aiConfig, completeChat, parseCompletion, PROVIDER_BUSY_MESSAGE, MAX_OUTPUT_TOKENS } from '../lib/agent/llm.js';
 import { sendBriefingEmail } from '../lib/agent/mail.js';
 import { pkr } from '../lib/agent/text.js';
 
@@ -412,6 +412,147 @@ test('Ask PGT calls only allowed tools and a mock model, never the network', asy
   } finally {
     global.fetch = realFetch;
   }
+});
+
+test('Gemini thought signatures are echoed on the next tool turn and OpenAI calls stay plain', async () => {
+  const signature = { google: { thought_signature: 'sig-keep-me' } };
+  const parsed = parseCompletion({
+    choices: [{
+      message: {
+        content: '',
+        extra_content: { google: { thought_signature: 'message-sig' } },
+        tool_calls: [
+          {
+            id: 'function-call-1',
+            type: 'function',
+            extra_content: signature,
+            function: { name: 'pnl', arguments: '{"month":"2026-10"}' },
+          },
+          {
+            id: 'function-call-2',
+            type: 'function',
+            function: { name: 'trips_summary', arguments: '{"month":"2026-10"}' },
+          },
+        ],
+      },
+    }],
+  });
+  assert.deepEqual(parsed.toolCalls[0].extra_content, signature);
+  assert.equal(Object.hasOwn(parsed.toolCalls[1], 'extra_content'), false);
+  assert.deepEqual(parsed.extra_content, { google: { thought_signature: 'message-sig' } });
+
+  const openai = parseCompletion({
+    choices: [{
+      message: {
+        content: null,
+        tool_calls: [{
+          id: 'call_openai',
+          type: 'function',
+          function: { name: 'pnl', arguments: '{"month":"2026-10"}' },
+        }],
+      },
+    }],
+  });
+  assert.equal(Object.hasOwn(openai.toolCalls[0], 'extra_content'), false);
+  assert.equal(Object.hasOwn(openai, 'extra_content'), false);
+
+  const bodies = [];
+  let step = 0;
+  const fetchImpl = async (_url, opts) => {
+    const body = JSON.parse(opts.body);
+    bodies.push(body);
+    step += 1;
+    if (step === 1) {
+      return {
+        ok: true,
+        json: async () => ({
+          choices: [{
+            message: {
+              content: '',
+              tool_calls: [
+                {
+                  id: 'function-call-1',
+                  type: 'function',
+                  extra_content: signature,
+                  function: { name: 'pnl', arguments: '{"month":"2026-10"}' },
+                },
+                {
+                  id: 'function-call-2',
+                  type: 'function',
+                  function: { name: 'trips_summary', arguments: '{"month":"2026-10"}' },
+                },
+              ],
+            },
+          }],
+        }),
+      };
+    }
+    return {
+      ok: true,
+      json: async () => ({
+        choices: [{ message: { content: 'October net profit is Rs 0.', tool_calls: [] } }],
+      }),
+    };
+  };
+
+  const result = await runAgentChat({
+    question: 'Profit this month',
+    role: 'Manager Finance',
+    today: TODAY,
+    execute: async () => ({ ok: true, summary: 'net Rs 0', screen: 'reports', screenLabel: 'Reports' }),
+    complete: (input) => completeChat({
+      ...input,
+      env: {
+        AI_API_KEY: 'test-key',
+        AI_MODEL: 'gemini-3.5-flash',
+        AI_PROVIDER_BASE_URL: 'https://generativelanguage.googleapis.com/v1beta/openai',
+      },
+      fetchImpl,
+    }),
+  });
+
+  assert.equal(step, 2);
+  assert.match(result.answer, /Rs 0/);
+  assert.equal(bodies[0].max_tokens, MAX_OUTPUT_TOKENS);
+  assert.equal(bodies[1].max_tokens, 1500);
+  const replay = bodies[1].messages.find(message => message.role === 'assistant');
+  assert.deepEqual(replay.tool_calls[0].extra_content, signature);
+  assert.equal(replay.tool_calls[0].function.arguments, '{"month":"2026-10"}');
+  assert.equal(Object.hasOwn(replay.tool_calls[1], 'extra_content'), false);
+  assert.equal(Object.hasOwn(replay, 'extra_content'), false);
+  assert.deepEqual(result.toolsUsed, ['pnl', 'trips_summary']);
+});
+
+test('a provider 429 is a busy message and other errors stay generic', async () => {
+  const env = { AI_API_KEY: 'test-key', AI_PROVIDER_BASE_URL: 'https://llm.example/v1', AI_MODEL: 'gemini-3.5-flash' };
+  await assert.rejects(
+    () => completeChat({
+      messages: [{ role: 'user', content: 'cash today' }],
+      tools: [],
+      env,
+      fetchImpl: async () => ({ ok: false, status: 429, text: async () => 'RESOURCE_EXHAUSTED' }),
+    }),
+    (err) => {
+      assert.equal(err.status, 429);
+      assert.equal(err.message, PROVIDER_BUSY_MESSAGE);
+      assert.equal(err.message, 'Ask PGT is busy, try again in a minute');
+      return true;
+    },
+  );
+  await assert.rejects(
+    () => completeChat({
+      messages: [{ role: 'user', content: 'cash today' }],
+      tools: [],
+      env,
+      fetchImpl: async () => ({ ok: false, status: 400, text: async () => 'INVALID_ARGUMENT' }),
+    }),
+    (err) => {
+      assert.equal(err.status, 502);
+      assert.match(err.message, /\(400\)/);
+      assert.equal(err.message.includes('busy'), false);
+      return true;
+    },
+  );
 });
 
 test('the model client stays off without a key and redacts the key from errors', async () => {

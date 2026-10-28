@@ -59,15 +59,27 @@ export async function runAgentChat({
     const result = await complete({ messages, tools });
     const calls = (result?.toolCalls || []).filter(call => call && call.name);
     if (!calls.length) return finish(result?.content, { toolsUsed, tables, links, denied });
-    messages.push({
+    const assistant = {
       role: 'assistant',
       content: result.content || null,
-      tool_calls: calls.map(call => ({
-        id: call.id,
-        type: 'function',
-        function: { name: call.name, arguments: JSON.stringify(call.arguments || {}) },
-      })),
-    });
+      tool_calls: calls.map(call => {
+        const toolCall = {
+          id: call.id,
+          type: 'function',
+          function: {
+            name: call.name,
+            arguments: typeof call.rawArguments === 'string'
+              ? call.rawArguments
+              : JSON.stringify(call.arguments || {}),
+          },
+        };
+        // Only Gemini (and similar) attach this. OpenAI calls stay without the key.
+        if (call.extra_content != null) toolCall.extra_content = call.extra_content;
+        return toolCall;
+      }),
+    };
+    if (result.extra_content != null) assistant.extra_content = result.extra_content;
+    messages.push(assistant);
     for (const call of calls) {
       toolsUsed.push(call.name);
       const out = call.arguments?.__badJson
