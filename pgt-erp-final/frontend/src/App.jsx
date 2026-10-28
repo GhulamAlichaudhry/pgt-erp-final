@@ -121,11 +121,6 @@ const SEED_TRIPS = [];
 const SEED_EXPENSES = [];
 const SEED_STAFF = [];
 const SEED_PAYROLL_HIST = [];
-const SEED_USERS = [
-  {id:1,name:"Awais (Owner)",email:"ceo@pgtinternational.com",role:"Super Admin",branch:"SWL",phone:"0300-1210706",active:true,initials:"AW"},
-  {id:2,name:"Mazhar Javeed",email:"mazhar@pgtinternational.com",role:"Accounts Manager",branch:"SWL",phone:"0300-2000001",active:true,initials:"MJ"},
-  {id:3,name:"Karachi Ops",email:"ops@pgtinternational.com",role:"Operations",branch:"KHI",phone:"0300-3000001",active:true,initials:"KO"},
-];
 
 const DEFAULT_BANKS = [
   "Faysal Bank (FAF-Fays#5130)",
@@ -5000,7 +4995,7 @@ const SettingsPage = ({company,setCompany,users,setUsers,currentUser,onFullReset
                 ))}
               </div>
               <div style={{background:"#FFFBEB",border:"1px solid #FDE68A",borderRadius:8,padding:"11px 14px",marginBottom:18,fontSize:12,color:"#92400E"}}>
-                ⚠️ <strong>Only Super Admin can perform this action.</strong> This deletes operational data. Company profile, user accounts, and the audit trail are kept. Ensure you have a backup before proceeding.
+                ⚠️ <strong>Only Super Admin can perform this action.</strong> This deletes operational data. Company profile, user accounts, and the audit trail are kept. Ensure you have a backup before proceeding. On the live server this button does nothing unless <strong>ALLOW_DATA_RESET</strong> is set, and that variable should stay unset.
               </div>
               {!showReset?(
                 <button style={{background:"#DC2626",color:"#fff",border:"none",borderRadius:9,padding:"11px 22px",fontWeight:800,fontSize:13,cursor:"pointer",width:"100%",letterSpacing:".3px"}}

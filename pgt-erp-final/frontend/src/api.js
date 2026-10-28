@@ -229,7 +229,7 @@ export const fetchPayrollLines = (id)  => request(`/payroll/${id}/lines`);
 
 // ── ADMIN ────────────────────────────────────────────────────────
 export const recomputeProfits = ()     => request('/admin/recompute-profits', { method:'POST', body:'{}' });
-export const resetAllData     = ()     => request('/admin/reset-all', { method:'POST', body: JSON.stringify({ confirm: 'RESET PGT ERP' }) });
+export const resetAllData     = ()     => request('/admin/reset-all', { method:'POST', body: JSON.stringify({ confirm: 'RESET PGT ERP', finalConfirm: 'YES DELETE ALL DATA' }) });
 export const fetchAudit       = (params = {}) => {
   const qs = new URLSearchParams(params).toString();
   return request('/admin/audit' + (qs ? `?${qs}` : ''));

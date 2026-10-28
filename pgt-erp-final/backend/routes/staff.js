@@ -98,13 +98,15 @@ router.delete('/advances/:id', requireRole('Accounts Manager'), async (req, res,
   try {
     const rec = await prisma.staffAdvance.findUnique({ where: { id: parseInt(req.params.id) } });
     if (!rec) return res.status(404).json({ error: 'Not found' });
-    const staff = await prisma.staff.findUnique({ where: { id: rec.staffId } });
-    if (staff) {
-      const delta = (rec.type === 'repayment') ? Math.abs(rec.amount) : -Math.abs(rec.amount);
-      const newBalance = Math.max(0, (staff.advance || 0) + delta);
-      await prisma.staff.update({ where: { id: rec.staffId }, data: { advance: newBalance } });
-    }
-    await prisma.staffAdvance.delete({ where: { id: parseInt(req.params.id) } });
+    await prisma.$transaction(async (tx) => {
+      const staff = await tx.staff.findUnique({ where: { id: rec.staffId } });
+      if (staff) {
+        const delta = (rec.type === 'repayment') ? Math.abs(rec.amount) : -Math.abs(rec.amount);
+        const newBalance = Math.max(0, (staff.advance || 0) + delta);
+        await tx.staff.update({ where: { id: rec.staffId }, data: { advance: newBalance } });
+      }
+      await tx.staffAdvance.delete({ where: { id: rec.id } });
+    });
     await writeAudit(prisma, {
       table: 'staff_advances', recordId: rec.id, action: 'delete',
       oldValues: rec, userId: req.user?.id,

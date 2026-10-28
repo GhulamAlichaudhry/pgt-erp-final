@@ -78,7 +78,7 @@ echo  ========================================================
 echo   PGT ERP is RUNNING!
 echo   App:      http://localhost:5173
 echo   Backend:  http://localhost:3001/health
-echo   Login:    ceo@pgtinternational.com / admin123
+echo   Sign in with your own account. A new empty database prints a one-time password from the seed.
 echo  ========================================================
 echo.
 pause

@@ -37,7 +37,14 @@ In Railway → service → **Settings**:
 5. **Check:** Log Book, Clients, Vendors, Staff Emp IDs still present.
 
 ## Env vars (Railway)
-- `DATABASE_URL` — existing Postgres (do not change)
-- `JWT_SECRET` / `JWT_REFRESH_SECRET`
-- `CORS_ORIGIN` — your frontend URL
+
+Set these **before** deploying a build that refuses default secrets. The process exits on boot if they are missing.
+
+- `DATABASE_URL` — existing Postgres (do not change, do not create a new database)
+- `JWT_SECRET` — random hex, at least 32 characters, different from the refresh secret
+- `JWT_REFRESH_SECRET` — a second random hex, at least 32 characters
 - `NODE_ENV=production`
+- `CORS_ORIGIN` — public URL of the app if it is not the Railway host (the Railway host is allowed automatically). Do not set `*`
+- `ALLOW_DATA_RESET` — leave **unset**. `true` arms the full data wipe
+
+Do not run `node prisma/seed.js` against this database. Seed skips when users exist, and it must not be used to rotate live passwords.
