@@ -25,7 +25,7 @@ In Railway → service → **Settings**:
    Optional: `pg_dump $DATABASE_URL > backup_before_upgrade.sql`
 
 2. **Deploy** this `main` branch to Railway (same project, same `DATABASE_URL`).  
-   Railway start command runs `npx prisma db push` then `node server.js` — **no seed wipe**.
+   Railway start command runs `node prisma/prepare.js`, then `npx prisma db push`, then `node server.js`. Do not add `--accept-data-loss`. There is no seed on start.
 
 3. **Schema sync** happens automatically on start (`db push`). It only adds:
 - `trips.driverId`, `trips.driverName`, `trips.driverPhone` (nullable)

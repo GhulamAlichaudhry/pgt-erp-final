@@ -5,7 +5,7 @@
   "scripts": {
     "build": "cd frontend && npm install && npm run build && cd ../backend && npm install && npx prisma generate",
     "start": "cd backend && node server.js",
-    "setup": "cd backend && npx prisma db push && node prisma/seed.js"
+    "setup": "cd backend && node prisma/prepare.js && npx prisma db push && node prisma/seed.js"
   },
   "engines": {
     "node": ">=20.0.0"
