@@ -351,3 +351,12 @@ model ReminderLog {
   @@index([clientId])
   @@map("reminder_logs")
 }
+
+// Additive counter for local tax-invoice numbers. db push creates this empty
+// table only. It does not alter tax_invoices or any existing invoice number.
+model InvoiceCounter {
+  id        Int @id
+  nextValue Int @default(0) @map("next_value")
+
+  @@map("invoice_counters")
+}

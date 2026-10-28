@@ -28,25 +28,26 @@ router.get('/expenses', async (req, res, next) => {
 router.post('/expenses', requireRole('Accounts Manager'), async (req, res, next) => {
   try {
     const b = req.body;
-    // Compute new running balance
-    const last = await prisma.expense.findFirst({
-      where: { office: b.office || 'SWL' },
-      orderBy: { date: 'desc' }
-    });
-    const prevBal = last?.balance || 0;
-    const newBal  = b.type === 'in' ? prevBal + (parseInt(b.amt)||0) : prevBal - (parseInt(b.amt)||0);
-
-    const expense = await prisma.expense.create({
-      data: {
-        date:    b.date,
-        cat:     b.cat,
-        desc:    b.desc,
-        amt:     parseInt(b.amt)  || 0,
-        type:    b.type || 'out',
-        office:  b.office || 'SWL',
-        balance: newBal,
-        createdById: req.user.id,
-      }
+    const expense = await prisma.$transaction(async (tx) => {
+      const last = await tx.expense.findFirst({
+        where: { office: b.office || 'SWL' },
+        orderBy: { date: 'desc' }
+      });
+      const prevBal = last?.balance || 0;
+      const amt = parseInt(b.amt) || 0;
+      const newBal = b.type === 'in' ? prevBal + amt : prevBal - amt;
+      return tx.expense.create({
+        data: {
+          date:    b.date,
+          cat:     b.cat,
+          desc:    b.desc,
+          amt,
+          type:    b.type || 'out',
+          office:  b.office || 'SWL',
+          balance: newBal,
+          createdById: req.user.id,
+        }
+      });
     });
     return res.status(201).json({ data: expense });
   } catch (e) { next(e); }
@@ -302,7 +303,10 @@ router.get('/users', requireRole('Super Admin'), async (req, res, next) => {
 router.post('/users', requireRole('Super Admin'), async (req, res, next) => {
   try {
     const b = req.body;
-    const hash = await bcrypt.hash(b.password || 'ChangeMe123!', 12);
+    if (!b.password || String(b.password).length < 8) {
+      return res.status(400).json({ error: 'Password must be at least 8 characters' });
+    }
+    const hash = await bcrypt.hash(b.password, 12);
     const initials = b.name.split(' ').map(w=>w[0]).join('').slice(0,2).toUpperCase();
     const user = await prisma.user.create({
       data: {

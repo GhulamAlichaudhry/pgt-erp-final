@@ -1,7 +1,8 @@
 // routes/admin.js — Danger zone + maintenance (Super Admin only)
 import { Router } from 'express';
 import { prisma }  from '../server.js';
-import { authenticate, requireRole } from '../middleware/auth.js';
+import { authenticate, requireRole, superAdminOnly } from '../middleware/auth.js';
+import { resetAllDecision } from '../lib/resetPolicy.js';
 import { computeTripProfit } from '../lib/balances.js';
 import { syncClientBalance, syncVendorBalance } from '../lib/syncBalances.js';
 import { writeAudit } from '../lib/audit.js';
@@ -34,27 +35,28 @@ router.get('/audit', requireRole('Accounts Manager'), async (req, res, next) => 
   } catch (e) { next(e); }
 });
 
-router.post('/reset-all', requireRole('Super Admin'), async (req, res, next) => {
+router.post('/reset-all', superAdminOnly, async (req, res, next) => {
   try {
-    if (req.body?.confirm !== 'RESET PGT ERP') {
-      return res.status(400).json({ error: 'Confirmation phrase required' });
-    }
-    await prisma.tripDocument.deleteMany({});
-    await prisma.taxInvoice.deleteMany({});
-    await prisma.reminderLog.deleteMany({});
-    await prisma.ledgerEntry.deleteMany({});
-    await prisma.payment.deleteMany({});
-    await prisma.deletedTrip.deleteMany({});
-    await prisma.trip.deleteMany({});
-    await prisma.expense.deleteMany({});
-    await prisma.payrollLine.deleteMany({});
-    await prisma.payrollRun.deleteMany({});
-    await prisma.staffAdvance.deleteMany({});
-    await prisma.staff.deleteMany({});
-    await prisma.fleet.deleteMany({});
-    await prisma.client.deleteMany({});
-    await prisma.vendor.deleteMany({});
-    await prisma.customOption.deleteMany({});
+    const decision = resetAllDecision({ role: req.user?.role, body: req.body });
+    if (!decision.ok) return res.status(decision.status).json({ error: decision.error });
+    await prisma.$transaction(async (tx) => {
+      await tx.tripDocument.deleteMany({});
+      await tx.taxInvoice.deleteMany({});
+      await tx.reminderLog.deleteMany({});
+      await tx.ledgerEntry.deleteMany({});
+      await tx.payment.deleteMany({});
+      await tx.deletedTrip.deleteMany({});
+      await tx.trip.deleteMany({});
+      await tx.expense.deleteMany({});
+      await tx.payrollLine.deleteMany({});
+      await tx.payrollRun.deleteMany({});
+      await tx.staffAdvance.deleteMany({});
+      await tx.staff.deleteMany({});
+      await tx.fleet.deleteMany({});
+      await tx.client.deleteMany({});
+      await tx.vendor.deleteMany({});
+      await tx.customOption.deleteMany({});
+    });
     await writeAudit(prisma, {
       table: 'system', recordId: 'reset-all', action: 'reset',
       newValues: { at: new Date().toISOString() }, userId: req.user?.id,

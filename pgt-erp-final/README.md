@@ -42,11 +42,7 @@ Double-click start.bat
 http://localhost:5173
 ```
 
-**Login credentials:**
-- Email: `ceo@pgtinternational.com`
-- Password: `admin123`
-
-> ⚠️ **Change your password immediately** after first login via Settings → Users
+Sign in with an account an administrator created for you. On a brand-new empty database, `npm run db:seed` prints a one-time password in the terminal. That command does nothing if any user already exists, and it never changes an existing password. Do not run it against the live database.
 
 ---
 
@@ -85,13 +81,9 @@ pgt-erp/
 
 ---
 
-## 🔒 Default Users
+## 🔒 Users
 
-| Name | Email | Password | Role |
-|------|-------|----------|------|
-| Awais (Owner) | ceo@pgtinternational.com | admin123 | Super Admin |
-| Mazhar Javeed | mazhar@pgtinternational.com | admin123 | Accounts Manager |
-| Karachi Ops | ops@pgtinternational.com | admin123 | Operations |
+Accounts are created in Settings by a Super Admin, or by the seed on an empty local database. Passwords are not listed here. The six roles are Super Admin, Manager Finance, Accounts Manager, Operations, Data Entry, and Report Viewer.
 
 ---
 
@@ -131,16 +123,15 @@ railway login
 railway init
 railway add --plugin postgresql
 
-# Set environment variables
+# Set environment variables BEFORE the new version boots.
+# Use two different values. The server exits if either is missing or still a placeholder.
 railway variables set JWT_SECRET=$(openssl rand -hex 32)
 railway variables set JWT_REFRESH_SECRET=$(openssl rand -hex 32)
 railway variables set NODE_ENV=production
-railway variables set CORS_ORIGIN=https://erp.yourdomain.com
+railway variables set CORS_ORIGIN=https://pgt-erp-final-production.up.railway.app
 
-# Deploy
+# Deploy. Do not run the seed against the live database.
 railway up
-railway run npx prisma migrate deploy
-railway run node prisma/seed.js
 ```
 
 ### 3. Deploy frontend to Vercel
@@ -185,7 +176,8 @@ npx vercel --prod
 # PostgreSQL (required — matches prisma schema provider)
 DATABASE_URL="postgresql://pgt:pgt@localhost:5432/pgt_erp"
 
-# JWT secrets (MUST be changed in production!)
+# JWT secrets. Required in production. Two different random strings, 32+ characters.
+#   node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 JWT_SECRET="change-this-to-a-long-random-string"
 JWT_REFRESH_SECRET="change-this-too"
 
@@ -193,18 +185,18 @@ JWT_REFRESH_SECRET="change-this-too"
 PORT=3001
 NODE_ENV=development
 
-# Allowed frontend URL(s)
+# Allowed frontend URL(s). * is ignored. The app's own host is allowed automatically.
 CORS_ORIGIN=http://localhost:5173
+
+# Leave unset on the live server. true arms the Super Admin data wipe.
+# ALLOW_DATA_RESET=
 ```
 
 ---
 
 ## 📞 Support
 
-- **Owner:** Awais — ceo@pgtinternational.com
-- **Phone:** 0300-1210706
-- **Address:** PGT Building, Al-Aziz Block, Pakpattan Road, Sahiwal
-- **NTN:** B223032
+Contact your Super Admin for a login. Company letterhead on printed invoices is configured in the app.
 
 ---
 

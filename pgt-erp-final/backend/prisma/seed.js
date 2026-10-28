@@ -1,30 +1,69 @@
-// prisma/seed.js — Clean seed for fresh start
+// prisma/seed.js — bootstrap users for an EMPTY database only.
+// Existing users are never updated, deleted, or given a new password.
 // Run: node prisma/seed.js
+import 'dotenv/config';
 import { PrismaClient } from '@prisma/client';
 import bcrypt from 'bcryptjs';
+import crypto from 'node:crypto';
 
 const prisma = new PrismaClient();
 
-async function main() {
-  console.log('🌱 Seeding database with fresh clean state...');
+const WEAK = new Set(['admin123', 'password', 'changeme123!', 'changeme123']);
 
-  // Only create users if none exist
+function passwordFromEnv(name) {
+  const specific = process.env[name];
+  const shared = process.env.SEED_PASSWORD;
+  const chosen = specific || shared;
+  if (!chosen) {
+    return { password: crypto.randomBytes(18).toString('base64url'), generated: true };
+  }
+  if (chosen.length < 10 || WEAK.has(chosen.toLowerCase())) {
+    throw new Error(`${specific ? name : 'SEED_PASSWORD'} is too short or is a known weak password`);
+  }
+  return { password: chosen, generated: false };
+}
+
+async function main() {
   const userCount = await prisma.user.count();
-  if (userCount === 0) {
-    const hash = await bcrypt.hash('admin123', 10);
-    await prisma.user.createMany({
-      data: [
-        { id: 'usr-001', name: 'Awais (Owner)', email: 'ceo@pgtinternational.com', passwordHash: hash, role: 'Super Admin', branch: 'SWL', phone: '0300-1210706', initials: 'AW', isActive: true },
-        { id: 'usr-002', name: 'Mazhar Javeed',  email: 'mazhar@pgtinternational.com', passwordHash: hash, role: 'Manager Finance', branch: 'SWL', phone: '0300-2000001', initials: 'MJ', isActive: true },
-        { id: 'usr-003', name: 'Karachi Ops', email: 'ops@pgtinternational.com', passwordHash: hash, role: 'Operations', branch: 'KHI', phone: '0300-3000001', initials: 'KO', isActive: true },
-      ]
-    });
-    console.log('✅ 3 default users created (password: admin123)');
-  } else {
-    console.log(`ℹ️  ${userCount} users already exist — skipping`);
+  if (userCount > 0) {
+    console.log(`Seed skipped: ${userCount} user(s) already exist. No passwords were changed.`);
+    return;
   }
 
-  console.log('✅ Seed complete — clean state ready for real data');
+  const accounts = [
+    { id: 'usr-001', name: 'Owner', email: 'ceo@pgtinternational.com', role: 'Super Admin', branch: 'SWL', initials: 'OW', env: 'SEED_SUPER_ADMIN_PASSWORD' },
+    { id: 'usr-002', name: 'Finance Manager', email: 'finance@pgtinternational.com', role: 'Manager Finance', branch: 'SWL', initials: 'FM', env: 'SEED_FINANCE_PASSWORD' },
+    { id: 'usr-003', name: 'Operations', email: 'ops@pgtinternational.com', role: 'Operations', branch: 'KHI', initials: 'OP', env: 'SEED_OPS_PASSWORD' },
+  ];
+
+  const created = [];
+  for (const account of accounts) {
+    const { password, generated } = passwordFromEnv(account.env);
+    const passwordHash = await bcrypt.hash(password, 12);
+    await prisma.user.create({
+      data: {
+        id: account.id,
+        name: account.name,
+        email: account.email,
+        passwordHash,
+        role: account.role,
+        branch: account.branch,
+        phone: null,
+        initials: account.initials,
+        isActive: true,
+      },
+    });
+    created.push({ email: account.email, role: account.role, password, generated });
+  }
+
+  console.log('Created bootstrap users on an empty database.');
+  const generated = created.filter(row => row.generated);
+  if (generated.length) {
+    console.log('One-time passwords (not written to the repo). Store them somewhere private:');
+    for (const row of generated) console.log(`  ${row.email}  ${row.role}  ${row.password}`);
+  } else {
+    console.log('Passwords were taken from the environment and are not printed.');
+  }
 }
 
 main().catch(e => { console.error(e); process.exit(1); }).finally(() => prisma.$disconnect());

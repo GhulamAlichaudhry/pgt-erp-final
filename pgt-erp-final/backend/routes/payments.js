@@ -75,11 +75,10 @@ router.post('/', requireRole('Operations'), async (req, res, next) => {
         }
       });
 
+      if (clientId) await syncClientBalance(tx, clientId);
+      if (vendorId) await syncVendorBalance(tx, vendorId);
       return p;
     });
-
-    if (clientId) await syncClientBalance(prisma, clientId);
-    if (vendorId) await syncVendorBalance(prisma, vendorId);
 
     await writeAudit(prisma, {
       table: 'payments', recordId: payment.id, action: 'create',
@@ -101,23 +100,25 @@ router.put('/:id', requireRole('Accounts Manager'), async (req, res, next) => {
     const newAmount = b.amount !== undefined ? parseInt(b.amount) : existing.amount;
     if (!newAmount || newAmount <= 0) return res.status(400).json({ error: 'amount must be a positive number' });
 
-    const payment = await prisma.payment.update({
-      where: { id },
-      data: {
-        date:      b.date    || existing.date,
-        amount:    newAmount,
-        bank:      b.bank    ?? existing.bank,
-        method:    b.method  ?? existing.method,
-        ref:       b.ref     ?? existing.ref,
-        isEdited:  true,
-        oldAmount: existing.amount,
-        editedAt:  new Date().toLocaleString('en-PK'),
-        editedBy:  req.user?.name || req.user?.email || 'user',
-      }
+    const payment = await prisma.$transaction(async (tx) => {
+      const updated = await tx.payment.update({
+        where: { id },
+        data: {
+          date:      b.date    || existing.date,
+          amount:    newAmount,
+          bank:      b.bank    ?? existing.bank,
+          method:    b.method  ?? existing.method,
+          ref:       b.ref     ?? existing.ref,
+          isEdited:  true,
+          oldAmount: existing.amount,
+          editedAt:  new Date().toLocaleString('en-PK'),
+          editedBy:  req.user?.name || req.user?.email || 'user',
+        }
+      });
+      if (updated.clientId) await syncClientBalance(tx, updated.clientId);
+      if (updated.vendorId) await syncVendorBalance(tx, updated.vendorId);
+      return updated;
     });
-
-    if (payment.clientId) await syncClientBalance(prisma, payment.clientId);
-    if (payment.vendorId) await syncVendorBalance(prisma, payment.vendorId);
 
     await writeAudit(prisma, {
       table: 'payments', recordId: id, action: 'update',

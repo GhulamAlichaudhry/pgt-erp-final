@@ -159,22 +159,24 @@ router.post('/:id/payments', requireRole('Accounts Manager'), async (req, res, n
     const { amount, date, voucherNo, description } = req.body;
     const client = await prisma.client.findUnique({ where: { id: clientId } });
 
-    const entry = await prisma.ledgerEntry.create({
-      data: {
-        partyType: 'client', clientId,
-        entryDate:      date       || new Date().toISOString().slice(0,10),
-        voucherNo:      voucherNo  || 'R-' + Date.now(),
-        description:    description || 'Payment received',
-        debit:  0,
-        credit: parseInt(amount) || 0,
-        runningBalance: (client?.balance || 0) - (parseInt(amount) || 0),
-      }
-    });
-
-    // Update client balance
-    await prisma.client.update({
-      where: { id: clientId },
-      data: { balance: { decrement: parseInt(amount) || 0 } }
+    const credit = parseInt(amount) || 0;
+    const entry = await prisma.$transaction(async (tx) => {
+      const created = await tx.ledgerEntry.create({
+        data: {
+          partyType: 'client', clientId,
+          entryDate:      date       || new Date().toISOString().slice(0,10),
+          voucherNo:      voucherNo  || 'R-' + Date.now(),
+          description:    description || 'Payment received',
+          debit:  0,
+          credit,
+          runningBalance: (client?.balance || 0) - credit,
+        }
+      });
+      await tx.client.update({
+        where: { id: clientId },
+        data: { balance: { decrement: credit } }
+      });
+      return created;
     });
 
     return res.status(201).json({ data: entry });

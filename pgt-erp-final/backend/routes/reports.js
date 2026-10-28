@@ -1,13 +1,14 @@
 // routes/reports.js
 import { Router } from 'express';
 import { prisma }  from '../server.js';
-import { authenticate } from '../middleware/auth.js';
+import { authenticate, financialReportsOnly } from '../middleware/auth.js';
 import { computeClientBalance, computeVendorBalance, BILLED_STATUSES } from '../lib/balances.js';
 import { isLowMarginTrip } from '../../frontend/src/lib/insights.js';
 import { withLiveClientBalances, withLiveVendorBalances } from '../lib/syncBalances.js';
 
 const router = Router();
 router.use(authenticate);
+router.use(financialReportsOnly);
 
 function flattenTripForExcel(t) {
   return {

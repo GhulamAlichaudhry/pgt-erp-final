@@ -14,15 +14,28 @@ router.use(authenticate);
 const INCLUDE = { client: true, vendor: true, vehicle: true };
 const ON_TRIP_STATUSES = ['Booked', 'In Transit'];
 
-async function syncFleetForStatus(vehicleId, status) {
+async function syncFleetForStatus(db, vehicleId, status) {
   if (!vehicleId) return;
   const fleetStatus = ON_TRIP_STATUSES.includes(status) ? 'On Trip' : 'Available';
-  await prisma.fleet.update({ where: { id: vehicleId }, data: { status: fleetStatus } }).catch(() => {});
+  try {
+    await db.fleet.update({ where: { id: vehicleId }, data: { status: fleetStatus } });
+  } catch (e) {
+    if (e.code !== 'P2025') throw e;
+  }
 }
 
-async function syncPartiesForTrip(trip) {
-  if (trip?.clientId) await syncClientBalance(prisma, trip.clientId);
-  if (trip?.vendorId) await syncVendorBalance(prisma, trip.vendorId);
+async function syncPartiesForTrip(db, trip) {
+  if (trip?.clientId) await syncClientBalance(db, trip.clientId);
+  if (trip?.vendorId) await syncVendorBalance(db, trip.vendorId);
+}
+
+async function syncReplacedParties(db, before, after) {
+  if (before?.clientId && before.clientId !== after?.clientId) {
+    await syncClientBalance(db, before.clientId);
+  }
+  if (before?.vendorId && before.vendorId !== after?.vendorId) {
+    await syncVendorBalance(db, before.vendorId);
+  }
 }
 
 /** Parse a non-negative integer field; 400 if negative or non-numeric when provided. */
@@ -113,12 +126,9 @@ router.post('/', requireRole('Operations'), async (req, res, next) => {
     }
     const client  = await prisma.client.findFirst({ where: { name: b.client } });
     const vendor  = await prisma.vendor.findFirst({ where: { name: b.broker } });
-    let   vehicle = await prisma.fleet.findFirst({ where: { reg: b.vehicle } });
+    const existingVehicle = await prisma.fleet.findFirst({ where: { reg: b.vehicle } });
     if (!client) return res.status(400).json({ error: `Client not found: ${b.client}` });
     if (!vendor) return res.status(400).json({ error: `Vendor not found: ${b.broker}` });
-    if (!vehicle) {
-      vehicle = await prisma.fleet.create({ data: { reg: b.vehicle, type: b.vtype || '40 Ft Container', owner: 'Owner Driver', status: 'Available' } });
-    }
     const cFr  = nonNegInt(b.cFreight, 'cFreight');
     const vFr  = nonNegInt(b.vFreight, 'vFreight');
     const mu   = nonNegInt(b.munshiyana, 'munshiyana');
@@ -128,13 +138,15 @@ router.post('/', requireRole('Operations'), async (req, res, next) => {
     const profit = computeTripProfit({ cFr, wsc, ch, vFr, mu, vh, vwsc });
 
     // Soft anomaly / duplicate guard (override with confirmDuplicate: true)
-    const sameDay = await prisma.trip.findMany({
-      where: { date: b.date, clientId: client.id, vehicleId: vehicle.id },
-      include: INCLUDE,
-      take: 20,
-    });
+    const sameDay = existingVehicle
+      ? await prisma.trip.findMany({
+          where: { date: b.date, clientId: client.id, vehicleId: existingVehicle.id },
+          include: INCLUDE,
+          take: 20,
+        })
+      : [];
     const anomalies = findTripAnomalies(
-      { date: b.date, clientName: client.name, vehicleReg: vehicle.reg, cFreight: cFr, vFreight: vFr, profit },
+      { date: b.date, clientName: client.name, vehicleReg: b.vehicle, cFreight: cFr, vFreight: vFr, profit },
       sameDay
     );
     if (anomalies.blockers.length && !b.confirmDuplicate) {
@@ -146,28 +158,34 @@ router.post('/', requireRole('Operations'), async (req, res, next) => {
       });
     }
 
-    const trip = await prisma.trip.create({
-      data: { date:b.date, clientId:client.id, vendorId:vendor.id, vehicleId:vehicle.id,
-        builty:b.builty||null, bl:b.bl||null, vtype:b.vtype||'40 Ft Container',
-        product:b.product, route:b.route, weight:b.weight?parseFloat(b.weight):null,
-        freightMode:b.freightMode||'lumpSum', cRate:parseFloat(b.cRate)||0, cFreight:cFr,
-        vFreightMode:b.vFreightMode||'lumpSum', vRate:parseFloat(b.vRate)||0, vFreight:vFr,
-        munshiyana:mu, localShift:ls, haltingCharges:halt,
-        clientHalting:ch, vendorHalting:vh, weightStationCharges:wsc, vendorWeightStation:vwsc,
-        province:province,
-        isGSTInvoice:b.isGSTInvoice||false, gstPct:b.gstPct||'16',
-        gstDeduct20:b.gstDeduct20||false, gstAmount:parseInt(b.gstAmount)||0,
-        gstDeduction:parseInt(b.gstDeduction)||0, totalInvoice:parseInt(b.totalInvoice)||cFr,
-        incomeTax:parseInt(b.incomeTax)||0, invoiceTotal:parseInt(b.invoiceTotal)||cFr,
-        profit, status:b.status||'Booked',
-        driverId: b.driverId || null,
-        driverName: b.driverName || null,
-        driverPhone: b.driverPhone || null,
-        createdById:req.user.id },
-      include: INCLUDE
+    const trip = await prisma.$transaction(async (tx) => {
+      const vehicle = existingVehicle || await tx.fleet.create({
+        data: { reg: b.vehicle, type: b.vtype || '40 Ft Container', owner: 'Owner Driver', status: 'Available' },
+      });
+      const created = await tx.trip.create({
+        data: { date:b.date, clientId:client.id, vendorId:vendor.id, vehicleId:vehicle.id,
+          builty:b.builty||null, bl:b.bl||null, vtype:b.vtype||'40 Ft Container',
+          product:b.product, route:b.route, weight:b.weight?parseFloat(b.weight):null,
+          freightMode:b.freightMode||'lumpSum', cRate:parseFloat(b.cRate)||0, cFreight:cFr,
+          vFreightMode:b.vFreightMode||'lumpSum', vRate:parseFloat(b.vRate)||0, vFreight:vFr,
+          munshiyana:mu, localShift:ls, haltingCharges:halt,
+          clientHalting:ch, vendorHalting:vh, weightStationCharges:wsc, vendorWeightStation:vwsc,
+          province:province,
+          isGSTInvoice:b.isGSTInvoice||false, gstPct:b.gstPct||'16',
+          gstDeduct20:b.gstDeduct20||false, gstAmount:parseInt(b.gstAmount)||0,
+          gstDeduction:parseInt(b.gstDeduction)||0, totalInvoice:parseInt(b.totalInvoice)||cFr,
+          incomeTax:parseInt(b.incomeTax)||0, invoiceTotal:parseInt(b.invoiceTotal)||cFr,
+          profit, status:b.status||'Booked',
+          driverId: b.driverId || null,
+          driverName: b.driverName || null,
+          driverPhone: b.driverPhone || null,
+          createdById:req.user.id },
+        include: INCLUDE
+      });
+      await syncFleetForStatus(tx, vehicle.id, created.status);
+      if (BILLED_STATUSES.includes(created.status)) await syncPartiesForTrip(tx, created);
+      return created;
     });
-    await syncFleetForStatus(vehicle.id, trip.status);
-    if (BILLED_STATUSES.includes(trip.status)) await syncPartiesForTrip(trip);
     await writeAudit(prisma, {
       table: 'trips', recordId: trip.id, action: 'create',
       newValues: flattenTrip(trip), userId: req.user?.id,
@@ -186,10 +204,11 @@ router.put('/:id', requireRole('Operations'), async (req, res, next) => {
     if (!b.client || !b.broker || !b.vehicle) {
       return res.status(400).json({ error: 'client, broker, and vehicle are required' });
     }
+    const before = await prisma.trip.findUnique({ where: { id } });
+    if (!before) return res.status(404).json({ error: 'Trip not found' });
     const client  = await prisma.client.findFirst({ where: { name: b.client } });
     const vendor  = await prisma.vendor.findFirst({ where: { name: b.broker } });
-    let   vehicle = await prisma.fleet.findFirst({ where: { reg: b.vehicle } });
-    if (!vehicle) vehicle = await prisma.fleet.create({ data: { reg: b.vehicle, type: b.vtype||'40 Ft Container', owner:'Owner Driver', status:'Available' } });
+    const existingVehicle = await prisma.fleet.findFirst({ where: { reg: b.vehicle } });
     const cFr  = nonNegInt(b.cFreight, 'cFreight');
     const vFr  = nonNegInt(b.vFreight, 'vFreight');
     const mu   = nonNegInt(b.munshiyana, 'munshiyana');
@@ -198,21 +217,23 @@ router.put('/:id', requireRole('Operations'), async (req, res, next) => {
     const province = b.province || 'Punjab';
     const profit = computeTripProfit({ cFr, wsc, ch, vFr, mu, vh, vwsc });
 
-    const sameDay = await prisma.trip.findMany({
-      where: {
-        date: b.date,
-        clientId: client?.id || undefined,
-        vehicleId: vehicle.id,
-        NOT: { id },
-      },
-      include: INCLUDE,
-      take: 20,
-    });
+    const sameDay = existingVehicle
+      ? await prisma.trip.findMany({
+          where: {
+            date: b.date,
+            clientId: client?.id || undefined,
+            vehicleId: existingVehicle.id,
+            NOT: { id },
+          },
+          include: INCLUDE,
+          take: 20,
+        })
+      : [];
     const anomalies = findTripAnomalies(
       {
         date: b.date,
         clientName: client?.name || b.client,
-        vehicleReg: vehicle.reg,
+        vehicleReg: b.vehicle,
         cFreight: cFr,
         vFreight: vFr,
         profit,
@@ -229,25 +250,32 @@ router.put('/:id', requireRole('Operations'), async (req, res, next) => {
       });
     }
 
-    const trip = await prisma.trip.update({ where:{id}, data:{
-      date:b.date, clientId:client?.id, vendorId:vendor?.id, vehicleId:vehicle.id,
-      builty:b.builty||null, bl:b.bl||null, vtype:b.vtype, product:b.product, route:b.route,
-      weight:b.weight?parseFloat(b.weight):null, freightMode:b.freightMode||'lumpSum',
-      cRate:parseFloat(b.cRate)||0, cFreight:cFr, vFreightMode:b.vFreightMode||'lumpSum',
-      vRate:parseFloat(b.vRate)||0, vFreight:vFr, munshiyana:mu, localShift:ls,
-      haltingCharges:halt, clientHalting:ch, vendorHalting:vh, weightStationCharges:wsc, vendorWeightStation:vwsc,
-      province:province,
-      isGSTInvoice:b.isGSTInvoice||false, gstPct:b.gstPct||'16',
-      gstDeduct20:b.gstDeduct20||false, gstAmount:parseInt(b.gstAmount)||0,
-      gstDeduction:parseInt(b.gstDeduction)||0, totalInvoice:parseInt(b.totalInvoice)||cFr,
-      incomeTax:parseInt(b.incomeTax)||0, invoiceTotal:parseInt(b.invoiceTotal)||cFr,
-      profit, status:b.status,
-      driverId: b.driverId || null,
-      driverName: b.driverName || null,
-      driverPhone: b.driverPhone || null,
-    }, include:INCLUDE });
-    await syncFleetForStatus(vehicle.id, trip.status);
-    await syncPartiesForTrip(trip);
+    const trip = await prisma.$transaction(async (tx) => {
+      const vehicle = existingVehicle || await tx.fleet.create({
+        data: { reg: b.vehicle, type: b.vtype || '40 Ft Container', owner: 'Owner Driver', status: 'Available' },
+      });
+      const updated = await tx.trip.update({ where:{id}, data:{
+        date:b.date, clientId:client?.id, vendorId:vendor?.id, vehicleId:vehicle.id,
+        builty:b.builty||null, bl:b.bl||null, vtype:b.vtype, product:b.product, route:b.route,
+        weight:b.weight?parseFloat(b.weight):null, freightMode:b.freightMode||'lumpSum',
+        cRate:parseFloat(b.cRate)||0, cFreight:cFr, vFreightMode:b.vFreightMode||'lumpSum',
+        vRate:parseFloat(b.vRate)||0, vFreight:vFr, munshiyana:mu, localShift:ls,
+        haltingCharges:halt, clientHalting:ch, vendorHalting:vh, weightStationCharges:wsc, vendorWeightStation:vwsc,
+        province:province,
+        isGSTInvoice:b.isGSTInvoice||false, gstPct:b.gstPct||'16',
+        gstDeduct20:b.gstDeduct20||false, gstAmount:parseInt(b.gstAmount)||0,
+        gstDeduction:parseInt(b.gstDeduction)||0, totalInvoice:parseInt(b.totalInvoice)||cFr,
+        incomeTax:parseInt(b.incomeTax)||0, invoiceTotal:parseInt(b.invoiceTotal)||cFr,
+        profit, status:b.status,
+        driverId: b.driverId || null,
+        driverName: b.driverName || null,
+        driverPhone: b.driverPhone || null,
+      }, include:INCLUDE });
+      await syncFleetForStatus(tx, vehicle.id, updated.status);
+      await syncPartiesForTrip(tx, updated);
+      await syncReplacedParties(tx, before, updated);
+      return updated;
+    });
     await writeAudit(prisma, {
       table: 'trips', recordId: trip.id, action: 'update',
       newValues: flattenTrip(trip), userId: req.user?.id,
@@ -264,12 +292,15 @@ router.patch('/:id/status', requireRole('Operations'), async (req, res, next) =>
   try {
     const id = parseInt(req.params.id); const status = req.body.status;
     const before = await prisma.trip.findUnique({ where: { id } });
-    const trip = await prisma.trip.update({ where:{id}, data:{status}, include:INCLUDE });
-    await syncFleetForStatus(trip.vehicleId, status);
-    // Recompute balances when entering or leaving billed statuses
-    if (BILLED_STATUSES.includes(status) || BILLED_STATUSES.includes(before?.status)) {
-      await syncPartiesForTrip(trip);
-    }
+    if (!before) return res.status(404).json({ error: 'Trip not found' });
+    const trip = await prisma.$transaction(async (tx) => {
+      const updated = await tx.trip.update({ where:{id}, data:{status}, include:INCLUDE });
+      await syncFleetForStatus(tx, updated.vehicleId, status);
+      if (BILLED_STATUSES.includes(status) || BILLED_STATUSES.includes(before.status)) {
+        await syncPartiesForTrip(tx, updated);
+      }
+      return updated;
+    });
     await writeAudit(prisma, {
       table: 'trips', recordId: id, action: 'status',
       oldValues: { status: before?.status }, newValues: { status },
@@ -285,11 +316,12 @@ router.delete('/:id', requireRole('Accounts Manager'), async (req, res, next) =>
     const id = parseInt(req.params.id);
     const trip = await prisma.trip.findUnique({ where:{id}, include:INCLUDE });
     if (!trip) return res.status(404).json({ error:'Trip not found' });
-    await prisma.deletedTrip.create({ data: { tripId:id, snapshot:JSON.stringify(flattenTrip(trip)), deletedBy:req.user?.id||null } });
-    await prisma.trip.delete({ where:{id} });
-    // Free the vehicle
-    await prisma.fleet.update({ where: { id: trip.vehicleId }, data: { status: 'Available' } }).catch(() => {});
-    await syncPartiesForTrip(trip);
+    await prisma.$transaction(async (tx) => {
+      await tx.deletedTrip.create({ data: { tripId:id, snapshot:JSON.stringify(flattenTrip(trip)), deletedBy:req.user?.id||null } });
+      await tx.trip.delete({ where:{id} });
+      await syncFleetForStatus(tx, trip.vehicleId, 'Available');
+      await syncPartiesForTrip(tx, trip);
+    });
     await writeAudit(prisma, {
       table: 'trips', recordId: id, action: 'delete',
       oldValues: flattenTrip(trip), userId: req.user?.id,
@@ -309,26 +341,31 @@ router.post('/recycle/:id/restore', requireRole('Accounts Manager'), async (req,
     const vendor  = await prisma.vendor.findFirst({ where:{name:snap.broker} });
     let   vehicle = await prisma.fleet.findFirst({ where:{reg:snap.vehicle} });
     if (!client || !vendor) return res.status(400).json({ error:'Cannot restore: client or vendor no longer exists.' });
-    if (!vehicle) vehicle = await prisma.fleet.create({ data:{reg:snap.vehicle, type:snap.vtype||'40 Ft Container', owner:'Owner Driver', status:'Available'} });
-    const restored = await prisma.trip.create({ data:{
-      date:snap.date, clientId:client.id, vendorId:vendor.id, vehicleId:vehicle.id,
-      builty:snap.builty||null, bl:snap.bl||null, vtype:snap.vtype, product:snap.product, route:snap.route,
-      weight:snap.weight||null, freightMode:snap.freightMode||'lumpSum', cRate:snap.cRate||0, cFreight:snap.cFreight||0,
-      vFreightMode:snap.vFreightMode||'lumpSum', vRate:snap.vRate||0, vFreight:snap.vFreight||0,
-      munshiyana:snap.munshiyana||0, localShift:snap.localShift||0, haltingCharges:snap.haltingCharges||0,
-      clientHalting:snap.clientHalting||0, vendorHalting:snap.vendorHalting||0,
-      weightStationCharges:snap.weightStationCharges||0, vendorWeightStation:snap.vendorWeightStation||0,
-      province:snap.province||'Punjab',
-      isGSTInvoice:snap.isGSTInvoice||false, gstPct:snap.gstPct||'16',
-      gstDeduct20:snap.gstDeduct20||false, gstAmount:snap.gstAmount||0,
-      gstDeduction:snap.gstDeduction||0, totalInvoice:snap.totalInvoice||snap.cFreight||0,
-      incomeTax:snap.incomeTax||0, invoiceTotal:snap.invoiceTotal||snap.cFreight||0,
-      profit:snap.profit||0, status:snap.status,
-      driverId:snap.driverId||null, driverName:snap.driverName||null, driverPhone:snap.driverPhone||null,
-    }, include:INCLUDE });
-    await prisma.deletedTrip.update({ where:{id:recycleId}, data:{isRestored:true, restoredAt:new Date()} });
-    await syncFleetForStatus(vehicle.id, restored.status);
-    await syncPartiesForTrip(restored);
+    const restored = await prisma.$transaction(async (tx) => {
+      const vehicleRow = vehicle || await tx.fleet.create({
+        data:{reg:snap.vehicle, type:snap.vtype||'40 Ft Container', owner:'Owner Driver', status:'Available'},
+      });
+      const created = await tx.trip.create({ data:{
+        date:snap.date, clientId:client.id, vendorId:vendor.id, vehicleId:vehicleRow.id,
+        builty:snap.builty||null, bl:snap.bl||null, vtype:snap.vtype, product:snap.product, route:snap.route,
+        weight:snap.weight||null, freightMode:snap.freightMode||'lumpSum', cRate:snap.cRate||0, cFreight:snap.cFreight||0,
+        vFreightMode:snap.vFreightMode||'lumpSum', vRate:snap.vRate||0, vFreight:snap.vFreight||0,
+        munshiyana:snap.munshiyana||0, localShift:snap.localShift||0, haltingCharges:snap.haltingCharges||0,
+        clientHalting:snap.clientHalting||0, vendorHalting:snap.vendorHalting||0,
+        weightStationCharges:snap.weightStationCharges||0, vendorWeightStation:snap.vendorWeightStation||0,
+        province:snap.province||'Punjab',
+        isGSTInvoice:snap.isGSTInvoice||false, gstPct:snap.gstPct||'16',
+        gstDeduct20:snap.gstDeduct20||false, gstAmount:snap.gstAmount||0,
+        gstDeduction:snap.gstDeduction||0, totalInvoice:snap.totalInvoice||snap.cFreight||0,
+        incomeTax:snap.incomeTax||0, invoiceTotal:snap.invoiceTotal||snap.cFreight||0,
+        profit:snap.profit||0, status:snap.status,
+        driverId:snap.driverId||null, driverName:snap.driverName||null, driverPhone:snap.driverPhone||null,
+      }, include:INCLUDE });
+      await tx.deletedTrip.update({ where:{id:recycleId}, data:{isRestored:true, restoredAt:new Date()} });
+      await syncFleetForStatus(tx, vehicleRow.id, created.status);
+      await syncPartiesForTrip(tx, created);
+      return created;
+    });
     return res.json({ data:flattenTrip(restored), message:'Trip restored successfully' });
   } catch (e) { next(e); }
 });
