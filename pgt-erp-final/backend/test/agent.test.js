@@ -13,7 +13,17 @@ import { generateApiKey, hashApiKey, presentApiKey, resolveApiKey, API_KEY_ROLE 
 import { rateLimitHit, resetRateLimits } from '../lib/agent/rateLimit.js';
 import { runAgentChat, sanitizeHistory, SYSTEM_RULES, MAX_TOOL_ROUNDS } from '../lib/agent/chat.js';
 import { ageClients } from '../lib/agent/shape.js';
-import { aiConfig, completeChat, parseCompletion, PROVIDER_BUSY_MESSAGE, MAX_OUTPUT_TOKENS } from '../lib/agent/llm.js';
+import {
+  aiConfig,
+  completeChat,
+  parseCompletion,
+  PROVIDER_BUSY_MESSAGE,
+  PROVIDER_DAILY_QUOTA_MESSAGE,
+  PROVIDER_RATE_FALLBACK_MESSAGE,
+  classifyProviderLimit,
+  logAskPgtError,
+  MAX_OUTPUT_TOKENS,
+} from '../lib/agent/llm.js';
 import { sendBriefingEmail } from '../lib/agent/mail.js';
 import { pkr } from '../lib/agent/text.js';
 
@@ -634,8 +644,70 @@ test('Gemini thought signatures are echoed on the next tool turn and OpenAI call
   assert.deepEqual(result.toolsUsed, ['pnl', 'trips_summary']);
 });
 
-test('a provider 429 is a busy message and other errors stay generic', async () => {
-  const env = { AI_API_KEY: 'test-key', AI_PROVIDER_BASE_URL: 'https://llm.example/v1', AI_MODEL: 'gemini-3.5-flash' };
+test('a provider 429 distinguishes a daily quota from a per-minute limit', async () => {
+  const secret = 'sk-live-secret';
+  const env = { AI_API_KEY: secret, AI_PROVIDER_BASE_URL: 'https://llm.example/v1', AI_MODEL: 'gemini-3.5-flash' };
+  const dailyBody = JSON.stringify({
+    error: {
+      code: 429,
+      message: `You exceeded your current quota ${secret}. Please check your plan and billing details.`,
+      status: 'RESOURCE_EXHAUSTED',
+      details: [
+        { quotaId: 'GenerateRequestsPerDayPerProjectPerModel-FreeTier' },
+        { retryDelay: '1800s' },
+      ],
+    },
+  });
+  const minuteBody = JSON.stringify({
+    error: {
+      status: 'RESOURCE_EXHAUSTED',
+      message: 'Rate limit reached.',
+      details: [
+        { quotaId: 'GenerateRequestsPerMinutePerProjectPerModel-FreeTier' },
+        { retryDelay: '20s' },
+      ],
+    },
+  });
+  const lines = [];
+  const log = (...parts) => lines.push(parts.join(' '));
+
+  await assert.rejects(
+    () => completeChat({
+      messages: [{ role: 'user', content: 'cash today' }],
+      tools: [],
+      env,
+      fetchImpl: async () => ({ ok: false, status: 429, text: async () => dailyBody }),
+    }),
+    (err) => {
+      assert.equal(err.status, 429);
+      assert.equal(err.providerStatus, 429);
+      assert.equal(err.message, PROVIDER_DAILY_QUOTA_MESSAGE);
+      assert.equal(err.message, "Ask PGT has reached today's free AI limit. It resets daily, or the owner can enable billing.");
+      assert.equal(String(err.detail).includes(secret), false);
+      logAskPgtError(err, log);
+      assert.match(lines[0], /^\[Ask PGT\] 429 /);
+      assert.match(lines[0], /PerDay/);
+      assert.equal(lines[0].includes(secret), false);
+      assert.match(lines[0], /\[redacted\]/);
+      return true;
+    },
+  );
+
+  await assert.rejects(
+    () => completeChat({
+      messages: [{ role: 'user', content: 'cash today' }],
+      tools: [],
+      env,
+      fetchImpl: async () => ({ ok: false, status: 429, text: async () => minuteBody }),
+    }),
+    (err) => {
+      assert.equal(err.message, PROVIDER_BUSY_MESSAGE);
+      assert.equal(classifyProviderLimit(minuteBody), 'minute');
+      return true;
+    },
+  );
+
+  assert.equal(classifyProviderLimit('RESOURCE_EXHAUSTED'), 'unknown');
   await assert.rejects(
     () => completeChat({
       messages: [{ role: 'user', content: 'cash today' }],
@@ -644,23 +716,30 @@ test('a provider 429 is a busy message and other errors stay generic', async () 
       fetchImpl: async () => ({ ok: false, status: 429, text: async () => 'RESOURCE_EXHAUSTED' }),
     }),
     (err) => {
-      assert.equal(err.status, 429);
-      assert.equal(err.message, PROVIDER_BUSY_MESSAGE);
-      assert.equal(err.message, 'Ask PGT is busy, try again in a minute');
+      assert.equal(err.message, PROVIDER_RATE_FALLBACK_MESSAGE);
+      assert.equal(err.message.includes('in a minute'), false);
       return true;
     },
   );
+
   await assert.rejects(
     () => completeChat({
       messages: [{ role: 'user', content: 'cash today' }],
       tools: [],
       env,
-      fetchImpl: async () => ({ ok: false, status: 400, text: async () => 'INVALID_ARGUMENT' }),
+      fetchImpl: async () => ({ ok: false, status: 400, text: async () => `INVALID_ARGUMENT ${secret}` }),
     }),
     (err) => {
       assert.equal(err.status, 502);
+      assert.equal(err.providerStatus, 400);
       assert.match(err.message, /\(400\)/);
-      assert.equal(err.message.includes('busy'), false);
+      lines.length = 0;
+      logAskPgtError(err, log);
+      assert.match(lines[0], /^\[Ask PGT\] 400 /);
+      assert.match(lines[0], /INVALID_ARGUMENT/);
+      assert.equal(lines[0].includes(secret), false);
+      logAskPgtError(new Error('plain'), log);
+      assert.equal(lines.length, 1);
       return true;
     },
   );

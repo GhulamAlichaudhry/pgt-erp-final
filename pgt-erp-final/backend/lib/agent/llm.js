@@ -15,11 +15,54 @@ export function aiConfig(env = process.env) {
 export const MAX_OUTPUT_TOKENS = 1500;
 
 export const PROVIDER_BUSY_MESSAGE = 'Ask PGT is busy, try again in a minute';
+export const PROVIDER_DAILY_QUOTA_MESSAGE = "Ask PGT has reached today's free AI limit. It resets daily, or the owner can enable billing.";
+export const PROVIDER_RATE_FALLBACK_MESSAGE = 'Ask PGT is busy right now. Try again later.';
 
-export function redactSecrets(text, secret) {
+export function redactSecrets(text, secret, max = 800) {
   let out = String(text ?? '');
   if (secret) out = out.split(secret).join('[redacted]');
-  return out.slice(0, 300);
+  return out.slice(0, max);
+}
+
+function retryDelaySeconds(text) {
+  const lower = String(text || '').toLowerCase();
+  const quoted = lower.match(/retrydelay"\s*:\s*"(\d+(?:\.\d+)?)s"/);
+  if (quoted) return Number(quoted[1]);
+  const minutes = lower.match(/retry in (\d+)\s*minutes?/);
+  if (minutes) return Number(minutes[1]) * 60;
+  const seconds = lower.match(/retry in (\d+)\s*seconds?/);
+  if (seconds) return Number(seconds[1]);
+  return null;
+}
+
+/** minute | daily | unknown. Uses only what the provider body actually says. */
+export function classifyProviderLimit(body) {
+  const lower = String(body || '').toLowerCase();
+  const daily = /per[_\s-]?day|daily|exceeded your current quota|quota exceeded|check your plan and billing/.test(lower);
+  const minute = /per[_\s-]?minute|requests per min/.test(lower);
+  const delay = retryDelaySeconds(lower);
+  if (daily && !minute) return 'daily';
+  if (minute && !daily) return 'minute';
+  if (delay != null && delay >= 600) return 'daily';
+  if (delay != null && delay < 120) return 'minute';
+  if (daily) return 'daily';
+  if (minute) return 'minute';
+  return 'unknown';
+}
+
+export function providerFailureMessage(status, body) {
+  if (status !== 429) return `Ask PGT could not complete the question (${status})`;
+  const kind = classifyProviderLimit(body);
+  if (kind === 'daily') return PROVIDER_DAILY_QUOTA_MESSAGE;
+  if (kind === 'minute') return PROVIDER_BUSY_MESSAGE;
+  return PROVIDER_RATE_FALLBACK_MESSAGE;
+}
+
+/** Server log line for a provider failure. Detail is already redacted; the key is not printed. */
+export function logAskPgtError(err, log = console.error) {
+  if (!err || err.detail == null || err.detail === '') return;
+  const status = err.providerStatus ?? err.status ?? '';
+  log('[Ask PGT]', status, String(err.detail));
 }
 
 export function parseCompletion(body) {
@@ -87,12 +130,9 @@ export async function completeChat({ messages, tools, env = process.env, fetchIm
   }
   if (!res.ok) {
     const raw = typeof res.text === 'function' ? await res.text() : '';
-    const error = new Error(
-      res.status === 429
-        ? PROVIDER_BUSY_MESSAGE
-        : `Ask PGT could not complete the question (${res.status})`,
-    );
+    const error = new Error(providerFailureMessage(res.status, raw));
     error.status = res.status === 429 ? 429 : 502;
+    error.providerStatus = res.status;
     error.detail = redactSecrets(raw, cfg.apiKey);
     throw error;
   }
