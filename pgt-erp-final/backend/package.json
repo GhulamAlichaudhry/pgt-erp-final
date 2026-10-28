@@ -9,9 +9,9 @@
     "start": "node server.js",
     "build": "npx prisma generate",
     "postinstall": "npx prisma generate",
-    "db:push": "npx prisma db push",
+    "db:push": "node prisma/prepare.js && npx prisma db push",
     "db:seed": "node prisma/seed.js",
-    "setup": "npx prisma db push && node prisma/seed.js",
+    "setup": "node prisma/prepare.js && npx prisma db push && node prisma/seed.js",
     "test": "node --test test/*.test.js"
   },
   "dependencies": {

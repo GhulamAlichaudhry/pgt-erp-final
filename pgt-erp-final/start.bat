@@ -55,7 +55,7 @@ if not exist "frontend\node_modules" (
 :: ── SETUP DATABASE ───────────────────────────────────────────
 echo  Setting up database...
 cd backend
-npx prisma db push --skip-generate 2>nul || (npx prisma generate && npx prisma db push)
+node prisma/prepare.js && npx prisma db push --skip-generate 2>nul || (npx prisma generate && node prisma/prepare.js && npx prisma db push)
 echo  Seeding default users...
 node prisma/seed.js
 cd ..
