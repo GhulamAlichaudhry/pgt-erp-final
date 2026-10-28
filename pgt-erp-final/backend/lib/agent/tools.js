@@ -20,6 +20,7 @@ import {
   fleetReport,
   fbrReport,
   pnlFromTrips,
+  rankBy,
   staffSummary,
   summarizeTrips,
 } from './shape.js';
@@ -62,7 +63,20 @@ function cleanStatus(value) {
 }
 
 function table(title, columns, rows) {
-  return { title, columns, rows: rows.slice(0, 12).map(row => row.map(cell => (typeof cell === 'number' ? pkr(cell) : String(cell)))) };
+  return { title, columns, rows: rows.slice(0, 15).map(row => row.map(cell => (typeof cell === 'number' ? pkr(cell) : String(cell)))) };
+}
+
+function cleanSort(value) {
+  if (value == null || value === '') return undefined;
+  const text = String(value).trim().toLowerCase();
+  if (text === 'balance' || text === 'amount') return 'balance';
+  if (text === 'oldest' || text === 'age' || text === 'days') return 'oldest';
+  return false;
+}
+
+function ageNote(row) {
+  if (row.oldestDays == null) return 'no usable date';
+  return String(row.oldestDays);
 }
 
 function periodArgs(raw, today) {
@@ -129,19 +143,27 @@ async function runReceivables(args, ctx) {
     loadBilledTrips(ctx.prisma),
     loadPayments(ctx.prisma),
   ]);
-  const aged = ageClients({ clients, trips: billed.trips, payments, today: ctx.today });
+  const aged = rankBy(
+    ageClients({ clients, trips: billed.trips, payments, today: ctx.today }),
+    args.sort,
+  );
   const totals = bucketTotals(aged);
-  const filtered = args.minDays == null ? aged : aged.filter(row => row.oldestDays > args.minDays);
+  const filtered = args.minDays == null ? aged : rankBy(aged.filter(row => row.oldestDays > args.minDays), args.sort);
   const shown = filtered.slice(0, args.limit);
+  const ranking = shown.map((row, i) => `${i + 1}. ${row.name} ${pkr(row.balance)}`).join('; ');
+  const issues = shown.flatMap(row => (row.dateIssues || []).map(issue => (
+    `${row.name}: ${issue.ref}${issue.date ? ` dated ${issue.date}` : ''} — ${issue.reason}`
+  )));
   return {
     ok: true,
     screen: 'clients',
     screenLabel: SCREENS.clients,
-    summary: `${filtered.length} clients owe ${pkr(filtered.reduce((s, row) => s + row.balance, 0))}`
-      + (args.minDays != null ? ` more than ${args.minDays} days` : '')
-      + `. Aging 90+ ${pkr(totals['90+'])}.`,
+    summary: `Top ${shown.length} of ${filtered.length} clients by ${args.sort === 'oldest' ? 'age' : 'amount owed'}: ${ranking || 'none'}.`
+      + (args.minDays != null ? ` Filtered to balances older than ${args.minDays} days.` : '')
+      + ` Aging 90+ ${pkr(totals['90+'])}.`
+      + (issues.length ? ` Dates not used for aging: ${issues.slice(0, 5).join('; ')}.` : ''),
     table: table('Receivables', ['Client', 'Balance', 'Oldest days', '90+'], shown.map(row => [
-      row.name, row.balance, String(row.oldestDays), row.buckets['90+'],
+      row.name, row.balance, ageNote(row), row.buckets['90+'],
     ])),
     data: {
       currency: 'PKR',
@@ -160,14 +182,18 @@ async function runPayables(args, ctx) {
     loadBilledTrips(ctx.prisma),
     loadPayments(ctx.prisma),
   ]);
-  const aged = ageVendors({ vendors, trips: billed.trips, payments, today: ctx.today });
+  const aged = rankBy(
+    ageVendors({ vendors, trips: billed.trips, payments, today: ctx.today }),
+    args.sort,
+  );
   const shown = aged.slice(0, args.limit);
   const total = aged.reduce((s, row) => s + row.balance, 0);
+  const ranking = shown.map((row, i) => `${i + 1}. ${row.name} ${pkr(row.balance)}`).join('; ');
   return {
     ok: true,
     screen: 'vendors',
     screenLabel: SCREENS.vendors,
-    summary: `${aged.length} vendors are owed ${pkr(total)}. Top ${shown.length} shown.`,
+    summary: `Top ${shown.length} of ${aged.length} vendors by ${args.sort === 'oldest' ? 'age' : 'amount owed'}: ${ranking || 'none'}. Total payable ${pkr(total)}.`,
     table: table('Payables', ['Vendor', 'Balance'], shown.map(row => [row.name, row.balance])),
     data: { currency: 'PKR', total, vendors: shown, truncated: billed.truncated },
   };
@@ -292,20 +318,23 @@ export const CATALOG = [
     title: 'Receivables',
     gate: 'financial',
     screen: 'clients',
-    description: 'Read-only client balances and aging buckets (0-30, 31-60, 61-90, 90+). minDays keeps clients whose oldest open balance is more than that many days. Use 30 for "more than 30 days".',
+    description: 'Read-only client balances and aging buckets (0-30, 31-60, 61-90, 90+). For "top N by amount" or "who owes the most", set sort to balance and limit to N. Default sort is balance. sort=oldest ranks by age. minDays keeps clients whose oldest usable invoice is more than that many days. Use 30 for "more than 30 days". Call once.',
     parameters: {
       ...OBJECT,
       properties: {
         minDays: { type: 'integer', description: 'Only clients older than this many days' },
-        limit: { type: 'integer' },
+        limit: { type: 'integer', description: 'Top N rows. Default 8, maximum 15.' },
+        sort: { type: 'string', enum: ['balance', 'oldest'], description: 'balance (default) or oldest' },
       },
     },
     parse(raw = {}) {
       const minDays = cleanInt(raw.minDays, 0, 3650);
       if (minDays === false) return { error: 'minDays must be a whole number' };
-      const limit = cleanInt(raw.limit, 1, 15);
+      const limit = cleanInt(raw.limit ?? raw.top, 1, 15);
       if (limit === false) return { error: 'limit must be 1 to 15' };
-      return { minDays, limit: limit || 8 };
+      const sort = cleanSort(raw.sort);
+      if (sort === false) return { error: 'sort must be balance or oldest' };
+      return { minDays, limit: limit || 8, sort: sort || 'balance' };
     },
     run: runReceivables,
   },
@@ -314,15 +343,20 @@ export const CATALOG = [
     title: 'Payables',
     gate: 'financial',
     screen: 'vendors',
-    description: 'Read-only vendor and broker payables, largest first. Defaults to the top 5.',
+    description: 'Read-only vendor and broker payables. For "top N by amount", set limit to N. Default sort is balance (largest first) and default limit is 5. sort=oldest ranks by age. Call once.',
     parameters: {
       ...OBJECT,
-      properties: { limit: { type: 'integer' } },
+      properties: {
+        limit: { type: 'integer', description: 'Top N rows. Default 5, maximum 15.' },
+        sort: { type: 'string', enum: ['balance', 'oldest'], description: 'balance (default) or oldest' },
+      },
     },
     parse(raw = {}) {
-      const limit = cleanInt(raw.limit, 1, 15);
+      const limit = cleanInt(raw.limit ?? raw.top, 1, 15);
       if (limit === false) return { error: 'limit must be 1 to 15' };
-      return { limit: limit || 5 };
+      const sort = cleanSort(raw.sort);
+      if (sort === false) return { error: 'sort must be balance or oldest' };
+      return { limit: limit || 5, sort: sort || 'balance' };
     },
     run: runPayables,
   },

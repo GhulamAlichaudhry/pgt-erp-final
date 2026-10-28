@@ -11,7 +11,8 @@ import { daysBetween } from '../lib/agent/dates.js';
 import { briefingDue } from '../lib/agent/schedule.js';
 import { generateApiKey, hashApiKey, presentApiKey, resolveApiKey, API_KEY_ROLE } from '../lib/agent/keys.js';
 import { rateLimitHit, resetRateLimits } from '../lib/agent/rateLimit.js';
-import { runAgentChat, sanitizeHistory, SYSTEM_RULES } from '../lib/agent/chat.js';
+import { runAgentChat, sanitizeHistory, SYSTEM_RULES, MAX_TOOL_ROUNDS } from '../lib/agent/chat.js';
+import { ageClients } from '../lib/agent/shape.js';
 import { aiConfig, completeChat, parseCompletion, PROVIDER_BUSY_MESSAGE, MAX_OUTPUT_TOKENS } from '../lib/agent/llm.js';
 import { sendBriefingEmail } from '../lib/agent/mail.js';
 import { pkr } from '../lib/agent/text.js';
@@ -151,6 +152,116 @@ test('receivables aging cites figures and treats names as data', async () => {
   assert.ok(named);
   assert.equal(JSON.stringify(all).includes('AI_API_KEY'), false);
   assert.equal(all.sql, undefined);
+});
+
+test('top clients are ranked by balance, and year-2000 dates are not aged', async () => {
+  assert.equal(daysBetween('2000-01-01', '2026-10-28'), 9797);
+  const aged = ageClients({
+    today: '2026-10-28',
+    clients: [
+      { id: 7, name: 'Eastern Dairy', ob: 500000, creditDays: 30 },
+      { id: 2, name: 'Acme', ob: 0, creditDays: 30 },
+    ],
+    trips: [
+      { id: 99, date: '2000-01-01', status: 'Delivered', cFreight: 1000, client: 'Eastern Dairy', builty: 'B-99' },
+      { id: 10, date: '2026-06-01', status: 'Delivered', cFreight: 400000, client: 'Acme' },
+      { id: 12, date: '2026-09-01', status: 'Delivered', cFreight: 50000, client: 'Eastern Dairy' },
+    ],
+    payments: [],
+  });
+  const dairy = aged.find(row => row.name === 'Eastern Dairy');
+  assert.equal(dairy.balance, 551000);
+  assert.equal(dairy.oldestDays, daysBetween('2026-09-01', '2026-10-28'));
+  assert.notEqual(dairy.oldestDays, 9797);
+  assert.ok(dairy.dateIssues.some(issue => issue.ref === 'Opening balance' && issue.date == null));
+  assert.ok(dairy.dateIssues.some(issue => issue.ref.startsWith('Trip 99') && issue.date === '2000-01-01'));
+  assert.equal(dairy.buckets['90+'], 0);
+
+  const { db } = memoryPrisma({
+    client: {
+      findMany: async () => [
+        { id: 7, name: 'Eastern Dairy', ob: 500000, creditDays: 30 },
+        { id: 2, name: 'Acme', ob: 0, creditDays: 30 },
+      ],
+    },
+    trip: {
+      findMany: async () => [
+        { id: 99, date: '2000-01-01', status: 'Delivered', cFreight: 1000, client: { name: 'Eastern Dairy' }, vendor: { name: 'Khan' }, vehicle: { reg: 'LEA-1' } },
+        { id: 10, date: '2026-06-01', status: 'Delivered', cFreight: 400000, vFreight: 200000, client: { name: 'Acme' }, vendor: { name: 'Khan' }, vehicle: { reg: 'LEA-2' } },
+        { id: 12, date: '2026-09-01', status: 'Delivered', cFreight: 50000, client: { name: 'Eastern Dairy' }, vendor: { name: 'Khan' }, vehicle: { reg: 'LEA-1' } },
+      ],
+    },
+    vendor: {
+      findMany: async () => [
+        { id: 1, name: 'Small', ob: 10000 },
+        { id: 2, name: 'Khan', ob: 0 },
+      ],
+    },
+    payment: { findMany: async () => [] },
+  });
+  const top = await executeTool('client_receivables', { limit: 1, sort: 'balance' }, {
+    role: 'Report Viewer', prisma: db, today: '2026-10-28',
+  });
+  assert.equal(top.ok, true);
+  assert.equal(top.data.clients.length, 1);
+  assert.equal(top.data.clients[0].name, 'Eastern Dairy');
+  assert.equal(top.table.rows.length, 1);
+  assert.match(top.summary, /1\. Eastern Dairy/);
+  assert.match(top.summary, /Opening balance/);
+  assert.match(top.summary, /2000-01-01/);
+
+  const byAge = await executeTool('client_receivables', { sort: 'oldest', limit: 5 }, {
+    role: 'Accounts Manager', prisma: db, today: '2026-10-28',
+  });
+  assert.equal(byAge.data.clients[0].name, 'Acme');
+
+  const payables = await executeTool('vendor_payables', { limit: 1 }, {
+    role: 'Manager Finance', prisma: db, today: '2026-10-28',
+  });
+  assert.equal(payables.data.vendors[0].name, 'Khan');
+  assert.ok(payables.data.vendors[0].balance > 10000);
+
+  const badSort = await executeTool('client_receivables', { sort: 'sql' }, {
+    role: 'Super Admin', prisma: throwingPrisma(), today: '2026-10-28',
+  });
+  assert.equal(badSort.error, 'bad_args');
+});
+
+test('repeated lookups still produce one answer and one table', async () => {
+  assert.equal(MAX_TOOL_ROUNDS, 3);
+  assert.match(SYSTEM_RULES, /sort "balance"/);
+  assert.match(SYSTEM_RULES, /Do not call the same tool twice/);
+  let calls = 0;
+  const result = await runAgentChat({
+    question: 'Which 5 clients owe us the most money right now?',
+    role: 'Report Viewer',
+    today: TODAY,
+    execute: async () => ({
+      ok: true,
+      summary: 'Top 5 by amount owed: 1. Eastern Dairy Rs 551,000',
+      screen: 'clients',
+      screenLabel: 'Clients',
+      table: {
+        title: 'Receivables',
+        columns: ['Client', 'Balance'],
+        rows: calls === 1
+          ? [['Eastern Dairy', 'Rs 551,000']]
+          : Array.from({ length: 12 }, (_, i) => [`Client ${i}`, 'Rs 1']),
+      },
+    }),
+    complete: async ({ tools }) => {
+      calls += 1;
+      if (tools.length) {
+        return { content: '', toolCalls: [{ id: `c${calls}`, name: 'client_receivables', arguments: { limit: calls === 1 ? 5 : 15, sort: 'balance' } }] };
+      }
+      return { content: '1. Eastern Dairy — Rs 551,000', toolCalls: [] };
+    },
+  });
+  assert.equal(calls, MAX_TOOL_ROUNDS + 1);
+  assert.match(result.answer, /Eastern Dairy/);
+  assert.equal(result.answer.includes('stopped after'), false);
+  assert.equal(result.tables.length, 1);
+  assert.equal(result.tables[0].rows.length, 12);
 });
 
 test('API keys are hashed, shown without the secret, and forced to Report Viewer', async () => {

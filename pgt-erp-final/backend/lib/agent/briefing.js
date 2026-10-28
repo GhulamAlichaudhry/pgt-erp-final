@@ -78,6 +78,7 @@ export function buildBriefing(input, { today }) {
         name: client.name,
         balance: client.balance,
         oldestDays: client.oldestDays,
+        dateIssues: client.dateIssues || [],
       })),
     },
     payables: {
@@ -109,7 +110,11 @@ export function formatBriefingText(summary) {
     `Aging 0-30 ${pkr(summary.overdue.buckets['0-30'])} · 31-60 ${pkr(summary.overdue.buckets['31-60'])} · 61-90 ${pkr(summary.overdue.buckets['61-90'])} · 90+ ${pkr(summary.overdue.buckets['90+'])}`,
   ];
   for (const client of summary.overdue.clients || []) {
-    lines.push(`  ${client.name}: ${pkr(client.balance)} · ${client.oldestDays} days`);
+    const age = client.oldestDays == null ? 'no usable invoice date' : `${client.oldestDays} days`;
+    lines.push(`  ${client.name}: ${pkr(client.balance)} · ${age}`);
+    for (const issue of client.dateIssues || []) {
+      lines.push(`    Not aged: ${issue.ref}${issue.date ? ` (${issue.date})` : ''} — ${issue.reason}`);
+    }
   }
   lines.push(`Payables outstanding: ${pkr(summary.payables.total)}`);
   for (const vendor of summary.payables.top || []) {
