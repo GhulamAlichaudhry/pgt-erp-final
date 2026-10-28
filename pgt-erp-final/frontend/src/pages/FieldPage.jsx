@@ -53,6 +53,8 @@ export default function FieldPage({ toast }) {
       const r = await API.registerTripInvoice(trip.id);
       const inv = r.data;
       if (inv?.fbrInvoiceNo) toast(`FBR invoice ${inv.fbrInvoiceNo}`);
+      else if (inv?.status === 'queued') toast(inv.error || 'FBR could not be reached. The invoice is queued and was not posted twice.');
+      else if (inv?.status === 'uncertain') toast(inv.error || 'Check IRIS before trying again. FBR may already have this invoice.');
       else toast(inv?.error || 'Saved as a local draft. FBR is not configured.');
     } catch (e) { toast(e.message); }
     finally { setBusy(null); }

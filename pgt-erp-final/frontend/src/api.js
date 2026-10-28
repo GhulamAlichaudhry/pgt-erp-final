@@ -242,7 +242,23 @@ export const fetchClientStatement = (id) => request(`/clients/${id}/statement`);
 export const fetchVendorStatement = (id) => request(`/vendors/${id}/statement`);
 export const logReminder = (clientId, body) => request(`/clients/${clientId}/reminders`, { method:'POST', body: JSON.stringify({ body }) });
 export const fetchInvoices = () => request('/invoices');
-export const registerTripInvoice = (tripId, buyerNtn) => request(`/invoices/from-trip/${tripId}`, { method:'POST', body: JSON.stringify({ buyerNtn: buyerNtn || '' }) });
+export const registerTripInvoice = (tripId, options = {}) => request(`/invoices/from-trip/${tripId}`, {
+  method: 'POST',
+  body: JSON.stringify({ confirmNotInIris: options.confirmNotInIris === true }),
+});
+export const resubmitFbrInvoice = (id, confirmNotInIris = false) => request(`/invoices/${id}/resubmit`, {
+  method: 'POST',
+  body: JSON.stringify({ confirmNotInIris }),
+});
+export const fetchFbrStatus = () => request('/fbr/status');
+export const fetchFbrSeller = () => request('/fbr/seller');
+export const saveFbrSeller = (data) => request('/fbr/seller', { method: 'PUT', body: JSON.stringify(data) });
+export const fetchFbrServices = () => request('/fbr/services');
+export const createFbrService = (data) => request('/fbr/services', { method: 'POST', body: JSON.stringify(data) });
+export const updateFbrService = (id, data) => request(`/fbr/services/${id}`, { method: 'PUT', body: JSON.stringify(data) });
+export const deleteFbrService = (id) => request(`/fbr/services/${id}`, { method: 'DELETE' });
+export const fetchFbrReference = (kind) => request(`/fbr/reference/${kind}`);
+export const lookupFbrBuyer = (registrationNo) => request('/fbr/buyer-lookup', { method: 'POST', body: JSON.stringify({ registrationNo }) });
 export const fetchTripDocuments = (tripId) => request(`/trips/${tripId}/documents`);
 export const uploadTripDocument = (tripId, file) => request(`/trips/${tripId}/documents`, { method:'POST', body: JSON.stringify(file) });
 export const fetchTripDocument = (docId) => request(`/trips/documents/${docId}`);

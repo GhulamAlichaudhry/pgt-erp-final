@@ -45,6 +45,12 @@ model Client {
   isGSTClient   Boolean  @default(false)
   gstPct        String   @default("16")
   gstDeduct20   Boolean  @default(false)
+  // Additive buyer fields for FBR Digital Invoicing. Null on every existing client.
+  ntnCnic               String?
+  buyerRegistrationType String?
+  buyerProvince         String?
+  serviceCodeId         Int?
+  serviceCode           ServiceCode? @relation(fields: [serviceCodeId], references: [id], onDelete: SetNull)
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
@@ -309,20 +315,67 @@ model CustomOption {
 }
 
 // Local tax invoice. fbrInvoiceNo is set only after FBR returns one.
+// New columns are nullable (or defaulted) so prisma db push does not rewrite
+// existing rows, local numbers, or payloads.
 model TaxInvoice {
-  id           Int      @id @default(autoincrement())
-  tripId       Int?
-  clientId     Int?
-  status       String   @default("draft")
-  localNumber  String   @unique
-  fbrInvoiceNo String?
-  qrPayload    String?
-  payload      String
-  error        String?
-  createdById  String?
-  createdAt    DateTime @default(now())
+  id             Int       @id @default(autoincrement())
+  tripId         Int?
+  clientId       Int?
+  status         String    @default("draft")
+  localNumber    String    @unique
+  fbrInvoiceNo   String?
+  qrPayload      String?
+  payload        String
+  error          String?
+  fbrDated       String?
+  fbrResponse    String?
+  submittedAt    DateTime?
+  attemptCount   Int       @default(0)
+  lastAttemptAt  DateTime?
+  idempotencyKey String?   @unique
+  createdById    String?
+  createdAt      DateTime  @default(now())
 
+  @@index([tripId])
+  @@index([status])
   @@map("tax_invoices")
+}
+
+// Seller profile and non-secret FBR options. The security token stays in the environment.
+model SellerProfile {
+  id              Int      @id @default(1)
+  businessName    String?
+  ntnCnic         String?
+  province        String?
+  address         String?
+  phone           String?
+  email           String?
+  bankName        String?
+  bankAccount     String?
+  bankNumber      String?
+  scenarioId      String?
+  defaultSaleType String?
+  updatedAt       DateTime @updatedAt @default(now())
+
+  @@map("seller_profiles")
+}
+
+// HS code, unit, rate and sale type for a freight service. Empty until the owner fills it in.
+model ServiceCode {
+  id              Int      @id @default(autoincrement())
+  name            String
+  hsCode          String
+  uom             String   @default("Numbers, pieces, units")
+  saleType        String   @default("Services")
+  rate            String   @default("16%")
+  sroScheduleNo   String?
+  sroItemSerialNo String?
+  isDefault       Boolean  @default(false)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  clients         Client[]
+
+  @@map("service_codes")
 }
 
 model TripDocument {

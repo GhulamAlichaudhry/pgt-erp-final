@@ -9,6 +9,9 @@ import { computeGstInvoice } from './lib/tax.js';
 import { buildClientLedger, buildVendorLedger } from './lib/statement.js';
 import FieldPage from './pages/FieldPage.jsx';
 import AuditPanel from './pages/AuditPanel.jsx';
+import FbrDesk from './pages/FbrDesk.jsx';
+import { PROVINCES } from './lib/fbrCatalog.js';
+import { fbrComplianceHtml } from './lib/fbrPrint.js';
 import {
   MARGIN_WARN_PCT,
   tripMarginPct,
@@ -2340,7 +2343,18 @@ const ClientsPage = ({clients,setClients,trips,toast,addOnly=false,customBanks=[
   };
   const getLedger=(party)=>buildClientLedger(party,trips,party._payments||[]);
   const ClientForm=({init,onClose,onSave})=>{
-    const isE=!!init?.id; const[f,sf2]=useState(init||{name:"",contact:"",phone:"",email:"",address:"",balance:0,ob:0,creditDays:30,isGSTClient:false,gstPct:"16",gstDeduct20:false});
+    const isE=!!init?.id;
+    const[f,sf2]=useState(()=>({
+      name:"",contact:"",phone:"",email:"",address:"",balance:0,ob:0,creditDays:30,
+      isGSTClient:false,gstPct:"16",gstDeduct20:false,
+      ...(init||{}),
+      ntnCnic:init?.ntnCnic||"",
+      buyerRegistrationType:init?.buyerRegistrationType||"",
+      buyerProvince:init?.buyerProvince||"",
+      serviceCodeId:init?.serviceCodeId||"",
+    }));
+    const[services,setServices]=useState([]);
+    useEffect(()=>{ API.fetchFbrServices().then(r=>setServices(r.data||[])).catch(()=>{}); },[]);
     return(<div className="mov"><div className="mod">
       <div className="mh"><span className="mt">{isE?"✏️ Edit Client":"➕ Add Client"}</span><MX onClick={onClose}/></div>
       <div className="mb">
@@ -2408,6 +2422,35 @@ const ClientsPage = ({clients,setClients,trips,toast,addOnly=false,customBanks=[
                   </div>
                 </div>
               </div>
+              <div className="fg fg2" style={{marginTop:12}}>
+                <div className="fgp">
+                  <label className="flab">FBR registration</label>
+                  <select className="fc" value={f.buyerRegistrationType||""} onChange={e=>sf2(p=>({...p,buyerRegistrationType:e.target.value}))}>
+                    <option value="">Not set</option>
+                    <option value="Registered">Registered</option>
+                    <option value="Unregistered">Unregistered</option>
+                  </select>
+                </div>
+                <div className="fgp">
+                  <label className="flab">Buyer NTN / CNIC</label>
+                  <input className="fc" value={f.ntnCnic||""} placeholder="7, 9, or 13 digits" onChange={e=>sf2(p=>({...p,ntnCnic:e.target.value}))}/>
+                </div>
+                <div className="fgp">
+                  <label className="flab">Buyer province</label>
+                  <select className="fc" value={f.buyerProvince||""} onChange={e=>sf2(p=>({...p,buyerProvince:e.target.value}))}>
+                    <option value="">Select province…</option>
+                    {PROVINCES.map(p=><option key={p}>{p}</option>)}
+                  </select>
+                </div>
+                <div className="fgp">
+                  <label className="flab">Service / HS code</label>
+                  <select className="fc" value={String(f.serviceCodeId||"")} onChange={e=>sf2(p=>({...p,serviceCodeId:e.target.value}))}>
+                    <option value="">Default service</option>
+                    {services.map(s=><option key={s.id} value={s.id}>{s.name} · {s.hsCode}</option>)}
+                  </select>
+                </div>
+              </div>
+              <div style={{fontSize:10,color:"#1e40af",marginTop:8}}>Province is the FBR province, not the trip city. Karachi is Sindh. NTN is required for a registered buyer.</div>
             </div>
           )}
         </div>
@@ -4118,10 +4161,29 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,pa
     toast('Expenses report opened!');
   };
 
-  const printInvoice = () => {
+  const printInvoice = async () => {
     const cl = clients.find(c=>c.name===selClient)||clients[0];
     if(!cl){toast('Select a client first');return;}
     const clTrips = fTrips.filter(t=>t.client===cl.name&&t.status==='Invoiced');
+    let fbrRows = [];
+    let sellerProfile = null;
+    try {
+      const [inv, sel] = await Promise.all([
+        API.fetchInvoices().catch(() => ({ data: [] })),
+        API.fetchFbrSeller().catch(() => null),
+      ]);
+      const ids = new Set(clTrips.map(t => t.id));
+      fbrRows = (inv.data || []).filter(r => r.fbrInvoiceNo && ids.has(r.tripId));
+      sellerProfile = sel?.data || null;
+    } catch { /* the invoice still prints without the FBR block */ }
+    const billFrom = {
+      name: sellerProfile?.businessName || CO.name,
+      ntn: sellerProfile?.ntnCnic || CO.ntn,
+      address: sellerProfile?.address || CO.address,
+      phone: sellerProfile?.phone || CO.phone,
+      email: sellerProfile?.email || CO.email,
+      province: sellerProfile?.province || '',
+    };
 
     // Determine if this is a GST invoice — any trip has isGSTInvoice flag
     const isGST   = clTrips.some(t=>t.isGSTInvoice);
@@ -4158,17 +4220,18 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,pa
       <div style="display:flex;justify-content:space-between;margin:14px 0;gap:12px">
         <div style="flex:1;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:9px;padding:13px">
           <div style="font-size:9px;font-weight:800;color:#64748B;text-transform:uppercase;letter-spacing:.5px;margin-bottom:6px">BILL FROM</div>
-          <div style="font-weight:800;font-size:13px;color:#1B2A4A">${CO.name}</div>
-          <div style="font-size:10px;color:#64748B;margin-top:3px">${CO.address}</div>
-          <div style="font-size:10px;color:#64748B">📞 ${CO.phone} &nbsp;·&nbsp; ✉ ${CO.email}</div>
-          <div style="font-size:10px;color:#64748B">NTN: ${CO.ntn}</div>
+          <div style="font-weight:800;font-size:13px;color:#1B2A4A">${billFrom.name}</div>
+          <div style="font-size:10px;color:#64748B;margin-top:3px">${billFrom.address}${billFrom.province ? ` · ${billFrom.province}` : ''}</div>
+          <div style="font-size:10px;color:#64748B">📞 ${billFrom.phone} &nbsp;·&nbsp; ✉ ${billFrom.email}</div>
+          <div style="font-size:10px;color:#64748B">NTN / CNIC: ${billFrom.ntn}</div>
         </div>
         <div style="flex:1;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:9px;padding:13px">
           <div style="font-size:9px;font-weight:800;color:#64748B;text-transform:uppercase;letter-spacing:.5px;margin-bottom:6px">BILL TO</div>
           <div style="font-weight:800;font-size:13px;color:#1B2A4A">${cl.name}</div>
           <div style="font-size:10px;color:#64748B;margin-top:3px">Contact: ${cl.contact||'—'}</div>
           <div style="font-size:10px;color:#64748B">📞 ${cl.phone||'—'}</div>
-          <div style="font-size:10px;color:#64748B">Credit Days: ${cl.creditDays}</div>
+          <div style="font-size:10px;color:#64748B">${cl.address||''}${cl.buyerProvince ? ` · ${cl.buyerProvince}` : ''}</div>
+          <div style="font-size:10px;color:#64748B">NTN / CNIC: ${cl.ntnCnic||'—'} · ${cl.buyerRegistrationType||'registration not set'}</div>
         </div>
         <div style="flex:1;background:#1B2A4A;border-radius:9px;padding:13px;text-align:right">
           <div style="font-size:9px;font-weight:800;color:#94A3B8;text-transform:uppercase;letter-spacing:.5px;margin-bottom:6px">${isGST?'NET RECEIVABLE':'INVOICE TOTAL'}</div>
@@ -4234,8 +4297,9 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,pa
       <div style="margin-top:14px;background:#EFF6FF;border:1.5px solid #BFDBFE;border-radius:8px;padding:12px 16px;font-size:11px">
         <strong style="color:#1D4ED8">🏦 Payment Details:</strong> Please transfer to <strong>${CO.bankName}</strong> &nbsp;·&nbsp; Account Name: <strong>${CO.bankAccount}</strong> &nbsp;·&nbsp; Account #: <strong style="font-family:monospace">${CO.bankNum}</strong> &nbsp;·&nbsp; Queries: ${CO.phone}
       </div>
+      ${isGST ? fbrComplianceHtml(fbrRows) : ''}
       <div class="sig-row"><div class="sig"><div class="sig-line">Prepared By</div></div><div class="sig"><div class="sig-line">Authorised By — Director Operations</div></div><div class="sig"><div class="sig-line">Received By (Client)</div></div></div>
-      <div class="wm">${CO.name} · NTN: ${CO.ntn}</div>`;
+      <div class="wm">${billFrom.name} · NTN: ${billFrom.ntn}</div>`;
     printHTML(body,`${isGST?'GST ':''}Invoice — ${cl.name}`,'landscape');
     toast(`${isGST?'GST invoice':'Invoice'} opened for printing!`);
   };
@@ -4737,6 +4801,7 @@ const SettingsPage = ({company,setCompany,users,setUsers,currentUser,onFullReset
     <div>
       <div className="tabs">
         <button className={"tab"+(tab==="company"?" on":"")} onClick={()=>st("company")}>🏢 Company Info</button>
+        {["Super Admin","Manager Finance","Accounts Manager"].includes(currentUser?.role)&&<button className={"tab"+(tab==="fbr"?" on":"")} onClick={()=>st("fbr")}>FBR</button>}
         <button className={"tab"+(tab==="users"?" on":"")} onClick={()=>st("users")}>👥 Users & Roles</button>
         {["Super Admin","Manager Finance","Accounts Manager"].includes(currentUser?.role)&&<button className={"tab"+(tab==="audit"?" on":"")} onClick={()=>st("audit")}>Audit</button>}
         {currentUser?.role==="Super Admin"&&<button className={"tab"+(tab==="backup"?" on":"")} onClick={()=>st("backup")}>💾 Backup</button>}
@@ -4744,6 +4809,7 @@ const SettingsPage = ({company,setCompany,users,setUsers,currentUser,onFullReset
       </div>
 
       {tab==="audit"&&<AuditPanel toast={toast}/>}
+      {tab==="fbr"&&<FbrDesk toast={toast} section="settings"/>}
 
       {/* ── COMPANY TAB ── */}
       {tab==="company"&&(
@@ -5146,17 +5212,18 @@ const NAV = [
   {id:"expenses",l:"Cash Flow",em:"💵",g:"ACCOUNTS"},
   {id:"staff",l:"Staff & Payroll",em:"👤",g:"HR & ADMIN"},
   {id:"reports",l:"Reports & Docs",em:"📋",g:"MANAGEMENT"},
+  {id:"fbr",l:"FBR invoices",em:"🧾",g:"ACCOUNTS"},
   {id:"settings",l:"Settings",em:"⚙️",g:"SYSTEM"},
 ];
-const PT={dashboard:"Operations Dashboard",trips:"Log Book & Trip Management",field:"Field desk",fleet:"Fleet Management",clients:"Client Receivables",vendors:"Vendor Payables",expenses:"Cash Flow Management",staff:"Staff & Payroll Management",reports:"Reports & Documents",settings:"System Settings"};
+const PT={dashboard:"Operations Dashboard",trips:"Log Book & Trip Management",field:"Field desk",fleet:"Fleet Management",clients:"Client Receivables",vendors:"Vendor Payables",expenses:"Cash Flow Management",staff:"Staff & Payroll Management",reports:"Reports & Documents",fbr:"FBR Digital Invoicing",settings:"System Settings"};
 
 // ─── ROLE-BASED ACCESS CONTROL ─────────────────────────────
 // Each role defines which pages it can reach and where it lands after login.
 // addOnly:true means user can add new records but cannot edit or delete existing ones.
 const ROLE_ACCESS = {
-  "Super Admin":      { pages:["dashboard","trips","field","fleet","clients","vendors","expenses","staff","reports","settings"], default:"dashboard" },
-  "Manager Finance":  { pages:["dashboard","trips","field","fleet","clients","vendors","expenses","staff","reports","settings"], default:"dashboard" },
-  "Accounts Manager": { pages:["dashboard","clients","vendors","expenses","staff","reports","settings"],                           default:"clients"   },
+  "Super Admin":      { pages:["dashboard","trips","field","fleet","clients","vendors","expenses","staff","reports","fbr","settings"], default:"dashboard" },
+  "Manager Finance":  { pages:["dashboard","trips","field","fleet","clients","vendors","expenses","staff","reports","fbr","settings"], default:"dashboard" },
+  "Accounts Manager": { pages:["dashboard","clients","vendors","expenses","staff","reports","fbr","settings"],                           default:"clients"   },
   "Operations":       { pages:["trips","field","fleet","clients","vendors"],                                                     default:"trips"     },
   "Data Entry":       { pages:["trips","field","expenses"],                                                                       default:"trips", addOnly:true },
   "Report Viewer":    { pages:["reports"],                                                                                default:"reports"   },
@@ -5350,6 +5417,7 @@ export default function App() {
             {page==="expenses"&&<ExpensesPage expenses={expenses} setExpenses={sExp} trips={trips} clients={clients} vendors={vendors} staff={staff} payroll={payroll} toast={toast} addOnly={isAddOnly(user.role)}/>}
             {page==="staff"&&<StaffPage staff={staff} setStaff={ss} payroll={payroll} setPayroll={sPay} toast={toast} addOnly={isAddOnly(user.role)} userRole={user.role}/>}
             {page==="reports"&&<ReportsPage trips={trips} clients={clients} vendors={vendors} fleet={fleet} staff={staff} expenses={expenses} payroll={payroll} toast={toast}/>}
+            {page==="fbr"&&<FbrDesk toast={toast} section="queue"/>}
             {page==="settings"&&<SettingsPage company={company} setCompany={sco} users={sysUsers} setUsers={setSysUsers} currentUser={user} onFullReset={handleFullReset} toast={toast} trips={trips} clients={clients} vendors={vendors} fleet={fleet} staff={staff} expenses={expenses} payroll={payroll}/>}
             </>)}
           </div>

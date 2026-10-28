@@ -9,6 +9,21 @@ import { writeAudit } from '../lib/audit.js';
 const router = Router();
 router.use(authenticate);
 
+function buyerFields(body) {
+  const data = {};
+  if ('ntnCnic' in body) data.ntnCnic = String(body.ntnCnic || '').trim() || null;
+  if ('buyerRegistrationType' in body) {
+    const value = String(body.buyerRegistrationType || '').trim();
+    data.buyerRegistrationType = value === 'Registered' || value === 'Unregistered' ? value : null;
+  }
+  if ('buyerProvince' in body) data.buyerProvince = String(body.buyerProvince || '').trim() || null;
+  if ('serviceCodeId' in body) {
+    const id = parseInt(body.serviceCodeId, 10);
+    data.serviceCodeId = Number.isInteger(id) && id > 0 ? id : null;
+  }
+  return data;
+}
+
 // GET /v1/clients — balances recomputed from trips + payments
 router.get('/', async (req, res, next) => {
   try {
@@ -111,6 +126,7 @@ router.post('/', requireRole('Operations'), async (req, res, next) => {
         isGSTClient: b.isGSTClient  || false,
         gstPct:      b.gstPct       || '16',
         gstDeduct20: b.gstDeduct20  || false,
+        ...buyerFields(b),
       }
     });
     return res.status(201).json({ data: client });
@@ -135,6 +151,7 @@ router.put('/:id', requireRole('Accounts Manager'), async (req, res, next) => {
         isGSTClient: b.isGSTClient  || false,
         gstPct:      b.gstPct       || '16',
         gstDeduct20: b.gstDeduct20  || false,
+        ...buyerFields(b),
       }
     });
     return res.json({ data: client });
