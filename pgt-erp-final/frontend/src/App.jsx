@@ -10,6 +10,7 @@ import { buildClientLedger, buildVendorLedger } from './lib/statement.js';
 import FieldPage from './pages/FieldPage.jsx';
 import AuditPanel from './pages/AuditPanel.jsx';
 import FbrDesk from './pages/FbrDesk.jsx';
+import { AskPgt, BriefingCard, AgentKeysPanel } from './pages/AskPgt.jsx';
 import { PROVINCES } from './lib/fbrCatalog.js';
 import { fbrComplianceHtml } from './lib/fbrPrint.js';
 import {
@@ -1428,6 +1429,12 @@ const Sparkline = ({data, color="#1B2A4A", h=28}) => {
 // ─── PAGES ───────────────────────────────────────────────
 const Dashboard = ({trips,clients,vendors,fleet,expenses=[],go,userRole="Super Admin"}) => {
   const [overview, setOverview] = useState(null);
+  const [agentAlerts, setAgentAlerts] = useState([]);
+  useEffect(() => {
+    let live = true;
+    API.fetchAgentAlerts().then(r => { if (live) setAgentAlerts(r.data || []); }).catch(() => {});
+    return () => { live = false; };
+  }, []);
   // ── Period filter (Month / Year / Date range) ──
   const [dMo,setDMo]   = useState('');  // YYYY-MM
   const [dYr,setDYr]   = useState('');  // YYYY
@@ -1560,6 +1567,7 @@ const Dashboard = ({trips,clients,vendors,fleet,expenses=[],go,userRole="Super A
 
   return (
     <div>
+      <BriefingCard userRole={userRole} />
       {/* ── PERIOD FILTER BAR ── */}
       <div style={{background:"#fff",border:"1.5px solid var(--bd)",borderRadius:12,padding:"12px 16px",marginBottom:14,display:"flex",flexWrap:"wrap",gap:10,alignItems:"center"}}>
         <div style={{fontSize:11,fontWeight:700,color:"var(--nv)",letterSpacing:".5px",marginRight:4}}>📅 DASHBOARD PERIOD:</div>
@@ -1773,6 +1781,7 @@ const Dashboard = ({trips,clients,vendors,fleet,expenses=[],go,userRole="Super A
           </div>
           <div style={{padding:"11px 13px",display:"flex",flexDirection:"column",gap:5}}>
             {[
+              ...agentAlerts.map(a => ({ t: a.level === 'err' ? 'err' : 'warn', m: a.message, pg: a.page })),
               {t:"warn",m:(overview?.liveTrips ?? trips.filter(t=>t.status==="In Transit").length)+" trips In Transit",pg:"trips"},
               {t:(overview ? overview.lowMarginCount : lowMarginActiveTrips(fdTrips).length)?"err":"ok",m:(overview ? overview.lowMarginCount : lowMarginActiveTrips(fdTrips).length)?`${overview ? overview.lowMarginCount : lowMarginActiveTrips(fdTrips).length} low-margin trips (<${MARGIN_WARN_PCT}%) — review before invoice`:"No low-margin active trips",pg:"trips"},
               {t:"err",m:clients.filter(c=>c.balance>500000).length+" clients over Rs 500K",pg:"clients"},
@@ -4804,11 +4813,13 @@ const SettingsPage = ({company,setCompany,users,setUsers,currentUser,onFullReset
         {["Super Admin","Manager Finance","Accounts Manager"].includes(currentUser?.role)&&<button className={"tab"+(tab==="fbr"?" on":"")} onClick={()=>st("fbr")}>FBR</button>}
         <button className={"tab"+(tab==="users"?" on":"")} onClick={()=>st("users")}>👥 Users & Roles</button>
         {["Super Admin","Manager Finance","Accounts Manager"].includes(currentUser?.role)&&<button className={"tab"+(tab==="audit"?" on":"")} onClick={()=>st("audit")}>Audit</button>}
+        {currentUser?.role==="Super Admin"&&<button className={"tab"+(tab==="agent"?" on":"")} onClick={()=>st("agent")}>Ask PGT</button>}
         {currentUser?.role==="Super Admin"&&<button className={"tab"+(tab==="backup"?" on":"")} onClick={()=>st("backup")}>💾 Backup</button>}
         {currentUser?.role==="Super Admin"&&<button className={"tab"+(tab==="danger"?" on":"")} onClick={()=>st("danger")} style={{marginLeft:"auto",color:"#DC2626",borderColor:"#FECACA"}}>🔴 Danger Zone</button>}
       </div>
 
       {tab==="audit"&&<AuditPanel toast={toast}/>}
+      {tab==="agent"&&currentUser?.role==="Super Admin"&&<AgentKeysPanel toast={toast}/>}
       {tab==="fbr"&&<FbrDesk toast={toast} section="settings"/>}
 
       {/* ── COMPANY TAB ── */}
@@ -5423,6 +5434,7 @@ export default function App() {
           </div>
         </div>
       </div>
+      <AskPgt role={user.role} onNavigate={sp} canOpen={(id) => canAccess(user.role, id)} />
     </>
   );
 }

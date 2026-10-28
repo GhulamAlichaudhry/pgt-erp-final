@@ -53,6 +53,8 @@ import staffRouter    from './routes/staff.js';
 import paymentsRouter from './routes/payments.js';
 import invoicesRouter from './routes/invoices.js';
 import fbrRouter      from './routes/fbr.js';
+import agentRouter    from './routes/agent.js';
+import agentApiRouter from './routes/agentApi.js';
 
 export const prisma = new PrismaClient({ log: ['warn', 'error'] });
 
@@ -104,6 +106,8 @@ app.use('/v1/staff',    staffRouter);
 app.use('/v1/payments', paymentsRouter);
 app.use('/v1/invoices', invoicesRouter);
 app.use('/v1/fbr',      fbrRouter);
+app.use('/v1/agent',    agentRouter);
+app.use('/api/agent',   agentApiRouter);
 
 // ── HEALTH CHECK ──────────────────────────────────────────────
 app.get('/health', (req, res) => {
@@ -115,7 +119,7 @@ const distPath = join(__dirname, '../frontend/dist');
 app.use(express.static(distPath));
 app.get('*', (req, res) => {
   // Unmatched API routes must 404 — never fall through without a response (hangs clients)
-  if (req.path.startsWith('/v1') || req.path.startsWith('/health')) {
+  if (req.path.startsWith('/v1') || req.path.startsWith('/api') || req.path.startsWith('/health')) {
     return res.status(404).json({ error: 'Not found' });
   }
   res.sendFile(join(distPath, 'index.html'), (err) => {
@@ -135,6 +139,9 @@ if (isDirectRun) {
   import('./lib/fbrQueue.js')
     .then(({ startFbrQueue }) => startFbrQueue(prisma))
     .catch((error) => console.error('[FBR queue] not started', error.message));
+  import('./lib/agent/schedule.js')
+    .then(({ startBriefingJob }) => startBriefingJob(prisma))
+    .catch((error) => console.error('[briefing] not started', error.message));
   app.listen(PORT, '0.0.0.0', () => {
     console.log('');
     console.log('  ╔══════════════════════════════════════════════╗');

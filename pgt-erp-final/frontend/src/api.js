@@ -284,3 +284,19 @@ export const deleteAdvance    = (id)      => request(`/staff/advances/${id}`, { 
 export const fetchOptions     = (cat)  => request(`/staff/options?category=${cat}`);
 export const createOption     = (data) => request('/staff/options', { method:'POST', body:JSON.stringify(data) });
 export const deleteOption     = (id)   => request(`/staff/options/${id}`, { method:'DELETE' });
+
+// ── ASK PGT (read-only) ──────────────────────────────────────
+export const agentStatus = () => request('/agent/status');
+export const askAgent = (message, history = []) => request('/agent/chat', {
+  method: 'POST',
+  body: JSON.stringify({ message, history }),
+});
+export const fetchBriefingLatest = () => request('/agent/briefing/latest');
+export const fetchBriefingHistory = () => request('/agent/briefing/history');
+export const generateBriefing = () => request('/agent/briefing/generate', { method: 'POST', body: '{}' });
+export const fetchAgentAlerts = () => request('/agent/alerts');
+export const fetchAlertRules = () => request('/agent/alert-rules');
+export const saveAlertRules = (rules) => request('/agent/alert-rules', { method: 'PUT', body: JSON.stringify({ rules }) });
+export const fetchAgentKeys = () => request('/agent/api-keys');
+export const createAgentKey = (name) => request('/agent/api-keys', { method: 'POST', body: JSON.stringify({ name }) });
+export const revokeAgentKey = (id) => request(`/agent/api-keys/${id}/revoke`, { method: 'POST', body: '{}' });

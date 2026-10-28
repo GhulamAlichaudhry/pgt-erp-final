@@ -23,10 +23,12 @@ model User {
   lastLogin    DateTime?
   createdAt    DateTime @default(now())
 
-  trips        Trip[]
-  expenses     Expense[]
-  payrollRuns  PayrollRun[]
-  auditLogs    AuditLog[]
+  trips          Trip[]
+  expenses       Expense[]
+  payrollRuns    PayrollRun[]
+  auditLogs      AuditLog[]
+  agentQueryLogs AgentQueryLog[]
+  agentApiKeys   AgentApiKey[]
 
   @@map("users")
 }
@@ -412,4 +414,61 @@ model InvoiceCounter {
   nextValue Int @default(0) @map("next_value")
 
   @@map("invoice_counters")
+}
+
+// Ask PGT audit trail. New table only — db push does not rewrite existing rows.
+model AgentQueryLog {
+  id            Int         @id @default(autoincrement())
+  userId        String?
+  user          User?       @relation(fields: [userId], references: [id], onDelete: SetNull)
+  apiKeyId      Int?
+  apiKey        AgentApiKey? @relation(fields: [apiKeyId], references: [id], onDelete: SetNull)
+  source        String      @default("chat")
+  question      String
+  toolsCalled   String      @default("[]")
+  answerSummary String?
+  denied        Boolean     @default(false)
+  createdAt     DateTime    @default(now())
+
+  @@index([userId, createdAt])
+  @@map("agent_query_logs")
+}
+
+// Named read-only keys for the owner's external assistant. The secret is stored hashed.
+model AgentApiKey {
+  id          Int       @id @default(autoincrement())
+  name        String
+  keyHash     String    @unique
+  keyPrefix   String
+  role        String    @default("Report Viewer")
+  createdById String?
+  createdBy   User?     @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  revokedAt   DateTime?
+  lastUsedAt  DateTime?
+  createdAt   DateTime  @default(now())
+  logs        AgentQueryLog[]
+
+  @@map("agent_api_keys")
+}
+
+// One morning summary per calendar day in Asia/Karachi. Insert-only operationally.
+model OwnerBriefing {
+  id        Int      @id @default(autoincrement())
+  briefDate String   @unique
+  summary   String
+  emailedTo String?
+  createdAt DateTime @default(now())
+
+  @@map("owner_briefings")
+}
+
+// Thresholds for the dashboard Live Alerts panel. Does not touch trips or ledgers.
+model AlertRule {
+  id        Int      @id @default(autoincrement())
+  kind      String   @unique
+  threshold Int      @default(0)
+  enabled   Boolean  @default(true)
+  updatedAt DateTime @updatedAt
+
+  @@map("alert_rules")
 }
