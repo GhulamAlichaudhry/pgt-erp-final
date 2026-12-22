@@ -180,6 +180,7 @@ model Expense {
   amt       Int
   type      String   @default("out")
   office    String   @default("SWL")
+  bank      String?  // kept so going back never has to drop saved data
   balance   Int      @default(0)
   createdById String?
   createdBy User?    @relation(fields: [createdById], references: [id])
