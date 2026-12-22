@@ -159,7 +159,7 @@ npx vercel --prod
 | DELETE | /v1/trips/:id | Delete trip |
 | GET | /v1/clients | List clients with balances |
 | GET | /v1/clients/:id/ledger | Client ledger entries |
-| POST | /v1/clients/:id/payments | Record payment |
+| POST | /v1/payments | Record client or vendor payment |
 | GET | /v1/fleet | List fleet |
 | GET | /v1/expenses | Office cash register |
 | GET | /v1/staff | Staff list |

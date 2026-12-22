@@ -1,10 +1,20 @@
-import { BILLED_STATUSES } from './balances.js';
+import { BILLED_STATUSES, tripClientBilled } from './balances.js';
+
+/** Order ledger rows by date (opening balance first) and work out the running balance again. */
+export function chronological(rows) {
+  let run = 0;
+  const key = r => (/^\d{4}-/.test(r.date || '') ? r.date : '');
+  return rows
+    .map((r, i) => ({ r, i }))
+    .sort((a, b) => key(a.r).localeCompare(key(b.r)) || a.i - b.i)
+    .map(({ r }) => { run += (r.debit ?? r.totalDebit ?? 0) - (r.credit || 0); return { ...r, balance: run }; });
+}
 
 export function buildClientLedger(client, trips, manualPayments) {
   const entries = [];
   let bal = client.ob || 0;
-  if (client.ob > 0) {
-    entries.push({ id: 'ob-' + client.id, date: '', vno: 'OB', desc: 'Opening Balance', debit: client.ob, credit: 0, balance: bal });
+  if (client.ob) {
+    entries.push({ id: 'ob-' + client.id, date: '', vno: 'OB', desc: 'Opening Balance', debit: Math.max(client.ob, 0), credit: Math.max(-client.ob, 0), balance: bal });
   }
   const billedTrips = (trips || [])
     .filter(t => t.client === client.name && BILLED_STATUSES.includes(t.status))
@@ -14,7 +24,7 @@ export function buildClientLedger(client, trips, manualPayments) {
     const wsc = t.weightStationCharges || 0;
     const baseAmt = (t.cFreight || 0) + halt + wsc;
     const isGST = t.isGSTInvoice || false;
-    const totalDebit = isGST && t.invoiceTotal ? t.invoiceTotal : baseAmt;
+    const totalDebit = tripClientBilled(t);
     bal += totalDebit;
     entries.push({
       id: 't-' + t.id, date: t.date, vno: `INV-${t.builty || t.id}`,
@@ -40,17 +50,17 @@ export function buildClientLedger(client, trips, manualPayments) {
         debit: 0, credit: p.amount, balance: bal,
       });
     });
-  return entries;
+  return chronological(entries);
 }
 
 export function buildVendorLedger(vendor, trips, manualPayments) {
   const entries = [];
   const ob = vendor.ob || 0;
   let bal = ob;
-  if (ob > 0) {
+  if (ob) {
     entries.push({
       id: 'ob-' + vendor.id, date: '', vno: 'OB',
-      desc: 'Opening Balance', debit: ob, credit: 0, balance: bal,
+      desc: 'Opening Balance', debit: Math.max(ob, 0), credit: Math.max(-ob, 0), balance: bal,
       vFreightOnly: 0, vendorHalting: 0, munshiyana: 0,
     });
   }
@@ -82,5 +92,5 @@ export function buildVendorLedger(vendor, trips, manualPayments) {
         debit: 0, credit: p.amount, balance: bal,
       });
     });
-  return entries;
+  return chronological(entries);
 }

@@ -1,3 +1,5 @@
+import { tripClientBilled } from './balances.js';
+
 // Ops insight helpers — margin alerts, anomaly guards, credit heat, scorecards.
 
 export const MARGIN_WARN_PCT = 8;
@@ -95,7 +97,14 @@ export function buildClientCreditHeat(clients = [], trips = []) {
     const clientTrips = (trips || [])
       .filter(t => t.client === c.name && billed.has(t.status))
       .sort((a, b) => String(a.date).localeCompare(String(b.date)));
-    const oldest = clientTrips[0]?.date;
+    // Payments settle the oldest trips first, so what is still owed belongs to
+    // the newest trips. Walk back until they cover the balance.
+    let left = bal;
+    let oldest = null;
+    for (let i = clientTrips.length - 1; i >= 0 && left > 0; i--) {
+      oldest = clientTrips[i].date;
+      left -= tripClientBilled(clientTrips[i]);
+    }
     let daysOut = 0;
     if (oldest && bal > 0) {
       const d = new Date(oldest);

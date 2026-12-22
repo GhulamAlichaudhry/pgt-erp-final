@@ -3,12 +3,22 @@
 
 export const BILLED_STATUSES = ['Delivered', 'Invoiced', 'Paid'];
 
-/** Amount billed to client for one trip (GST-aware). */
+/** Revenue and profit are counted on completed trips only. */
+export const isBilled = t => BILLED_STATUSES.includes(t.status);
+
+/** Profit still to come from trips that are booked or on the road. */
+export const expectedProfit = (trips = []) => trips.filter(t => !isBilled(t)).reduce((s, t) => s + (Number(t.profit) || 0), 0);
+
+/**
+ * Amount billed to client for one trip (GST-aware).
+ * invoiceTotal covers freight + halting after GST and tax. Weigh station is
+ * charged on top, without GST, as on the FBR invoice.
+ */
 export function tripClientBilled(t) {
   const halt = t.clientHalting || 0;
   const wsc = t.weightStationCharges || 0;
   const base = (t.cFreight || 0) + halt + wsc;
-  return t.isGSTInvoice && t.invoiceTotal ? t.invoiceTotal : base;
+  return t.isGSTInvoice && t.invoiceTotal ? t.invoiceTotal + wsc : base;
 }
 
 /** Amount owed to vendor for one trip. */

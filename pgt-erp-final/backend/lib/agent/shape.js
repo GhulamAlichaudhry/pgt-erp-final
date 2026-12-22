@@ -60,7 +60,8 @@ export function fifoOpen({ openingBalance = 0, invoices = [], paymentsTotal = 0 
     if ((inv.amount || 0) > 0) items.push(inv);
   }
   items.sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')) || String(a.ref).localeCompare(String(b.ref)));
-  let credit = Math.max(0, paymentsTotal);
+  // A negative opening balance is money already held for the party, so it settles bills first.
+  let credit = Math.max(0, paymentsTotal - Math.min(0, openingBalance));
   const open = [];
   for (const item of items) {
     const amount = item.amount;
@@ -198,15 +199,20 @@ export function summarizeTrips(trips = []) {
   let profit = 0;
   let munshiyana = 0;
   let localShift = 0;
+  let expectedProfit = 0;
+  let completedCount = 0;
   let lowMargin = 0;
   for (const t of trips) {
     byStatus[t.status] = (byStatus[t.status] || 0) + 1;
+    if (['Booked', 'In Transit', 'Delivered'].includes(t.status) && isLowMarginTrip(t)) lowMargin += 1;
+    // Same rule as the app: revenue and profit count completed trips only.
+    if (!BILLED_STATUSES.includes(t.status)) { expectedProfit += t.profit || 0; continue; }
+    completedCount += 1;
     revenue += t.cFreight || 0;
     vendorCost += t.vFreight || 0;
     profit += t.profit || 0;
     munshiyana += t.munshiyana || 0;
     localShift += t.localShift || 0;
-    if (['Booked', 'In Transit', 'Delivered'].includes(t.status) && isLowMarginTrip(t)) lowMargin += 1;
   }
   return {
     tripCount: trips.length,
@@ -216,6 +222,8 @@ export function summarizeTrips(trips = []) {
     munshiyana,
     localShift,
     netProfit: profit,
+    expectedProfit,
+    completedCount,
     lowMargin,
     byStatus,
   };
@@ -230,7 +238,8 @@ export function pnlFromTrips(trips, period) {
     munshiyana: s.munshiyana,
     localShift: s.localShift,
     netProfit: s.netProfit,
-    tripCount: s.tripCount,
+    expectedProfit: s.expectedProfit,
+    tripCount: s.completedCount,
   };
 }
 

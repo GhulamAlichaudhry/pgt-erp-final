@@ -3,7 +3,10 @@ import { prisma } from '../server.js';
 import { authenticate, financialReportsOnly, requireAnyRole } from '../middleware/auth.js';
 import { aiConfig, completeChat } from '../lib/agent/llm.js';
 import { runAgentChat } from '../lib/agent/chat.js';
-import { todayIn } from '../lib/agent/dates.js';
+import { cleanDate, todayIn } from '../lib/agent/dates.js';
+import { isRomanUrdu, normalize, parseIntent, PRESETS, presetRange } from '../lib/agent/intent.js';
+import { roleSatisfies } from '../lib/agent/permissions.js';
+import { allowedTopics, partyReport, periodLabel, quickReport, sentence, TOPICS } from '../lib/agent/quick.js';
 import { logAgentQuery } from '../lib/agent/log.js';
 import { limitFromEnv, rateLimitHit } from '../lib/agent/rateLimit.js';
 import { composeBriefing, saveBriefing } from '../lib/agent/schedule.js';
@@ -29,22 +32,92 @@ function presentBriefing(row) {
 
 router.get('/status', (req, res) => {
   const cfg = aiConfig();
-  return res.json({ enabled: cfg.enabled, model: cfg.enabled ? cfg.model : null });
+  // One-tap reports need no AI key, so Ask PGT is always available. `ai` covers free-form questions.
+  return res.json({ enabled: true, ai: cfg.enabled, model: cfg.enabled ? cfg.model : null, topics: allowedTopics(req.user.role) });
 });
+
+const QUICK_LIMIT = 600;
+const pickLang = value => (value === 'ur' ? 'ur' : 'en');
+
+function quickAnswer(report, { lang, preset }) {
+  return { answer: sentence(report, { lang, preset }), report: report.ok ? { ...report, preset, period: periodLabel({ preset, from: report.from, to: report.to }, lang) } : null, lang, denied: report.error === 'forbidden' };
+}
+
+// One tap: a report for a period. Read-only, no AI model involved.
+router.post('/quick', async (req, res, next) => {
+  try {
+    const hit = rateLimitHit(`quick:${req.user.id}`, { limit: QUICK_LIMIT, windowMs: 60 * 60 * 1000 });
+    if (!hit.ok) return res.status(429).json({ error: 'Too many requests. Try again in a few minutes.' });
+    const b = req.body || {};
+    const today = todayIn();
+    const topic = String(b.topic || 'overview');
+    if (!Object.hasOwn(TOPICS, topic)) return res.status(400).json({ error: 'Unknown report' });
+    let range;
+    if (b.from || b.to) {
+      const from = cleanDate(b.from); const to = cleanDate(b.to) || today;
+      if (!from || from > to) return res.status(400).json({ error: 'Choose a start date that is before the end date' });
+      range = { preset: 'custom', from, to };
+    } else {
+      range = presetRange(PRESETS.includes(b.preset) ? b.preset : 'today', today);
+    }
+    const lang = pickLang(b.lang);
+    const report = await quickReport(prisma, { topic, ...range, role: req.user.role, today });
+    if (report.error === 'forbidden') return res.status(403).json({ error: sentence(report, { lang }) });
+    return res.json({ data: quickAnswer(report, { lang, preset: range.preset }) });
+  } catch (err) { return next(err); }
+});
+
+/** A client or vendor whose name is written in the question. */
+async function namedParty(question) {
+  const q = ` ${normalize(question)} `;
+  if (!/[a-z]{3}/.test(q)) return null;
+  const [clients, vendors] = await Promise.all([
+    prisma.client.findMany({ where: { isActive: true }, select: { name: true } }),
+    prisma.vendor.findMany({ where: { isActive: true }, select: { name: true } }),
+  ]);
+  const short = name => normalize(name.split(',')[0]);
+  return [...clients, ...vendors].map(p => p.name)
+    .filter(name => short(name).length >= 4 && q.includes(` ${short(name)} `))
+    .sort((a, b) => b.length - a.length)[0] || null;
+}
+
+const HELP = {
+  en: 'I did not understand that. Ask about trips, expenses, money received, money paid, profit, receivables, payables, fleet or staff, with a period such as today, 7 days or this month.',
+  ur: 'میں یہ سوال نہیں سمجھ سکا۔ ٹرپس، خرچ، وصولی، ادائیگی، منافع، بقایا، گاڑیوں یا عملے کے بارے میں پوچھیں، اور ساتھ مدت بتائیں، جیسے آج، سات دن یا اس مہینے۔',
+};
 
 router.post('/chat', async (req, res, next) => {
   const message = String(req.body?.message || '').trim();
   if (!message) return res.status(400).json({ error: 'Message is required' });
   if (message.length > 2000) return res.status(400).json({ error: 'Message is too long' });
   const cfg = aiConfig();
-  if (!cfg.enabled) return res.status(503).json({ error: 'Ask PGT is turned off.', code: 'ai_disabled' });
+  const today = todayIn();
+  const intent = parseIntent(message, { today, fallback: presetRange(PRESETS.includes(req.body?.preset) ? req.body.preset : 'today', today) });
+  // Answer in the language of the question. Roman Urdu follows the language chosen on screen.
+  const lang = intent.lang || (isRomanUrdu(message) ? pickLang(req.body?.lang) : 'en');
+  const useModel = cfg.enabled && (!intent.topic || intent.complex);
+  if (!useModel) {
+    try {
+      const hit = rateLimitHit(`quick:${req.user.id}`, { limit: QUICK_LIMIT, windowMs: 60 * 60 * 1000 });
+      if (!hit.ok) return res.status(429).json({ error: 'Too many requests. Try again in a few minutes.' });
+      const name = roleSatisfies(req.user.role, 'financial') ? await namedParty(message) : null;
+      let result;
+      if (name) result = quickAnswer(await partyReport(prisma, { name, role: req.user.role, today }), { lang });
+      else if (intent.topic) result = quickAnswer(await quickReport(prisma, { ...intent, role: req.user.role, today }), { lang, preset: intent.preset });
+      else result = { answer: HELP[lang], report: null, lang, denied: false };
+      await logAgentQuery(prisma, {
+        userId: req.user.id, source: 'chat', question: message, tools: name ? ['party'] : intent.topic ? [`quick:${intent.topic}`] : [],
+        answerSummary: result.answer, denied: result.denied, ip: req.ip,
+      });
+      return res.json({ data: result });
+    } catch (err) { return next(err); }
+  }
   const limit = limitFromEnv(process.env, 'AI_RATE_LIMIT_PER_HOUR', 30);
   const hit = rateLimitHit(`user:${req.user.id}`, { limit, windowMs: 60 * 60 * 1000 });
   if (!hit.ok) {
     return res.status(429).json({ error: 'Ask PGT rate limit reached. Try again later.', retryAfterMs: hit.retryAfterMs });
   }
   try {
-    const today = todayIn();
     const result = await runAgentChat({
       question: message,
       history: req.body?.history,
@@ -62,7 +135,7 @@ router.post('/chat', async (req, res, next) => {
       denied: result.denied,
       ip: req.ip,
     });
-    return res.json({ data: result });
+    return res.json({ data: { ...result, lang } });
   } catch (err) {
     await logAgentQuery(prisma, {
       userId: req.user.id,

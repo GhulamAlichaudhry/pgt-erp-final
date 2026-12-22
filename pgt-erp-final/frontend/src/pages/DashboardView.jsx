@@ -1,0 +1,385 @@
+// Dashboard layout only. Every figure arrives as a prop, already calculated in
+// App.jsx (Dashboard). Do not add profit, margin or balance formulas here.
+import { useEffect, useId, useRef, useState } from 'react';
+import NavIcon from '../lib/NavIcon.jsx';
+
+const DASH_CSS = `
+.dv{--p:#fff;--ln:#E4E9F1;--ink:#0F1B33;--t2:#5B6982;--soft:#F1F4F9;--link:#1D4ED8;--ok:#0B7A5B;--bad:#C8323C;
+  max-width:1360px;margin:0 auto;font-variant-numeric:tabular-nums;color:var(--ink)}
+html[data-dash=dark] .dv{--p:#121D33;--ln:#22304C;--ink:#EEF2FA;--t2:#9AA9C4;--soft:#1A2741;--link:#8FB4FF;--ok:#3DDBA8;--bad:#FF8189}
+html[data-dash=dark] body,html[data-dash=dark] .mn{background:#0A1222}
+html[data-dash=dark] .topbar{background:#0F192D;border-color:#22304C}
+html[data-dash=dark] .tb-title{color:#EEF2FA}
+html[data-dash=dark] .tb-sub{color:#9AA9C4}
+html[data-dash=dark] .topbar>div:last-child>div{background:#1A2741!important;border-color:#22304C!important;color:#C6D0E3!important}
+.dv button{font-family:inherit;color:inherit;background:none;border:none;text-align:left}
+.dv button:not(:disabled){cursor:pointer}
+.dv button:focus-visible,.dv select:focus-visible,.dv input:focus-visible{outline:2px solid #FFB020;outline-offset:2px}
+
+.dv-hero{position:relative;overflow:hidden;border-radius:22px;color:#fff;margin-bottom:16px;
+  background:radial-gradient(90% 130% at 100% 0%,#23457F 0%,transparent 60%),#0D1A33;box-shadow:0 18px 40px -18px #0D1A3399}
+html[data-dash=dark] .dv-hero{box-shadow:inset 0 0 0 1px #2A3C60}
+.dv-top{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:18px 24px 0}
+.dv-act{display:flex;flex-wrap:wrap;gap:6px}
+.dv .dv-act button{display:flex;align-items:center;gap:7px;height:36px;padding:0 13px;border-radius:10px;font-size:13px;font-weight:600;color:#D5DEEF;transition:background .15s}
+.dv .dv-act button:hover{background:#ffffff17}
+.dv .dv-act button.go{background:#FFB020;color:#1B1300}
+.dv .dv-act button.go:hover{background:#FFC24D}
+.dv-flt{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-left:auto}
+.dv-in{height:36px;padding:0 10px;border-radius:10px;border:1px solid #ffffff24;font-size:12.5px;background:#ffffff12;color:#fff;color-scheme:dark}
+.dv-in option{background:#0D1A33;color:#fff}
+.dv-dates{display:flex;align-items:center;gap:6px;font-size:12px;color:#A9B8D3}
+.dv .dv-clear{height:36px;padding:0 8px;color:#FFC24D;font-size:12.5px;font-weight:600}
+.dv .dv-mode{width:36px;height:36px;border-radius:10px;border:1px solid #ffffff24;display:grid;place-items:center;color:#fff}
+.dv .dv-mode:hover{background:#ffffff17}
+.dv-hb{display:grid;grid-template-columns:minmax(270px,34%) minmax(0,1fr);gap:12px 28px;padding:26px 24px 20px;align-items:center}
+.dv-lab{font-size:14px;color:#B9C6DE}
+.dv .dv-big{display:block;font-family:'Sora',sans-serif;line-height:1.08;font-weight:700;letter-spacing:-1.6px;margin:8px 0 14px;white-space:nowrap}
+.dv-chips{display:flex;flex-wrap:wrap;gap:8px}
+.dv-chip{padding:6px 12px;border-radius:99px;background:#ffffff14;font-size:13px;font-weight:600}
+.dv-chip.g{background:#2FD6A02B;color:#6FF0C6}
+.dv-chip.b{background:#FF6B7430;color:#FFB1B6}
+.dv-duo{display:grid;grid-template-columns:repeat(2,max-content);gap:14px 28px;margin-top:24px}
+.dv-note{margin-top:12px;font-size:12.5px;color:#FFD489;max-width:340px}
+.dv-duo span{display:block;font-size:12.5px;color:#A9B8D3;margin-bottom:3px}
+.dv-duo b{font-family:'Sora',sans-serif;font-size:16px;font-weight:600}
+.dv-key{display:flex;gap:16px;justify-content:flex-end;font-size:12.5px;color:#C6D2E8;margin-bottom:4px}
+.dv-key span{display:flex;align-items:center;gap:7px}
+.dv-key i{width:9px;height:9px;border-radius:50%}
+.dv-plot{position:relative;touch-action:pan-y}
+.dv-tip{position:absolute;top:0;pointer-events:none;background:#fff;color:#0F1B33;border-radius:12px;padding:10px 13px;font-size:12.5px;min-width:158px;box-shadow:0 10px 30px #0006}
+.dv-tip strong{display:block;margin-bottom:5px;font-size:13px}
+.dv-tip div{display:flex;justify-content:space-between;gap:16px;line-height:1.65}
+.dv-draw{stroke-dasharray:1;stroke-dashoffset:0;animation:dvdraw 1s ease-out}
+@keyframes dvdraw{from{stroke-dashoffset:1}}
+.dv-mos{display:grid;grid-template-columns:repeat(var(--n,3),1fr);border-top:1px solid #ffffff1a;background:#0000001f}
+.dv-mo{padding:13px 24px;font-size:12.5px;color:#A9B8D3;display:flex;flex-wrap:wrap;gap:3px 14px}
+.dv-mo+.dv-mo{border-left:1px solid #ffffff1a}
+.dv-mo strong{color:#fff;font-weight:600;min-width:64px}
+.dv-mo b{color:#fff;font-weight:600}
+
+.dv-c{background:var(--p);border:1px solid var(--ln);border-radius:20px;padding:20px 22px;min-width:0}
+.dv-ch{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:14px}
+.dv-ch h2{font-family:'Sora',sans-serif;font-size:15px;font-weight:700;letter-spacing:-.2px}
+.dv-ch span{font-size:12.5px;color:var(--t2)}
+.dv .dv-all{color:var(--link);font-size:12.5px;font-weight:600}
+.dv .dv-all:hover{text-decoration:underline}
+
+.dv-road{margin-bottom:16px}
+.dv-stops{position:relative;display:grid;grid-template-columns:repeat(5,1fr)}
+.dv-lane{position:absolute;left:10%;right:10%;top:20px;height:16px;border-radius:9px;background:#25324B}
+.dv-lane::after{content:"";position:absolute;left:8px;right:8px;top:7px;height:2px;background:repeating-linear-gradient(90deg,#FFB020 0 14px,transparent 14px 28px);background-size:28px 2px;animation:dvroad 1.6s linear infinite}
+@keyframes dvroad{to{background-position:28px 0}}
+.dv-stop{position:relative;text-align:center}
+.dv-node{width:56px;height:56px;margin:0 auto 10px;border-radius:50%;display:grid;place-items:center;font-family:'Sora',sans-serif;font-size:19px;font-weight:700;color:#fff;border:4px solid var(--p);box-sizing:border-box}
+.dv-stop b{display:block;font-size:13.5px;font-weight:600}
+.dv-stop small{font-size:12.5px;color:var(--t2)}
+
+.dv-grid{display:grid;grid-template-columns:1.02fr .92fr 1.1fr 1.2fr;gap:16px;margin-bottom:16px}
+.dv-cash{display:grid;gap:16px}
+.dv .dv-money{display:flex;flex-direction:column;justify-content:center;border-radius:20px;padding:18px 20px;color:#fff;transition:transform .18s;width:100%}
+.dv .dv-money:not(:disabled):hover{transform:translateY(-3px)}
+.dv .dv-money.in{background:linear-gradient(140deg,#0B7F63,#075A4B)}
+.dv .dv-money.out{background:linear-gradient(140deg,#C2414B,#8E2440)}
+.dv-money .l{display:flex;justify-content:space-between;align-items:center;font-size:13.5px;font-weight:500}
+.dv-money .v{font-family:'Sora',sans-serif;font-size:21px;font-weight:700;letter-spacing:-.6px;margin:10px 0 4px;overflow-wrap:anywhere}
+.dv-money .s{font-size:12.5px;color:#ffffffd9}
+.dv-ring{position:relative;width:142px;height:142px;margin:2px auto 16px}
+.dv-ring div{position:absolute;inset:0;display:grid;place-content:center;text-align:center;font-size:12.5px;color:var(--t2)}
+.dv-ring b{font-family:'Sora',sans-serif;font-size:27px;line-height:1.1;color:var(--ink);letter-spacing:-.8px}
+.dv-rw{display:flex;align-items:center;gap:9px;font-size:13px;padding:4px 0}
+.dv-rw i{width:9px;height:9px;border-radius:3px}
+.dv-rw span{flex:1}
+.dv-cl{display:flex;align-items:center;gap:11px;padding:7px 0;font-size:13.5px}
+.dv-av{width:34px;height:34px;border-radius:11px;display:grid;place-items:center;font-size:12px;font-weight:700;color:#fff;flex-shrink:0}
+.dv-cl .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dv .dv-al{display:flex;align-items:center;gap:11px;width:100%;padding:7px 8px;margin:0 -8px;border-radius:12px;font-size:13px;line-height:1.35;box-sizing:content-box}
+.dv .dv-al:not(:disabled):hover{background:var(--soft)}
+.dv-ic{width:34px;height:34px;border-radius:11px;display:grid;place-items:center;flex-shrink:0}
+.dv-mut{font-size:13px;color:var(--t2)}
+
+.dv-tr{padding:20px 0 6px;overflow:hidden}
+.dv-tr .dv-ch{padding:0 22px;margin-bottom:8px}
+.dv table thead tr{background:none}
+.dv table th{font-size:12px;font-weight:500;text-transform:none;letter-spacing:0;color:var(--t2);border-color:var(--ln);padding:9px 14px}
+.dv table td{border-color:var(--ln);padding:11px 14px;font-size:13.5px}
+.dv table tbody tr:hover{background:var(--soft)}
+.dv table th:first-child,.dv table td:first-child{padding-left:22px}
+.dv-who{display:flex;align-items:center;gap:10px}
+.dv-who .dv-av{width:28px;height:28px;border-radius:9px;font-size:10.5px}
+.dv .r{text-align:right}
+
+@media(max-width:1240px){
+  .dv-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .dv-flt{margin-left:0}
+}
+@media(max-width:900px){.dv-hb{grid-template-columns:minmax(0,1fr)}.dv .dv-big{font-size:clamp(26px,8vw,46px)!important}.dv-key{justify-content:flex-start}}
+@media(max-width:640px){
+  .dv-top{padding:14px 14px 0}.dv-hb{padding:20px 16px 14px}
+  .dv-act{flex-wrap:nowrap;overflow-x:auto;width:100%;scrollbar-width:none}
+  .dv .dv-act button{flex-shrink:0}
+  .dv-flt{width:100%}.dv-in{flex:1;min-width:0}.dv-dates{order:5;width:100%}
+  .dv-mos{grid-template-columns:1fr}.dv-mo{padding:10px 16px}.dv-mo+.dv-mo{border-left:none;border-top:1px solid #ffffff1a}
+  .dv-c{padding:18px 16px}.dv-tr{padding:18px 0 4px}
+  .dv-node{width:46px;height:46px;font-size:16px;border-width:3px}
+  .dv-lane{top:16px;height:14px}.dv-lane::after{top:6px}
+  .dv-stop b{font-size:12px}
+  .dv-grid{grid-template-columns:minmax(0,1fr)}
+  .dv-cash{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .dv .dv-money{padding:14px}.dv-money .v{font-size:16px}
+}
+@media(prefers-reduced-motion:reduce){.dv-draw,.dv-lane::after{animation:none}.dv .dv-money{transition:none}}
+`;
+
+const SERIES = [
+  { k: 'rev', l: 'Revenue', c: '#FFB020' },
+  { k: 'cost', l: 'Cost', c: '#8FA6CF' },
+  { k: 'prof', l: 'Profit', c: '#3DE0AC' },
+];
+const AVATAR = ['#2456B8', '#0B7F63', '#A34A0C', '#7A3FB0', '#B0325A', '#0F6B80'];
+const STOP = { Booked: '#2F6BE0', 'In Transit': '#B45309', Delivered: '#0E8A5F', Invoiced: '#7C4DD6', Paid: '#0B5E57' };
+const TONE = { err: ['#E5484D', '#E5484D1F'], warn: ['#C77700', '#F5A5232B'], info: ['#3B7BEA', '#3B7BEA1F'] };
+
+const hue = name => AVATAR[[...name].reduce((s, c) => s + c.charCodeAt(0), 0) % AVATAR.length];
+const initials = name => name.split(',')[0].split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join('');
+const Avatar = ({ name }) => <span className="dv-av" style={{ background: hue(name) }} aria-hidden="true">{initials(name)}</span>;
+
+function useDark() {
+  const [dark, setDark] = useState(() => { try { return localStorage.getItem('pgt_dash') === 'dark'; } catch { return false; } });
+  useEffect(() => {
+    const el = document.documentElement;
+    if (dark) el.dataset.dash = 'dark'; else delete el.dataset.dash;
+    try { localStorage.setItem('pgt_dash', dark ? 'dark' : 'light'); } catch { /* private mode */ }
+    return () => { delete el.dataset.dash; };
+  }, [dark]);
+  return [dark, setDark];
+}
+
+function TrendChart({ data, fmt }) {
+  const box = useRef(null);
+  const gid = useId().replace(/:/g, '');
+  const [w, setW] = useState(600);
+  const [at, setAt] = useState(null);
+  useEffect(() => {
+    if (!box.current || typeof ResizeObserver === 'undefined') return undefined;
+    const ro = new ResizeObserver(([e]) => setW(Math.max(240, e.contentRect.width)));
+    ro.observe(box.current);
+    return () => ro.disconnect();
+  }, []);
+  const H = 232, L = 44, R = 20, T = 14, B = 28;
+  const vals = data.flatMap(d => SERIES.map(s => Number(d[s.k]) || 0));
+  const lo = Math.min(0, ...vals), hi = Math.max(1, ...vals);
+  const rough = (hi - lo) / 3;
+  const mag = 10 ** Math.floor(Math.log10(rough));
+  const step = [1, 2, 2.5, 5, 10].map(m => m * mag).find(v => v >= rough) || 10 * mag;
+  const y0 = Math.floor(lo / step) * step, y1 = Math.ceil(hi / step) * step;
+  const ticks = Array.from({ length: Math.round((y1 - y0) / step) + 1 }, (_, i) => y0 + i * step);
+  const x = i => L + 12 + (data.length > 1 ? i / (data.length - 1) : 0.5) * (w - L - R - 12);
+  const y = v => T + (1 - (v - y0) / (y1 - y0)) * (H - T - B);
+  const tick = v => (Math.abs(v) >= 1e6 ? `${+(v / 1e6).toFixed(2)}M` : Math.abs(v) >= 1e3 ? `${+(v / 1e3).toFixed(1)}K` : String(+v.toFixed(2)));
+  const line = k => data.map((d, i) => {
+    const Y = y(d[k] || 0);
+    if (!i) return `M${x(0)} ${Y}`;
+    const m = (x(i - 1) + x(i)) / 2;
+    return `C${m} ${y(data[i - 1][k] || 0)} ${m} ${Y} ${x(i)} ${Y}`;
+  }).join(' ');
+  const area = k => `${line(k)} L${x(data.length - 1)} ${y(0)} L${x(0)} ${y(0)}Z`;
+  const pick = e => {
+    const px = e.clientX - box.current.getBoundingClientRect().left;
+    let best = 0;
+    data.forEach((_, i) => { if (Math.abs(x(i) - px) < Math.abs(x(best) - px)) best = i; });
+    setAt(best);
+  };
+  const cur = at != null ? data[at] : null;
+  return (
+    <div className="dv-plot" ref={box} onPointerMove={pick} onPointerDown={pick} onPointerLeave={() => setAt(null)}>
+      <svg width={w} height={H} style={{ display: 'block', maxWidth: '100%' }} role="img"
+        aria-label={'Revenue, cost and profit by month: ' + data.map(d => `${d.m} ${d.yr} revenue ${fmt(d.rev)}, cost ${fmt(d.cost)}, profit ${fmt(d.prof)}`).join('; ')}>
+        <defs>{['rev', 'prof'].map(k => (
+          <linearGradient key={k} id={gid + k} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stopColor={SERIES.find(s => s.k === k).c} stopOpacity={k === 'rev' ? 0.3 : 0.42} />
+            <stop offset="1" stopColor={SERIES.find(s => s.k === k).c} stopOpacity="0" />
+          </linearGradient>
+        ))}</defs>
+        {ticks.map(v => (
+          <g key={v}>
+            <line x1={L} x2={w - R} y1={y(v)} y2={y(v)} stroke="#fff" strokeOpacity={v === 0 ? 0.28 : 0.09} />
+            <text x={L - 8} y={y(v) + 4} textAnchor="end" fontSize="11.5" fill="#A9B8D3">{tick(v)}</text>
+          </g>
+        ))}
+        <path d={area('rev')} fill={`url(#${gid}rev)`} />
+        <path d={area('prof')} fill={`url(#${gid}prof)`} />
+        <path d={line('cost')} fill="none" stroke="#8FA6CF" strokeWidth="2" strokeDasharray="2 6" strokeLinecap="round" />
+        <path className="dv-draw" pathLength="1" d={line('rev')} fill="none" stroke="#FFB020" strokeWidth="3" />
+        <path className="dv-draw" pathLength="1" d={line('prof')} fill="none" stroke="#3DE0AC" strokeWidth="3" />
+        {cur && <line x1={x(at)} x2={x(at)} y1={T} y2={H - B} stroke="#fff" strokeOpacity=".45" />}
+        {SERIES.map(s => data.map((d, i) => (i === (at ?? data.length - 1)
+          ? <circle key={s.k + d.key} cx={x(i)} cy={y(d[s.k] || 0)} r="5" fill={s.c} stroke="#0D1A33" strokeWidth="2.5" /> : null)))}
+        {data.map((d, i) => <text key={d.key} x={x(i)} y={H - 6} textAnchor={data.length > 1 && i === data.length - 1 ? 'end' : 'middle'} dx={data.length > 1 && i === data.length - 1 ? 14 : 0} fontSize="12.5" fill={i === at ? '#fff' : '#A9B8D3'}>{d.m}</text>)}
+      </svg>
+      {cur && (
+        <div className="dv-tip" style={x(at) > w / 2 ? { right: w - x(at) + 14 } : { left: x(at) + 14 }}>
+          <strong>{cur.m} {cur.yr}</strong>
+          {SERIES.map(s => <div key={s.k}><span>{s.l}</span><b>{fmt(cur[s.k])}</b></div>)}
+          <div><span>All expenses</span><b>{fmt(cur.exp)}</b></div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function FleetRing({ rows, pct }) {
+  const total = rows.reduce((s, r) => s + r.n, 0);
+  const r = 58, len = 2 * Math.PI * r;
+  let used = 0;
+  return (
+    <div className="dv-ring">
+      <svg viewBox="0 0 142 142" aria-hidden="true">
+        <circle cx="71" cy="71" r={r} fill="none" stroke="var(--soft)" strokeWidth="14" />
+        {total > 0 && rows.filter(x => x.n > 0).map(x => {
+          const part = x.n / total * len, off = used;
+          used += part;
+          return <circle key={x.l} cx="71" cy="71" r={r} fill="none" stroke={x.c} strokeWidth="14" transform="rotate(-90 71 71)"
+            strokeDasharray={`${Math.max(part - 3, 1)} ${len}`} strokeDashoffset={-off} />;
+        })}
+      </svg>
+      <div><b>{pct}%</b>on trip</div>
+    </div>
+  );
+}
+
+export default function DashboardView({
+  filter, kpis, chartMonths, monthData, statuses, tripTotal, periodLbl, rev, avgTrip, expected, billedCount,
+  fleetRows, onTripPct, topClients, alerts, quick, recentTrips, StatusBadge, can, go, pkr, fmtAmt,
+}) {
+  const [dark, setDark] = useDark();
+  const { profit, receivable, payable, fleet } = kpis;
+  // Zero counts and all-clear lines are hidden so only real items show.
+  const activeAlerts = alerts.filter(a => a.t !== 'ok' && !/^0 /.test(a.m));
+  const open = pg => (pg && can(pg) ? () => go(pg) : undefined);
+  const All = ({ pg }) => (can(pg) ? <button type="button" className="dv-all" onClick={() => go(pg)}>View all</button> : null);
+  return (
+    <div className="dv">
+      <style>{DASH_CSS}</style>
+
+      <section className="dv-hero">
+        <div className="dv-top">
+          <div className="dv-act">
+            {quick.map((q, i) => <button type="button" key={q.l} className={i === 0 ? 'go' : ''} onClick={() => go(q.pg)}><NavIcon id={q.pg} />{q.l}</button>)}
+          </div>
+          <div className="dv-flt">
+            {filter.active && <button type="button" className="dv-clear" onClick={filter.clear}>Clear</button>}
+            <select className="dv-in" aria-label="Month" value={filter.month} onChange={e => filter.setMonth(e.target.value)}>
+              <option value="">All months</option>
+              {filter.months.map(m => <option key={m.v} value={m.v}>{m.l}</option>)}
+            </select>
+            <select className="dv-in" aria-label="Year" value={filter.year} onChange={e => filter.setYear(e.target.value)}>
+              <option value="">All years</option>
+              {filter.years.map(y => <option key={y} value={y}>{y}</option>)}
+            </select>
+            <div className="dv-dates">
+              <input className="dv-in" type="date" aria-label="From date" value={filter.from} onChange={e => filter.setFrom(e.target.value)} />
+              to
+              <input className="dv-in" type="date" aria-label="To date" value={filter.to} onChange={e => filter.setTo(e.target.value)} />
+            </div>
+            <button type="button" className="dv-mode" onClick={() => setDark(!dark)} aria-label={dark ? 'Switch to light mode' : 'Switch to dark mode'} title={dark ? 'Light mode' : 'Dark mode'}>
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d={dark ? 'M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.4 1.4M17.6 17.6 19 19M19 5l-1.4 1.4M6.4 17.6 5 19' : 'M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5z'} />
+              </svg>
+            </button>
+          </div>
+        </div>
+        <div className="dv-hb">
+          <div>
+            <div className="dv-lab">Company profit, {periodLbl === 'All Time' ? 'all time' : periodLbl}</div>
+            <button type="button" className="dv-big" style={{ fontSize: `clamp(26px, ${(45 / Math.max(profit.value.length, 11)).toFixed(2)}vw, 50px)` }} disabled={!open('trips')} onClick={open('trips')}>{profit.value}</button>
+            <div className="dv-chips">
+              <span className={`dv-chip ${profit.neg ? 'b' : 'g'}`}>{profit.margin}% trip margin</span>
+              <span className="dv-chip">{billedCount} of {filter.count} trips completed</span>
+            </div>
+            {profit.noPayroll && <div className="dv-note">No payroll recorded in this period, so no salaries are subtracted.</div>}
+            <div className="dv-duo">
+              <div><span>Revenue</span><b>{pkr(rev)}</b></div>
+              <div><span>Trip profit</span><b>{profit.trip}</b></div>
+              <div><span>Salaries and office</span><b>− {profit.costs}</b></div>
+              <div><span>Profit per trip</span><b>{avgTrip}</b></div>
+              <div><span>Expected profit</span><b title="From trips that are booked or in transit">{pkr(expected)}</b></div>
+            </div>
+          </div>
+          <div style={{ minWidth: 0 }}>
+            <div className="dv-key">{SERIES.map(s => <span key={s.k}><i style={{ background: s.c }} />{s.l}</span>)}</div>
+            {chartMonths.length ? <TrendChart data={chartMonths} fmt={fmtAmt} /> : <div style={{ padding: '70px 0', textAlign: 'center', color: '#B9C6DE', fontSize: 14 }}>No trips in this period.</div>}
+          </div>
+        </div>
+        <div className="dv-mos" style={{ '--n': Math.max(monthData.length, 1) }}>
+          {monthData.map(d => (
+            <div className="dv-mo" key={d.key}><strong>{d.m} {d.yr}</strong><span>Trip profit <b title={pkr(d.prof)}>{fmtAmt(d.prof)}</b></span><span>All expenses <b title={pkr(d.exp)}>{fmtAmt(d.exp)}</b></span></div>
+          ))}
+        </div>
+      </section>
+
+      <section className="dv-c dv-road">
+        <div className="dv-ch"><h2>Trip journey</h2><span>{tripTotal} trips</span></div>
+        <div className="dv-stops">
+          <div className="dv-lane" aria-hidden="true" />
+          {statuses.map(s => (
+            <div className="dv-stop" key={s.l}><div className="dv-node" style={{ background: STOP[s.l] }}>{s.n}</div><b>{s.l}</b><small>{s.pct}%</small></div>
+          ))}
+        </div>
+      </section>
+
+      <div className="dv-grid">
+        <div className="dv-cash">
+          {[['in', receivable, 'M12 4v14M6 12l6 6 6-6'], ['out', payable, 'M12 20V6M6 12l6-6 6 6']].map(([c, k, d]) => (
+            <button type="button" key={c} className={`dv-money ${c}`} disabled={!open(k.pg)} onClick={open(k.pg)}>
+              <span className="l">{k.label}<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg></span>
+              <span className="v">{k.value}</span><span className="s">{k.sub}</span>
+            </button>
+          ))}
+        </div>
+        <section className="dv-c">
+          <div className="dv-ch"><h2>Fleet</h2><All pg="fleet" /></div>
+          <FleetRing rows={fleetRows} pct={onTripPct} />
+          {fleetRows.map(f => <div className="dv-rw" key={f.l}><i style={{ background: f.c }} /><span>{f.l}</span><b>{f.n}</b></div>)}
+          <div className="dv-mut" style={{ marginTop: 6 }}>{fleet.value} vehicles on the road</div>
+        </section>
+        <section className="dv-c">
+          <div className="dv-ch"><h2>Top clients</h2><All pg="clients" /></div>
+          {topClients.length === 0 && <div className="dv-mut">No client revenue in this period.</div>}
+          {topClients.map(([c, v]) => <div className="dv-cl" key={c}><Avatar name={c} /><span className="n" title={c}>{c.split(',')[0]}</span><b title={pkr(v)}>{(v / 1e6).toFixed(2)}M</b></div>)}
+        </section>
+        <section className="dv-c">
+          <div className="dv-ch"><h2>Needs attention</h2></div>
+          {activeAlerts.length === 0 && <div className="dv-mut">Nothing needs attention right now.</div>}
+          {activeAlerts.map((a, i) => (
+            <button type="button" key={i} className="dv-al" disabled={!open(a.pg)} onClick={open(a.pg)}>
+              <span className="dv-ic" style={{ color: TONE[a.t][0], background: TONE[a.t][1] }}><NavIcon id={a.pg || 'reports'} /></span><span>{a.m}</span>
+            </button>
+          ))}
+        </section>
+      </div>
+
+      <section className="dv-c dv-tr">
+        <div className="dv-ch"><h2>Recent trips</h2><All pg="trips" /></div>
+        <div className="tw">
+          <table>
+            <thead><tr><th>Client</th><th>Vehicle</th><th>Date</th><th>Product</th><th>Route</th><th className="r">Freight</th><th className="r">Profit</th><th>Status</th></tr></thead>
+            <tbody>
+              {recentTrips.map(t => (
+                <tr key={t.id}>
+                  <td><div className="dv-who"><Avatar name={t.client} />{t.client.split(',')[0]}</div></td>
+                  <td style={{ fontWeight: 700 }}>{t.vehicle}</td>
+                  <td className="dv-mut">{t.date}</td><td>{t.product}</td>
+                  <td className="dv-mut" style={{ maxWidth: 180, overflow: 'hidden', textOverflow: 'ellipsis' }} title={t.route}>{t.route}</td>
+                  <td className="r">{pkr(t.cFreight)}</td>
+                  <td className="r" style={{ fontWeight: 700, color: t.profit >= 0 ? 'var(--ok)' : 'var(--bad)' }}>{pkr(t.profit)}</td>
+                  <td><StatusBadge s={t.status} /></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  );
+}

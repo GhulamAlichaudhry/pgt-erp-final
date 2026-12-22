@@ -44,6 +44,7 @@ router.post('/expenses', requireRole('Accounts Manager'), async (req, res, next)
           amt,
           type:    b.type || 'out',
           office:  b.office || 'SWL',
+          bank:    String(b.bank || '').trim().slice(0, 120) || null,
           balance: newBal,
           createdById: req.user.id,
         }
@@ -144,18 +145,6 @@ router.delete('/staff/:id', requireRole('Super Admin'), async (req, res, next) =
   }
 });
 
-// POST /v1/staff/:id/advance
-router.post('/staff/:id/advance', requireRole('Accounts Manager'), async (req, res, next) => {
-  try {
-    const amount = parseInt(req.body.amount) || 0;
-    const staff = await prisma.staff.update({
-      where: { id: req.params.id },
-      data: { advance: { increment: amount } }
-    });
-    return res.json({ data: staff });
-  } catch (e) { next(e); }
-});
-
 // ── PAYROLL ────────────────────────────────────────────────────
 
 // GET /v1/payroll/history
@@ -209,6 +198,11 @@ router.post('/payroll/process', requireRole('Super Admin'), async (req, res, nex
     const net = lines.reduce((s, l) => s + l.net, 0);
 
     const run = await prisma.$transaction(async (tx) => {
+      // One run per month. The lock makes a second click wait, then see the first run.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(724001)`;
+      const existing = await tx.payrollRun.findFirst({ where: { month } });
+      if (existing) return { alreadyProcessed: existing };
+
       const created = await tx.payrollRun.create({
         data: {
           month, date, gross, advances, net, paid: net, status: 'Paid',
@@ -264,6 +258,10 @@ router.post('/payroll/process', requireRole('Super Admin'), async (req, res, nex
       return created;
     });
 
+    if (run.alreadyProcessed) {
+      return res.status(409).json({ error: `Payroll for ${month} was already processed on ${run.alreadyProcessed.date}` });
+    }
+
     await writeAudit(prisma, {
       table: 'payroll_runs', recordId: run.id, action: 'process',
       newValues: { month, gross, advances, otherTot, net, staffCount: lines.length },
@@ -288,14 +286,27 @@ router.get('/payroll/:id/lines', requireRole('Accounts Manager'), async (req, re
 // ── USERS (settings) ─────────────────────────────────────────
 import bcrypt from 'bcryptjs';
 
-// GET /v1/users — only return active users
+/** Only a Super Admin may create, change or remove a Super Admin account. */
+async function assertMayManage(req, targetId, newRole) {
+  if (req.user.role === 'Super Admin') return;
+  const target = targetId ? await prisma.user.findUnique({ where: { id: targetId } }) : null;
+  if (newRole === 'Super Admin' || target?.role === 'Super Admin') {
+    const err = new Error('Only a Super Admin can manage Super Admin accounts');
+    err.status = 403;
+    throw err;
+  }
+}
+// The settings screen reads `active`; without it every user looked inactive and could not be disabled.
+const publicUser = ({ passwordHash, ...u }) => ({ ...u, active: u.isActive });
+const cleanEmail = e => String(e || '').trim().toLowerCase(); // sign-in looks up the lower-case address
+
+// GET /v1/users — disabled users are listed too, so they can be enabled again
 router.get('/users', requireRole('Super Admin'), async (req, res, next) => {
   try {
     const users = await prisma.user.findMany({
-      where: { isActive: true },
-      orderBy: { name: 'asc' }
+      orderBy: [{ isActive: 'desc' }, { name: 'asc' }]
     });
-    return res.json({ data: users.map(({ passwordHash, ...u }) => u) });
+    return res.json({ data: users.map(publicUser) });
   } catch (e) { next(e); }
 });
 
@@ -306,16 +317,17 @@ router.post('/users', requireRole('Super Admin'), async (req, res, next) => {
     if (!b.password || String(b.password).length < 8) {
       return res.status(400).json({ error: 'Password must be at least 8 characters' });
     }
+    await assertMayManage(req, null, b.role);
     const hash = await bcrypt.hash(b.password, 12);
     const initials = b.name.split(' ').map(w=>w[0]).join('').slice(0,2).toUpperCase();
     const user = await prisma.user.create({
       data: {
-        name: b.name, email: b.email, passwordHash: hash,
+        name: b.name, email: cleanEmail(b.email), passwordHash: hash,
         role: b.role || 'Operations', branch: b.branch || 'SWL',
         phone: b.phone || null, initials,
       }
     });
-    const { passwordHash, ...safe } = user;
+    const safe = publicUser(user);
     return res.status(201).json({ data: safe });
   } catch (e) { next(e); }
 });
@@ -324,17 +336,25 @@ router.post('/users', requireRole('Super Admin'), async (req, res, next) => {
 router.put('/users/:id', requireRole('Super Admin'), async (req, res, next) => {
   try {
     const b = req.body;
+    await assertMayManage(req, req.params.id, b.role);
+    if (b.password && String(b.password).length < 8) return res.status(400).json({ error: 'Password must be at least 8 characters' });
+    if (req.params.id === req.user.id && (b.active === false || b.role !== req.user.role)) {
+      return res.status(400).json({ error: 'You cannot disable your own account or change your own role' });
+    }
     const initials = b.name.split(' ').map(w=>w[0]).join('').slice(0,2).toUpperCase();
-    const data = { name:b.name, email:b.email, role:b.role, branch:b.branch, phone:b.phone||null, initials, isActive:b.active!==false };
+    const data = { name:b.name, email:cleanEmail(b.email), role:b.role, branch:b.branch, phone:b.phone||null, initials, isActive:b.active!==false };
     if (b.password) data.passwordHash = await bcrypt.hash(b.password, 12);
     const user = await prisma.user.update({ where:{id:req.params.id}, data });
-    const { passwordHash, ...safe } = user;
+    const safe = publicUser(user);
     return res.json({ data: safe });
   } catch (e) { next(e); }
 });
 
 // DELETE /v1/users/:id — hard delete so user never reappears on reload
 router.delete('/users/:id', requireRole('Super Admin'), async (req, res, next) => {
+  try {
+    await assertMayManage(req, req.params.id);
+  } catch (e) { return next(e); }
   try {
     if (req.params.id === req.user.id)
       return res.status(400).json({ error: 'Cannot delete yourself' });

@@ -33,7 +33,7 @@ router.get('/banks', async (req, res, next) => {
 });
 
 // POST /v1/payments — record a new payment + ledger entry + sync stored balance
-router.post('/', requireRole('Operations'), async (req, res, next) => {
+router.post('/', requireRole('Accounts Manager'), async (req, res, next) => {
   try {
     const b = req.body;
     const amount = parseInt(b.amount);
@@ -41,8 +41,10 @@ router.post('/', requireRole('Operations'), async (req, res, next) => {
     if (!b.partyType || !['client', 'vendor'].includes(b.partyType)) {
       return res.status(400).json({ error: 'partyType must be client or vendor' });
     }
-    const clientId = b.clientId ? parseInt(b.clientId) : null;
-    const vendorId = b.vendorId ? parseInt(b.vendorId) : null;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(b.date || ''))) return res.status(400).json({ error: 'date is required' });
+    // Only the party named by partyType, so one payment can never count for both sides.
+    const clientId = b.partyType === 'client' && b.clientId ? parseInt(b.clientId) : null;
+    const vendorId = b.partyType === 'vendor' && b.vendorId ? parseInt(b.vendorId) : null;
     if (b.partyType === 'client' && !clientId) return res.status(400).json({ error: 'clientId required' });
     if (b.partyType === 'vendor' && !vendorId) return res.status(400).json({ error: 'vendorId required' });
 

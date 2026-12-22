@@ -7,6 +7,7 @@ import { findTripAnomalies } from '../lib/insights.js';
 import { syncClientBalance, syncVendorBalance } from '../lib/syncBalances.js';
 import { writeAudit } from '../lib/audit.js';
 import { pageParams } from '../lib/page.js';
+import { computeGstInvoice } from '../lib/tax.js';
 
 const router = Router();
 router.use(authenticate);
@@ -14,14 +15,39 @@ router.use(authenticate);
 const INCLUDE = { client: true, vendor: true, vehicle: true };
 const ON_TRIP_STATUSES = ['Booked', 'In Transit'];
 
-async function syncFleetForStatus(db, vehicleId, status) {
+const TRIP_STATUSES = ['Booked', 'In Transit', 'Delivered', 'Invoiced', 'Paid'];
+
+/**
+ * A vehicle is On Trip while any of its trips is open. When none is, only an
+ * On Trip vehicle is released: Maintenance and Inactive stay as they were set.
+ */
+async function syncFleet(db, vehicleId) {
   if (!vehicleId) return;
-  const fleetStatus = ON_TRIP_STATUSES.includes(status) ? 'On Trip' : 'Available';
-  try {
-    await db.fleet.update({ where: { id: vehicleId }, data: { status: fleetStatus } });
-  } catch (e) {
-    if (e.code !== 'P2025') throw e;
-  }
+  const vehicle = await db.fleet.findUnique({ where: { id: vehicleId } });
+  if (!vehicle) return;
+  const open = await db.trip.count({ where: { vehicleId, status: { in: ON_TRIP_STATUSES } } });
+  const next = open > 0 ? 'On Trip' : (vehicle.status === 'On Trip' ? 'Available' : vehicle.status);
+  if (next !== vehicle.status) await db.fleet.update({ where: { id: vehicleId }, data: { status: next } });
+}
+
+function badRequest(message, status = 400) {
+  const err = new Error(message);
+  err.status = status;
+  return err;
+}
+
+/** Tax fields are worked out here, not taken from the browser. */
+function taxFields(b, cFr, ch) {
+  const isGSTInvoice = b.isGSTInvoice === true;
+  const gstPct = String(b.gstPct || '16');
+  const gstDeduct20 = b.gstDeduct20 === true;
+  return { isGSTInvoice, gstPct, gstDeduct20, ...computeGstInvoice({ cFreight: cFr, clientHalting: ch, gstPct, gstDeduct20, isGSTInvoice }) };
+}
+
+/** An invoice FBR has registered must keep matching its trip. */
+async function assertNotRegistered(tripId, what) {
+  const row = await prisma.taxInvoice.findFirst({ where: { tripId, fbrInvoiceNo: { not: null } } });
+  if (row) throw badRequest(`FBR invoice ${row.fbrInvoiceNo} is registered for this trip, so ${what}.`, 409);
 }
 
 async function syncPartiesForTrip(db, trip) {
@@ -118,9 +144,10 @@ router.get('/:id', async (req, res, next) => {
 });
 
 // POST /v1/trips
-router.post('/', requireRole('Operations'), async (req, res, next) => {
+router.post('/', requireRole('Data Entry'), async (req, res, next) => {
   try {
     const b = req.body;
+    if (b.status && !TRIP_STATUSES.includes(b.status)) return res.status(400).json({ error: 'Unknown trip status' });
     if (!b.client || !b.broker || !b.vehicle) {
       return res.status(400).json({ error: 'client, broker, and vehicle are required' });
     }
@@ -171,10 +198,7 @@ router.post('/', requireRole('Operations'), async (req, res, next) => {
           munshiyana:mu, localShift:ls, haltingCharges:halt,
           clientHalting:ch, vendorHalting:vh, weightStationCharges:wsc, vendorWeightStation:vwsc,
           province:province,
-          isGSTInvoice:b.isGSTInvoice||false, gstPct:b.gstPct||'16',
-          gstDeduct20:b.gstDeduct20||false, gstAmount:parseInt(b.gstAmount)||0,
-          gstDeduction:parseInt(b.gstDeduction)||0, totalInvoice:parseInt(b.totalInvoice)||cFr,
-          incomeTax:parseInt(b.incomeTax)||0, invoiceTotal:parseInt(b.invoiceTotal)||cFr,
+          ...taxFields(b, cFr, ch),
           profit, status:b.status||'Booked',
           driverId: b.driverId || null,
           driverName: b.driverName || null,
@@ -182,7 +206,7 @@ router.post('/', requireRole('Operations'), async (req, res, next) => {
           createdById:req.user.id },
         include: INCLUDE
       });
-      await syncFleetForStatus(tx, vehicle.id, created.status);
+      await syncFleet(tx, vehicle.id);
       if (BILLED_STATUSES.includes(created.status)) await syncPartiesForTrip(tx, created);
       return created;
     });
@@ -206,6 +230,7 @@ router.put('/:id', requireRole('Operations'), async (req, res, next) => {
     }
     const before = await prisma.trip.findUnique({ where: { id } });
     if (!before) return res.status(404).json({ error: 'Trip not found' });
+    if (b.status && !TRIP_STATUSES.includes(b.status)) return res.status(400).json({ error: 'Unknown trip status' });
     const client  = await prisma.client.findFirst({ where: { name: b.client } });
     const vendor  = await prisma.vendor.findFirst({ where: { name: b.broker } });
     const existingVehicle = await prisma.fleet.findFirst({ where: { reg: b.vehicle } });
@@ -213,7 +238,13 @@ router.put('/:id', requireRole('Operations'), async (req, res, next) => {
     const vFr  = nonNegInt(b.vFreight, 'vFreight');
     const mu   = nonNegInt(b.munshiyana, 'munshiyana');
     const ls   = nonNegInt(b.localShift, 'localShift');
+    if (!client) return res.status(400).json({ error: `Client not found: ${b.client}` });
+    if (!vendor) return res.status(400).json({ error: `Vendor not found: ${b.broker}` });
     const { ch, vh, wsc, vwsc, halt } = parseHaltingFields(b);
+    const tax = taxFields(b, cFr, ch);
+    const billChanged = client.id !== before.clientId || cFr !== before.cFreight || ch !== before.clientHalting
+      || tax.isGSTInvoice !== before.isGSTInvoice || tax.gstPct !== before.gstPct || tax.gstDeduct20 !== before.gstDeduct20 || b.date !== before.date;
+    if (billChanged) await assertNotRegistered(id, 'its client, date, freight, halting and GST cannot change');
     const province = b.province || 'Punjab';
     const profit = computeTripProfit({ cFr, wsc, ch, vFr, mu, vh, vwsc });
 
@@ -262,16 +293,14 @@ router.put('/:id', requireRole('Operations'), async (req, res, next) => {
         vRate:parseFloat(b.vRate)||0, vFreight:vFr, munshiyana:mu, localShift:ls,
         haltingCharges:halt, clientHalting:ch, vendorHalting:vh, weightStationCharges:wsc, vendorWeightStation:vwsc,
         province:province,
-        isGSTInvoice:b.isGSTInvoice||false, gstPct:b.gstPct||'16',
-        gstDeduct20:b.gstDeduct20||false, gstAmount:parseInt(b.gstAmount)||0,
-        gstDeduction:parseInt(b.gstDeduction)||0, totalInvoice:parseInt(b.totalInvoice)||cFr,
-        incomeTax:parseInt(b.incomeTax)||0, invoiceTotal:parseInt(b.invoiceTotal)||cFr,
+        ...taxFields(b, cFr, ch),
         profit, status:b.status,
         driverId: b.driverId || null,
         driverName: b.driverName || null,
         driverPhone: b.driverPhone || null,
       }, include:INCLUDE });
-      await syncFleetForStatus(tx, vehicle.id, updated.status);
+      await syncFleet(tx, vehicle.id);
+      if (before.vehicleId !== vehicle.id) await syncFleet(tx, before.vehicleId);
       await syncPartiesForTrip(tx, updated);
       await syncReplacedParties(tx, before, updated);
       return updated;
@@ -291,11 +320,12 @@ router.put('/:id', requireRole('Operations'), async (req, res, next) => {
 router.patch('/:id/status', requireRole('Operations'), async (req, res, next) => {
   try {
     const id = parseInt(req.params.id); const status = req.body.status;
+    if (!TRIP_STATUSES.includes(status)) return res.status(400).json({ error: 'Unknown trip status' });
     const before = await prisma.trip.findUnique({ where: { id } });
     if (!before) return res.status(404).json({ error: 'Trip not found' });
     const trip = await prisma.$transaction(async (tx) => {
       const updated = await tx.trip.update({ where:{id}, data:{status}, include:INCLUDE });
-      await syncFleetForStatus(tx, updated.vehicleId, status);
+      await syncFleet(tx, updated.vehicleId);
       if (BILLED_STATUSES.includes(status) || BILLED_STATUSES.includes(before.status)) {
         await syncPartiesForTrip(tx, updated);
       }
@@ -316,10 +346,11 @@ router.delete('/:id', requireRole('Accounts Manager'), async (req, res, next) =>
     const id = parseInt(req.params.id);
     const trip = await prisma.trip.findUnique({ where:{id}, include:INCLUDE });
     if (!trip) return res.status(404).json({ error:'Trip not found' });
+    await assertNotRegistered(id, 'it cannot be deleted');
     await prisma.$transaction(async (tx) => {
       await tx.deletedTrip.create({ data: { tripId:id, snapshot:JSON.stringify(flattenTrip(trip)), deletedBy:req.user?.id||null } });
       await tx.trip.delete({ where:{id} });
-      await syncFleetForStatus(tx, trip.vehicleId, 'Available');
+      await syncFleet(tx, trip.vehicleId);
       await syncPartiesForTrip(tx, trip);
     });
     await writeAudit(prisma, {
@@ -362,7 +393,10 @@ router.post('/recycle/:id/restore', requireRole('Accounts Manager'), async (req,
         driverId:snap.driverId||null, driverName:snap.driverName||null, driverPhone:snap.driverPhone||null,
       }, include:INCLUDE });
       await tx.deletedTrip.update({ where:{id:recycleId}, data:{isRestored:true, restoredAt:new Date()} });
-      await syncFleetForStatus(tx, vehicleRow.id, created.status);
+      // Builty photos and draft invoices follow the trip to its new number.
+      await tx.tripDocument.updateMany({ where: { tripId: rec.tripId }, data: { tripId: created.id } });
+      await tx.taxInvoice.updateMany({ where: { tripId: rec.tripId }, data: { tripId: created.id } });
+      await syncFleet(tx, vehicleRow.id);
       await syncPartiesForTrip(tx, created);
       return created;
     });
@@ -391,7 +425,7 @@ router.get('/:id/documents', async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
-router.post('/:id/documents', requireRole('Operations'), async (req, res, next) => {
+router.post('/:id/documents', requireRole('Data Entry'), async (req, res, next) => {
   try {
     const tripId = parseInt(req.params.id);
     const trip = await prisma.trip.findUnique({ where: { id: tripId } });

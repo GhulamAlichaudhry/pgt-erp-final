@@ -380,8 +380,8 @@ test('briefing builder covers yesterday, aging, cash, fleet, FBR and anomalies',
   assert.equal(summary.date, TODAY);
   assert.equal(summary.yesterday, '2026-10-27');
   assert.equal(summary.trips.count, 3);
-  assert.equal(summary.trips.revenue, 250000);
-  assert.equal(summary.trips.profit, 41000);
+  assert.equal(summary.trips.revenue, 200000); // completed trips only
+  assert.equal(summary.trips.profit, 40000);
   assert.equal(summary.trips.previousDay.revenue, 80000);
   assert.equal(summary.newReceivables.amount, 200000);
   assert.equal(summary.newReceivables.trips, 2);

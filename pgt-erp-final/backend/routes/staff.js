@@ -10,7 +10,7 @@ router.use(authenticate);
 // ── STAFF ADVANCE RECORDS ─────────────────────────────────
 
 // GET /v1/staff/advances?staffId=xxx
-router.get('/advances', async (req, res, next) => {
+router.get('/advances', requireRole('Accounts Manager'), async (req, res, next) => {
   try {
     const { staffId } = req.query;
     const where = staffId ? { staffId } : {};
@@ -30,6 +30,10 @@ router.post('/advances', requireRole('Accounts Manager'), async (req, res, next)
 
     const staff = await prisma.staff.findUnique({ where: { id: staffId } });
     if (!staff) return res.status(404).json({ error: 'Staff not found' });
+    if (!['advance', 'repayment'].includes(advanceType)) return res.status(400).json({ error: 'type must be advance or repayment' });
+    if (advanceType === 'repayment' && amt > (staff.advance || 0)) {
+      return res.status(400).json({ error: `Repayment is more than the advance owed (Rs ${(staff.advance || 0).toLocaleString()})` });
+    }
 
     const record = await prisma.$transaction(async (tx) => {
       const rec = await tx.staffAdvance.create({
@@ -44,8 +48,7 @@ router.post('/advances', requireRole('Accounts Manager'), async (req, res, next)
       });
 
       const delta = advanceType === 'repayment' ? -amt : amt;
-      const newBalance = Math.max(0, (staff.advance || 0) + delta);
-      await tx.staff.update({ where: { id: staffId }, data: { advance: newBalance } });
+      await tx.staff.update({ where: { id: staffId }, data: { advance: { increment: delta } } });
 
       // Cash flow link
       const last = await tx.expense.findFirst({
@@ -106,6 +109,18 @@ router.delete('/advances/:id', requireRole('Accounts Manager'), async (req, res,
         await tx.staff.update({ where: { id: rec.staffId }, data: { advance: newBalance } });
       }
       await tx.staffAdvance.delete({ where: { id: rec.id } });
+      // Take its cash entry out of the register too, or cash flow keeps counting it.
+      const cash = await tx.expense.findFirst({
+        where: {
+          cat: 'Staff Advances',
+          date: rec.date,
+          amt: Math.abs(rec.amount),
+          type: rec.type === 'repayment' ? 'in' : 'out',
+          desc: { contains: `(${rec.staffId})` },
+        },
+        orderBy: { id: 'desc' },
+      });
+      if (cash && !String(rec.note || '').startsWith('Payroll deduction')) await tx.expense.delete({ where: { id: cash.id } });
     });
     await writeAudit(prisma, {
       table: 'staff_advances', recordId: rec.id, action: 'delete',

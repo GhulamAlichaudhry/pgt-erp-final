@@ -195,7 +195,6 @@ export const createClient  = (data)    => request('/clients',       { method:'PO
 export const updateClient  = (id,data) => request(`/clients/${id}`, { method:'PUT',    body:JSON.stringify(data) });
 export const deleteClient  = (id)      => request(`/clients/${id}`, { method:'DELETE' });
 export const fetchLedger   = (id)      => request(`/clients/${id}/ledger`);
-export const recordPayment = (id,data) => request(`/clients/${id}/payments`, { method:'POST', body:JSON.stringify(data) });
 
 // ── PAYMENTS (new unified endpoint) ─────────────────────────────
 export const createPayment = (data)    => request('/payments',       { method:'POST', body:JSON.stringify(data) });
@@ -221,7 +220,6 @@ export const deleteExpense = (id)      => request(`/expenses/${id}`,{ method:'DE
 export const createStaff   = (data)    => request('/staff',         { method:'POST',   body:JSON.stringify(data) });
 export const updateStaff   = (id,data) => request(`/staff/${id}`,   { method:'PUT',    body:JSON.stringify(data) });
 export const deleteStaff   = (id)      => request(`/staff/${id}`,   { method:'DELETE' });
-export const recordAdvance = (id,amt)  => request(`/staff/${id}/advance`, { method:'POST', body:JSON.stringify({amount:amt}) });
 
 // ── PAYROLL ──────────────────────────────────────────────────────
 export const processPayroll = (data)   => request('/payroll/process', { method:'POST', body:JSON.stringify(data) });
@@ -287,10 +285,11 @@ export const deleteOption     = (id)   => request(`/staff/options/${id}`, { meth
 
 // ── ASK PGT (read-only) ──────────────────────────────────────
 export const agentStatus = () => request('/agent/status');
-export const askAgent = (message, history = []) => request('/agent/chat', {
+export const askAgent = (message, history = [], options = {}) => request('/agent/chat', {
   method: 'POST',
-  body: JSON.stringify({ message, history }),
+  body: JSON.stringify({ message, history, ...options }),
 });
+export const quickReport = (body) => request('/agent/quick', { method: 'POST', body: JSON.stringify(body) });
 export const fetchBriefingLatest = () => request('/agent/briefing/latest');
 export const fetchBriefingHistory = () => request('/agent/briefing/history');
 export const generateBriefing = () => request('/agent/briefing/generate', { method: 'POST', body: '{}' });

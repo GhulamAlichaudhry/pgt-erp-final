@@ -1,5 +1,6 @@
 import { monthRange, previousWindow, shiftMonth, cleanDate, cleanMonth, todayIn } from './dates.js';
 import { roleSatisfies } from './permissions.js';
+import { partyReport, quickReport, sentence } from './quick.js';
 import { readOnlyPrisma } from './readOnly.js';
 import {
   loadBilledTrips,
@@ -129,7 +130,7 @@ async function runTrips(args, ctx) {
     ok: true,
     screen: 'trips',
     screenLabel: SCREENS.trips,
-    summary: `${args.label}: ${summary.tripCount} trips, revenue ${pkr(summary.revenue)}, profit ${pkr(summary.profit)}`
+    summary: `${args.label}: ${summary.tripCount} trips, revenue ${pkr(summary.revenue)}, profit ${pkr(summary.profit)} on ${summary.completedCount} completed, expected profit ${pkr(summary.expectedProfit)} on the rest`
       + (previous ? `. Previous period revenue ${pkr(previous.revenue)} (${delta >= 0 ? '+' : ''}${pkr(delta)})` : '')
       + (current.truncated ? '. Result capped.' : ''),
     table: table(`${args.label} trips`, ['Date', 'Client', 'Vehicle', 'Status', 'Revenue', 'Profit'], lines),
@@ -277,21 +278,86 @@ async function runPnl(args, ctx) {
     ok: true,
     screen: 'reports',
     screenLabel: SCREENS.reports,
-    summary: `${args.label} P&L: revenue ${pkr(pnl.revenue)}, vendor cost ${pkr(pnl.vendorCost)}, net profit ${pkr(pnl.netProfit)} on ${pnl.tripCount} trips.`,
+    summary: `${args.label} P&L: revenue ${pkr(pnl.revenue)}, vendor cost ${pkr(pnl.vendorCost)}, trip profit ${pkr(pnl.netProfit)} on ${pnl.tripCount} completed trips, before salaries and office expenses.`,
     table: table(`${args.label} P&L`, ['Line', 'Amount'], [
       ['Revenue', pnl.revenue],
       ['Vendor cost', pnl.vendorCost],
       ['Munshiyana', pnl.munshiyana],
       ['Local shift', pnl.localShift],
-      ['Net profit', pnl.netProfit],
+      ['Trip profit', pnl.netProfit],
     ]),
     data: { ...pnl, currency: 'PKR', truncated: loaded.truncated },
+  };
+}
+
+/** Same figures as the one-tap reports, so typed, spoken and tapped answers always agree. */
+async function runSummary(args, ctx) {
+  const report = await quickReport(ctx.prisma, { topic: args.topic, ...args.range, role: ctx.role, today: ctx.today });
+  if (!report.ok) return { ok: false, error: report.error, message: sentence(report, { lang: 'en' }) };
+  const best = report.tables.find(t => t.rows.length);
+  const cell = v => (v && typeof v === 'object' ? String(v.count ?? v.key) : v);
+  return {
+    ok: true,
+    screen: SCREENS[report.page] ? report.page : 'reports',
+    screenLabel: SCREENS[report.page] || SCREENS.reports,
+    summary: sentence(report, { lang: 'en', preset: 'custom' }),
+    table: best ? table(`${args.topic} ${args.label}`, best.columns, best.rows.map(r => r.map(cell))) : null,
+    data: { period: args.label, cards: report.cards, tables: report.tables.map(t => ({ ...t, rows: t.rows.slice(0, 15) })), warning: report.warning },
+  };
+}
+
+async function runParty(args, ctx) {
+  const report = await partyReport(ctx.prisma, { name: args.name, role: ctx.role, today: ctx.today });
+  if (!report.ok) return { ok: false, error: report.error, message: sentence(report, { lang: 'en' }) };
+  return {
+    ok: true,
+    screen: report.page,
+    screenLabel: SCREENS[report.page],
+    summary: sentence(report, { lang: 'en' }),
+    table: null,
+    data: { party: report.party, cards: report.cards, payments: report.tables[0].rows.slice(0, 15) },
   };
 }
 
 const OBJECT = { type: 'object', additionalProperties: false };
 
 export const CATALOG = [
+  {
+    name: 'business_summary',
+    title: 'Business summary',
+    gate: 'financial',
+    screen: 'reports',
+    description: 'Read-only totals for any period: trips, money received from clients (received), money paid to vendors and expenses (paid), expenses by category with office expenses (expenses), or company profit after salaries, directors and office costs (profit). overview gives all of them. Each card has prev, the total of the equally long period just before. Prefer this for how much was spent, received, paid or earned. Call once per period.',
+    parameters: {
+      ...OBJECT,
+      properties: {
+        topic: { type: 'string', enum: ['overview', 'trips', 'expenses', 'received', 'paid', 'profit'] },
+        month: { type: 'string', description: 'YYYY-MM' },
+        from: { type: 'string', description: 'YYYY-MM-DD' },
+        to: { type: 'string', description: 'YYYY-MM-DD' },
+      },
+    },
+    parse(raw = {}) {
+      const topic = raw.topic || 'overview';
+      if (!['overview', 'trips', 'expenses', 'received', 'paid', 'profit'].includes(topic)) return { error: 'topic is not available' };
+      const parsed = periodArgs(raw, this.todayHint || '2099-01-01');
+      return parsed.error ? parsed : { ...parsed, topic };
+    },
+    run: runSummary,
+  },
+  {
+    name: 'party_account',
+    title: 'Client or vendor account',
+    gate: 'financial',
+    screen: 'clients',
+    description: 'Read-only balance, last payment and trip count of one client or vendor. Names are stored in English letters, so write an Urdu name in English letters. Part of the name is enough.',
+    parameters: { ...OBJECT, properties: { name: { type: 'string' } }, required: ['name'] },
+    parse(raw = {}) {
+      const name = untrustedText(raw.name, 80);
+      return name.length < 3 ? { error: 'name needs at least 3 letters' } : { name };
+    },
+    run: runParty,
+  },
   {
     name: 'trips_summary',
     title: 'Trips',

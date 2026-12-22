@@ -68,7 +68,7 @@ export default function FieldPage({ toast }) {
         ))}
         <span style={{ marginLeft: 'auto', fontSize: 12, color: 'var(--mu)' }}>{total} trips</span>
       </div>
-      <div className="tw">
+      <div className="card"><div className="tw">
         <table>
           <thead>
             <tr><th>Date</th><th>Vehicle</th><th>Client</th><th>Route</th><th>Freight</th><th>Status</th><th></th></tr>
@@ -82,7 +82,7 @@ export default function FieldPage({ toast }) {
                 <td>{t.route}</td>
                 <td>{pkr(t.cFreight)}</td>
                 <td>{t.status}</td>
-                <td style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                <td><div style={{ display: 'flex', gap: 6 }}>
                   {t.status !== 'In Transit' && <button className="btn b-o b-xs" disabled={busy === t.id} onClick={() => setTripStatus(t, 'In Transit')}>On road</button>}
                   {t.status !== 'Delivered' && <button className="btn b-p b-xs" disabled={busy === t.id} onClick={() => setTripStatus(t, 'Delivered')}>Delivered</button>}
                   <label className="btn b-o b-xs" style={{ cursor: 'pointer' }}>
@@ -91,13 +91,13 @@ export default function FieldPage({ toast }) {
                   </label>
                   {t.isGSTInvoice && <button className="btn b-o b-xs" disabled={busy === t.id} onClick={() => register(t)}>FBR invoice</button>}
                   {(docs[t.id] || []).length > 0 && <span style={{ fontSize: 11 }}>{docs[t.id].length} file(s)</span>}
-                </td>
+                </div></td>
               </tr>
             ))}
             {rows.length === 0 && <tr><td colSpan={7} style={{ textAlign: 'center', padding: 20 }}>No trips in this status.</td></tr>}
           </tbody>
         </table>
-      </div>
+      </div></div>
     </div>
   );
 }

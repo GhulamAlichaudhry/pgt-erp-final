@@ -180,6 +180,7 @@ model Expense {
   amt       Int
   type      String   @default("out")
   office    String   @default("SWL")
+  bank      String?  // bank account or payment method
   balance   Int      @default(0)
   createdById String?
   createdBy User?    @relation(fields: [createdById], references: [id])

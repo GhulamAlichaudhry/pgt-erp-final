@@ -52,7 +52,7 @@ router.get('/pnl', async (req, res, next) => {
   try {
     const month = req.query.month || new Date().toISOString().slice(0,7);
     const trips = await prisma.trip.findMany({
-      where: { date: { gte: month + '-01', lte: month + '-31' } }
+      where: { date: { gte: month + '-01', lte: month + '-31' }, status: { in: BILLED_STATUSES } }
     });
     const revenue      = trips.reduce((s,t) => s + t.cFreight, 0);
     const vendorCost   = trips.reduce((s,t) => s + t.vFreight, 0);
@@ -116,7 +116,8 @@ router.get('/overview', async (req, res, next) => {
     const clients = await withLiveClientBalances(prisma, clientsRaw);
     const vendors = await withLiveVendorBalances(prisma, vendorsRaw);
     const monthMap = new Map();
-    for (const t of trips) {
+    // Revenue and profit count completed (billed) trips only, in every figure below.
+    for (const t of billed) {
       const key = String(t.date || '').slice(0, 7);
       if (!key) continue;
       const row = monthMap.get(key) || { key, rev: 0, cost: 0, prof: 0, exp: 0 };
@@ -132,7 +133,7 @@ router.get('/overview', async (req, res, next) => {
     }
     const months = [...monthMap.values()].sort((a, b) => a.key.localeCompare(b.key)).slice(-6);
     const byClient = new Map();
-    for (const t of trips) {
+    for (const t of billed) {
       const name = t.client?.name || 'Unknown';
       byClient.set(name, (byClient.get(name) || 0) + (t.cFreight || 0));
     }
@@ -164,7 +165,7 @@ router.get('/dashboard', async (req, res, next) => {
       prisma.client.findMany({ where: { isActive: true } }),
       prisma.vendor.findMany({ where: { isActive: true } }),
       prisma.fleet.count(),
-      prisma.trip.findMany({ orderBy: { date: 'desc' }, take: 100 }),
+      prisma.trip.findMany({ where: { status: { in: BILLED_STATUSES } } }),
     ]);
     const clients = await withLiveClientBalances(prisma, clientsRaw);
     const vendors = await withLiveVendorBalances(prisma, vendorsRaw);

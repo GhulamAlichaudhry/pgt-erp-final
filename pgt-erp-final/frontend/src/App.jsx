@@ -4,13 +4,20 @@ import { downloadFullExcel, downloadTripsExcel, downloadClientsExcel, downloadVe
 import {
   BILLED_STATUSES,
   computeTripProfit,
+  expectedProfit,
+  isBilled,
+  tripClientBilled,
 } from './lib/balances.js';
 import { computeGstInvoice } from './lib/tax.js';
-import { buildClientLedger, buildVendorLedger } from './lib/statement.js';
+import { buildClientLedger, buildVendorLedger, chronological } from './lib/statement.js';
+import NavIcon from './lib/NavIcon.jsx';
+import { companyProfit } from './lib/companyProfit.js';
+import { payrollRunsNotInExpenses, withRunningBalance, paidOut } from './lib/payrollCash.js';
+import DashboardView from './pages/DashboardView.jsx';
 import FieldPage from './pages/FieldPage.jsx';
 import AuditPanel from './pages/AuditPanel.jsx';
 import FbrDesk from './pages/FbrDesk.jsx';
-import { AskPgt, BriefingCard, AgentKeysPanel } from './pages/AskPgt.jsx';
+import { AskPgt, AgentKeysPanel } from './pages/AskPgt.jsx';
 import { PROVINCES } from './lib/fbrCatalog.js';
 import { fbrComplianceHtml } from './lib/fbrPrint.js';
 import {
@@ -27,11 +34,14 @@ import {
   buildWhatsAppReminder,
 } from './lib/insights.js';
 
+// Dark banner shared by page headers, modals and the dashboard hero.
+const HERO = 'radial-gradient(90% 160% at 100% 0%,#23457F 0%,transparent 60%),#0D1A33';
 // ─── COMPANY & HELPERS ─────────────────────────────────────
 const CO = { name:"PGT International (Private) Limited", ntn:"B223032", phone:"0300-1210706", email:"ceo@pgtinternational.com", address:"PGT Building, Al-Aziz Block, Pakpattan Road, Sahiwal", bankName:"Allied Bank Limited (ABL)", bankAccount:"PGT International Pvt Ltd", bankNum:"ABL #0016" };
 const pkr = n => n == null ? "—" : "Rs " + Number(n).toLocaleString("en-PK");
 const uid = () => Math.random().toString(36).slice(2,9);
-const today = () => new Date().toISOString().slice(0,10);
+// Local calendar date. toISOString() is UTC, which gives yesterday's date before 5 am in Pakistan.
+const today = () => { const d=new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; };
 const fmtDate = d => d ? new Date(d).toLocaleDateString("en-PK",{day:"2-digit",month:"short",year:"numeric"}) : "—";
 
 // ─── REPORT HELPERS ────────────────────────────────────────
@@ -69,7 +79,7 @@ const PRINT_CSS = `
   tbody tr:nth-child(even){background:#FAFBFE}
   tbody tr:last-child td{border-bottom:none}
   .r{text-align:right}.gn{color:#166534;font-weight:700}.rd{color:#DC2626;font-weight:700}.am{color:#D97706;font-weight:700}.nv{color:#1B2A4A;font-weight:700}
-  .tot{background:#1B2A4A;color:#fff;font-weight:800}.tot td{border-bottom:none;padding:9px 11px}
+  .tot,tbody tr.tot:nth-child(n){background:#1B2A4A;color:#fff;font-weight:800}.tot td{border-bottom:none;padding:9px 11px}
   /* LEDGER */
   .led-hdr{background:linear-gradient(135deg,#0f1c34,#1B2A4A);border-radius:9px;padding:13px 16px;margin:16px 0 10px;display:flex;justify-content:space-between;align-items:center}
   .led-party{font-family:'Sora',sans-serif;font-size:13px;font-weight:700;color:#fff}
@@ -153,81 +163,95 @@ const POSITIONS = ["Port Supervisor","Operations Manager","Accounts Manager","Dr
 // ─── CSS ─────────────────────────────────────────────────────
 const CSS = `
 @import url('https://fonts.googleapis.com/css2?family=Sora:wght@600;700;800&family=DM+Sans:wght@400;500;600;700&display=swap');
+/* Line icons drawn in place of emoji on screen. Printed documents are not affected. */
+@font-face{font-family:'Sora';font-weight:600;src:url('/fonts/pgt-icons.woff2') format('woff2');unicode-range:U+2139,U+23F0,U+23F1,U+267B,U+2696,U+2699,U+26A0,U+26D4,U+2705,U+2709,U+270F,U+2713,U+2715,U+274C,U+2795,U+2B07,U+1F3C5,U+1F3E0,U+1F3E2,U+1F3E5,U+1F3E6,U+1F464,U+1F465,U+1F477,U+1F4A1,U+1F4AC,U+1F4B0,U+1F4B3,U+1F4B5,U+1F4B8,U+1F4BE,U+1F4C4,U+1F4C5,U+1F4C8,U+1F4CA,U+1F4CB,U+1F4CD,U+1F4D0,U+1F4D2,U+1F4DE,U+1F4E4,U+1F4E5,U+1F4E6,U+1F4F1,U+1F504,U+1F50D,U+1F510,U+1F512,U+1F513,U+1F525,U+1F527,U+1F534,U+1F5A8,U+1F5D1,U+1F5FA,U+1F69B,U+1F6E1,U+1F932,U+1F9ED,U+1F9FE}
+@font-face{font-family:'Sora';font-weight:700;src:url('/fonts/pgt-icons.woff2') format('woff2');unicode-range:U+2139,U+23F0,U+23F1,U+267B,U+2696,U+2699,U+26A0,U+26D4,U+2705,U+2709,U+270F,U+2713,U+2715,U+274C,U+2795,U+2B07,U+1F3C5,U+1F3E0,U+1F3E2,U+1F3E5,U+1F3E6,U+1F464,U+1F465,U+1F477,U+1F4A1,U+1F4AC,U+1F4B0,U+1F4B3,U+1F4B5,U+1F4B8,U+1F4BE,U+1F4C4,U+1F4C5,U+1F4C8,U+1F4CA,U+1F4CB,U+1F4CD,U+1F4D0,U+1F4D2,U+1F4DE,U+1F4E4,U+1F4E5,U+1F4E6,U+1F4F1,U+1F504,U+1F50D,U+1F510,U+1F512,U+1F513,U+1F525,U+1F527,U+1F534,U+1F5A8,U+1F5D1,U+1F5FA,U+1F69B,U+1F6E1,U+1F932,U+1F9ED,U+1F9FE}
+@font-face{font-family:'Sora';font-weight:800;src:url('/fonts/pgt-icons.woff2') format('woff2');unicode-range:U+2139,U+23F0,U+23F1,U+267B,U+2696,U+2699,U+26A0,U+26D4,U+2705,U+2709,U+270F,U+2713,U+2715,U+274C,U+2795,U+2B07,U+1F3C5,U+1F3E0,U+1F3E2,U+1F3E5,U+1F3E6,U+1F464,U+1F465,U+1F477,U+1F4A1,U+1F4AC,U+1F4B0,U+1F4B3,U+1F4B5,U+1F4B8,U+1F4BE,U+1F4C4,U+1F4C5,U+1F4C8,U+1F4CA,U+1F4CB,U+1F4CD,U+1F4D0,U+1F4D2,U+1F4DE,U+1F4E4,U+1F4E5,U+1F4E6,U+1F4F1,U+1F504,U+1F50D,U+1F510,U+1F512,U+1F513,U+1F525,U+1F527,U+1F534,U+1F5A8,U+1F5D1,U+1F5FA,U+1F69B,U+1F6E1,U+1F932,U+1F9ED,U+1F9FE}
+@font-face{font-family:'DM Sans';font-weight:400;src:url('/fonts/pgt-icons.woff2') format('woff2');unicode-range:U+2139,U+23F0,U+23F1,U+267B,U+2696,U+2699,U+26A0,U+26D4,U+2705,U+2709,U+270F,U+2713,U+2715,U+274C,U+2795,U+2B07,U+1F3C5,U+1F3E0,U+1F3E2,U+1F3E5,U+1F3E6,U+1F464,U+1F465,U+1F477,U+1F4A1,U+1F4AC,U+1F4B0,U+1F4B3,U+1F4B5,U+1F4B8,U+1F4BE,U+1F4C4,U+1F4C5,U+1F4C8,U+1F4CA,U+1F4CB,U+1F4CD,U+1F4D0,U+1F4D2,U+1F4DE,U+1F4E4,U+1F4E5,U+1F4E6,U+1F4F1,U+1F504,U+1F50D,U+1F510,U+1F512,U+1F513,U+1F525,U+1F527,U+1F534,U+1F5A8,U+1F5D1,U+1F5FA,U+1F69B,U+1F6E1,U+1F932,U+1F9ED,U+1F9FE}
+@font-face{font-family:'DM Sans';font-weight:500;src:url('/fonts/pgt-icons.woff2') format('woff2');unicode-range:U+2139,U+23F0,U+23F1,U+267B,U+2696,U+2699,U+26A0,U+26D4,U+2705,U+2709,U+270F,U+2713,U+2715,U+274C,U+2795,U+2B07,U+1F3C5,U+1F3E0,U+1F3E2,U+1F3E5,U+1F3E6,U+1F464,U+1F465,U+1F477,U+1F4A1,U+1F4AC,U+1F4B0,U+1F4B3,U+1F4B5,U+1F4B8,U+1F4BE,U+1F4C4,U+1F4C5,U+1F4C8,U+1F4CA,U+1F4CB,U+1F4CD,U+1F4D0,U+1F4D2,U+1F4DE,U+1F4E4,U+1F4E5,U+1F4E6,U+1F4F1,U+1F504,U+1F50D,U+1F510,U+1F512,U+1F513,U+1F525,U+1F527,U+1F534,U+1F5A8,U+1F5D1,U+1F5FA,U+1F69B,U+1F6E1,U+1F932,U+1F9ED,U+1F9FE}
+@font-face{font-family:'DM Sans';font-weight:600;src:url('/fonts/pgt-icons.woff2') format('woff2');unicode-range:U+2139,U+23F0,U+23F1,U+267B,U+2696,U+2699,U+26A0,U+26D4,U+2705,U+2709,U+270F,U+2713,U+2715,U+274C,U+2795,U+2B07,U+1F3C5,U+1F3E0,U+1F3E2,U+1F3E5,U+1F3E6,U+1F464,U+1F465,U+1F477,U+1F4A1,U+1F4AC,U+1F4B0,U+1F4B3,U+1F4B5,U+1F4B8,U+1F4BE,U+1F4C4,U+1F4C5,U+1F4C8,U+1F4CA,U+1F4CB,U+1F4CD,U+1F4D0,U+1F4D2,U+1F4DE,U+1F4E4,U+1F4E5,U+1F4E6,U+1F4F1,U+1F504,U+1F50D,U+1F510,U+1F512,U+1F513,U+1F525,U+1F527,U+1F534,U+1F5A8,U+1F5D1,U+1F5FA,U+1F69B,U+1F6E1,U+1F932,U+1F9ED,U+1F9FE}
+@font-face{font-family:'DM Sans';font-weight:700;src:url('/fonts/pgt-icons.woff2') format('woff2');unicode-range:U+2139,U+23F0,U+23F1,U+267B,U+2696,U+2699,U+26A0,U+26D4,U+2705,U+2709,U+270F,U+2713,U+2715,U+274C,U+2795,U+2B07,U+1F3C5,U+1F3E0,U+1F3E2,U+1F3E5,U+1F3E6,U+1F464,U+1F465,U+1F477,U+1F4A1,U+1F4AC,U+1F4B0,U+1F4B3,U+1F4B5,U+1F4B8,U+1F4BE,U+1F4C4,U+1F4C5,U+1F4C8,U+1F4CA,U+1F4CB,U+1F4CD,U+1F4D0,U+1F4D2,U+1F4DE,U+1F4E4,U+1F4E5,U+1F4E6,U+1F4F1,U+1F504,U+1F50D,U+1F510,U+1F512,U+1F513,U+1F525,U+1F527,U+1F534,U+1F5A8,U+1F5D1,U+1F5FA,U+1F69B,U+1F6E1,U+1F932,U+1F9ED,U+1F9FE}
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
-:root{--nv:#1B2A4A;--nv2:#243558;--am:#D97706;--am2:#F59E0B;--gn:#16A34A;--rd:#DC2626;--bg:#F0F4F9;--wh:#FFF;--bd:#E2E8F0;--tx:#1E293B;--mu:#64748B;--lt:#F8FAFC}
+:root{--nv:#1B2A4A;--nv2:#243558;--am:#C77700;--am2:#F59E0B;--gn:#16A34A;--rd:#DC2626;--bg:#F1F4F9;--wh:#FFF;--bd:#E4E9F1;--tx:#1E293B;--mu:#64748B;--lt:#F8FAFC}
 body{font-family:'DM Sans',sans-serif;background:var(--bg);color:var(--tx);font-size:14px}
 ::-webkit-scrollbar{width:5px;height:5px}::-webkit-scrollbar-thumb{background:#CBD5E1;border-radius:8px}
 input,select,textarea,button{font-family:inherit}
 .sf{font-family:'Sora',sans-serif}
 .app{display:flex;min-height:100vh}
-.sb{width:236px;background:linear-gradient(175deg,#0f1c34,#1B2A4A);display:flex;flex-direction:column;position:fixed;height:100vh;z-index:100}
+.sb{width:236px;background:#101C33;display:flex;flex-direction:column;position:fixed;height:100vh;z-index:100}
 .sb-head{padding:18px 14px;border-bottom:1px solid #fff2}
 .sb-logo{display:flex;align-items:center;gap:10px}
-.sb-icon{width:36px;height:36px;border-radius:10px;background:linear-gradient(135deg,#D97706,#b45309);display:flex;align-items:center;justify-content:center;font-size:18px;flex-shrink:0}
+.sb-icon{width:36px;height:36px;border-radius:11px;background:#FFB020;color:#1B1300;display:flex;align-items:center;justify-content:center;font-size:18px;flex-shrink:0}
 .sb-name{font-family:'Sora',sans-serif;font-size:13px;font-weight:800;color:#fff;line-height:1.2}
 .sb-sub{font-size:9px;color:#fff5;font-weight:500}
 .sb-nav{flex:1;overflow-y:auto;padding:8px}
-.nb-grp{font-size:9px;font-weight:800;color:#fff3;text-transform:uppercase;letter-spacing:1.5px;padding:10px 10px 4px}
-.ni{display:flex;align-items:center;gap:9px;padding:9px 10px;border-radius:9px;cursor:pointer;color:#fff8;font-size:13px;font-weight:500;transition:all .15s;margin-bottom:1px}
+.nb-grp{font-size:11px;font-weight:500;color:#8593AD;padding:14px 10px 5px}
+.ni{display:flex;align-items:center;gap:11px;padding:9px 10px;border-radius:8px;cursor:pointer;color:#B6C0D3;font-size:13px;font-weight:500;transition:all .15s;margin-bottom:1px}
 .ni:hover{background:#fff1;color:#fff}
-.ni.on{background:#fff2;color:#fff;border-left:2px solid #F59E0B}
-.nbdg{margin-left:auto;background:#D97706;color:#fff;border-radius:20px;font-size:9px;font-weight:800;padding:2px 7px}
+.ni.on{background:#ffffff1a;color:#fff;font-weight:600}
+.ni.on svg{color:#F59E0B}
+.nbdg{margin-left:auto;background:#FFB020;color:#1B1300;border-radius:20px;font-size:9px;font-weight:800;padding:2px 7px}
 .sb-foot{padding:10px 12px;border-top:1px solid #fff2}
 .sb-user{display:flex;align-items:center;gap:9px;padding:8px;border-radius:9px;background:#fff1}
 .sb-av{width:32px;height:32px;border-radius:50%;background:linear-gradient(135deg,#D97706,#b45309);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:800;color:#fff;flex-shrink:0}
 .sb-uname{font-size:12px;font-weight:700;color:#ffffffdd}
 .sb-role{font-size:10px;color:#fff5}
-.mn{margin-left:236px;flex:1;display:flex;flex-direction:column;min-height:100vh}
+.mn{margin-left:236px;flex:1;min-width:0;display:flex;flex-direction:column;min-height:100vh}
 .topbar{background:#fff;border-bottom:1px solid var(--bd);height:58px;padding:0 24px;display:flex;align-items:center;justify-content:space-between;position:sticky;top:0;z-index:50}
 .tb-title{font-family:'Sora',sans-serif;font-size:16px;font-weight:700;color:var(--nv)}
 .tb-sub{font-size:11px;color:var(--mu);margin-top:1px}
 .page{padding:22px 24px;flex:1}
-.btn{display:inline-flex;align-items:center;gap:6px;padding:8px 14px;border-radius:8px;font-size:13px;font-weight:600;cursor:pointer;border:none;transition:all .15s;white-space:nowrap}
+.btn{display:inline-flex;align-items:center;gap:6px;padding:9px 15px;border-radius:11px;font-size:13px;font-weight:600;cursor:pointer;border:none;transition:all .15s;white-space:nowrap}
 .btn:active{transform:scale(.97)}
-.b-p{background:var(--nv);color:#fff}.b-p:hover{background:var(--nv2)}
-.b-o{background:#fff;color:var(--nv);border:1.5px solid var(--bd)}.b-o:hover{border-color:var(--nv);background:var(--lt)}
-.b-g{background:var(--gn);color:#fff}.b-g:hover{background:#15803d}
-.b-r{background:#FEF2F2;color:var(--rd);border:1.5px solid #FECACA}.b-r:hover{background:#FEE2E2}
-.b-am{background:var(--am);color:#fff}.b-am:hover{background:#b45309}
-.b-pu{background:#7C3AED;color:#fff}.b-pu:hover{background:#6D28D9}
+.b-p{background:#0D1A33;color:#fff}.b-p:hover{background:#21365F}
+.btn:disabled{opacity:.45;cursor:default}
+.btn:focus-visible,.tab:focus-visible{outline:2px solid #FFB020;outline-offset:2px}
+.b-o{background:#fff;color:var(--nv);border:1px solid var(--bd)}.b-o:hover{border-color:var(--nv);background:var(--lt)}
+.b-g{background:#0B7F63;color:#fff}.b-g:hover{background:#075A4B}
+.b-r{background:#FEF2F2;color:var(--rd);border:1px solid #FBD5D5}.b-r:hover{background:#FEE2E2}
+.b-am{background:#FFB020;color:#1B1300}.b-am:hover{background:#FFC24D}
+.b-pu{background:#FFB020;color:#1B1300}.b-pu:hover{background:#FFC24D}
 .b-teal{background:#0D9488;color:#fff}.b-teal:hover{background:#0F766E}
-.b-sm{padding:6px 11px;font-size:12px}
-.b-xs{padding:4px 8px;font-size:11px}
+.b-sm{padding:7px 12px;font-size:12.5px}
+.b-xs{padding:6px 10px;font-size:12px;border-radius:9px}
 .kg{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:18px}
-.kc{background:#fff;border:1px solid var(--bd);border-radius:13px;padding:16px 18px}
-.ki{width:38px;height:38px;border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:18px;margin-bottom:10px}
-.kv{font-family:'Sora',sans-serif;font-size:20px;font-weight:800;color:var(--nv)}
-.kl{font-size:11px;color:var(--mu);margin-top:2px;font-weight:600;text-transform:uppercase;letter-spacing:.4px}
-.kd{font-size:11px;font-weight:600;margin-top:4px;color:var(--gn)}
-.card{background:#fff;border:1px solid var(--bd);border-radius:13px;overflow:hidden}
-.ch{padding:14px 18px;border-bottom:1px solid var(--bd);display:flex;align-items:center;justify-content:space-between;gap:10px}
-.ct{font-family:'Sora',sans-serif;font-size:13px;font-weight:700;color:var(--nv)}
+.kc{background:#fff;border:1px solid var(--bd);border-radius:18px;padding:18px 20px}
+.stat{background:#fff;border:1px solid var(--bd);border-radius:18px;padding:16px 18px;display:flex;align-items:center;gap:13px;min-width:0}
+.stat>div:last-child{min-width:0}
+.stat>div:last-child>div:first-child{white-space:nowrap;font-size:clamp(14px,1.25vw,18px)!important}
+.stat-i{width:42px;height:42px;border-radius:13px;display:grid;place-items:center;font-size:18px;flex-shrink:0}
+.stat-l{font-size:12.5px;color:var(--mu);margin-top:3px}
+.ki{width:42px;height:42px;border-radius:13px;display:flex;align-items:center;justify-content:center;font-size:18px;margin-bottom:10px}
+.kv{font-family:'Sora',sans-serif;font-size:21px;font-weight:700;letter-spacing:-.5px;color:var(--nv)}
+.kl{font-size:12.5px;color:var(--mu);margin-top:2px}
+.kd{font-size:12px;margin-top:4px;color:var(--mu)}
+.card{background:#fff;border:1px solid var(--bd);border-radius:18px;overflow:hidden}
+.ch{padding:16px 20px;border-bottom:1px solid var(--bd);display:flex;align-items:center;justify-content:space-between;gap:10px}
+.ct{font-family:'Sora',sans-serif;font-size:14.5px;font-weight:700;color:var(--nv)}
 .cp{padding:16px 18px}
 .tw{overflow-x:auto}
 table{width:100%;border-collapse:collapse}
-thead tr{background:var(--bg)}
-th{text-align:left;padding:9px 13px;font-size:10px;font-weight:800;color:var(--mu);text-transform:uppercase;letter-spacing:.7px;border-bottom:1px solid var(--bd);white-space:nowrap}
-td{padding:10px 13px;font-size:13px;border-bottom:1px solid #F1F5F9;white-space:nowrap;vertical-align:middle}
+thead tr{background:#F8FAFC}
+th{text-align:left;padding:11px 14px;font-size:12px;font-weight:500;color:var(--mu);border-bottom:1px solid var(--bd);white-space:nowrap}
+td{padding:12px 14px;font-size:13px;border-bottom:1px solid #F1F5F9;white-space:nowrap;vertical-align:middle;font-variant-numeric:tabular-nums}
 tbody tr:hover{background:#FAFBFE}
 tbody tr:last-child td{border-bottom:none}
 .bdg{display:inline-flex;align-items:center;gap:4px;padding:3px 9px;border-radius:20px;font-size:11px;font-weight:700}
 .bdt{width:5px;height:5px;border-radius:50%}
 .fstrip{display:flex;align-items:center;gap:8px;margin-bottom:14px;flex-wrap:wrap}
-.fsel{border:1.5px solid var(--bd);border-radius:8px;padding:7px 11px;font-size:12px;color:var(--tx);outline:none;background:#fff;cursor:pointer}
-.fsel:focus{border-color:var(--nv)}
+.fsel{border:1px solid var(--bd);border-radius:11px;padding:9px 11px;font-size:12.5px;color:var(--tx);outline:none;background:#fff;cursor:pointer}
 .srch{position:relative}
-.srch input{border:1.5px solid var(--bd);border-radius:8px;padding:7px 11px 7px 32px;font-size:13px;outline:none;width:210px;background:#fff;transition:all .15s}
-.srch input:focus{border-color:var(--nv);width:250px}
+.srch input{border:1px solid var(--bd);border-radius:11px;padding:9px 11px 9px 34px;font-size:13px;outline:none;width:210px;background:#fff;transition:all .15s}
 .srch span{position:absolute;left:9px;top:50%;transform:translateY(-50%);color:var(--mu);font-size:13px;pointer-events:none}
-.ss{display:flex;gap:9px;margin-bottom:14px;flex-wrap:wrap}
-.sp{background:#fff;border:1px solid var(--bd);border-radius:9px;padding:9px 14px;min-width:120px}
-.spl{font-size:10px;color:var(--mu);font-weight:700;text-transform:uppercase;letter-spacing:.4px}
-.spv{font-family:'Sora',sans-serif;font-size:15px;font-weight:800;color:var(--nv);margin-top:1px}
+.ss{display:flex;gap:12px;margin-bottom:16px;flex-wrap:wrap}
+.sp{background:#fff;border:1px solid var(--bd);border-radius:16px;padding:14px 18px;min-width:130px;flex:1}
+.spl{font-size:12.5px;color:var(--mu)}
+.spv{font-family:'Sora',sans-serif;font-size:19px;letter-spacing:-.4px;font-weight:700;color:var(--nv);margin-top:1px}
 .mov{position:fixed;inset:0;background:#00000070;display:flex;align-items:center;justify-content:center;z-index:200;padding:16px;backdrop-filter:blur(2px)}
-.mod{background:#fff;border-radius:15px;width:100%;max-width:740px;max-height:90vh;overflow-y:auto;box-shadow:0 24px 60px #0000003a}
+.mod{background:#fff;border-radius:20px;width:100%;max-width:740px;max-height:90vh;overflow-y:auto;box-shadow:0 24px 60px #0000003a}
 .mod-sm{max-width:480px}
 .mod-lg{max-width:920px}
-.mh{padding:16px 20px;border-bottom:1px solid var(--bd);display:flex;align-items:center;justify-content:space-between;position:sticky;top:0;background:#fff;z-index:1;border-radius:15px 15px 0 0}
+.mh{padding:16px 20px;border-bottom:1px solid var(--bd);display:flex;align-items:center;justify-content:space-between;position:sticky;top:0;background:#fff;z-index:1;border-radius:20px 20px 0 0}
 .mt{font-family:'Sora',sans-serif;font-size:14px;font-weight:700;color:var(--nv)}
 .mx{width:28px;height:28px;border-radius:7px;border:none;background:var(--bg);cursor:pointer;display:flex;align-items:center;justify-content:center;color:var(--mu);font-size:16px}
 .mx:hover{background:var(--bd)}
@@ -238,15 +262,15 @@ tbody tr:last-child td{border-bottom:none}
 .fg3{grid-template-columns:1fr 1fr 1fr}
 .fg4{grid-template-columns:1fr 1fr 1fr 1fr}
 .fgp{display:flex;flex-direction:column;gap:4px}
-.flab{font-size:11px;font-weight:700;color:var(--mu);text-transform:uppercase;letter-spacing:.4px}
+.flab{font-size:12.5px;font-weight:500;color:var(--mu)}
 .flab .r{color:var(--rd)}
-.fc{border:1.5px solid var(--bd);border-radius:8px;padding:8px 11px;font-size:13px;color:var(--tx);outline:none;transition:border .15s;background:#fff;width:100%}
-.fc:focus{border-color:var(--nv)}
+.fc{border:1px solid #D5DCE7;border-radius:11px;padding:10px 12px;font-size:13px;color:var(--tx);outline:none;transition:border .15s;background:#fff;width:100%}
+.fc:focus,.srch input:focus,.fsel:focus,.lin:focus{border-color:#2F6BE0;box-shadow:0 0 0 3px #2F6BE022}
 .fc-b{background:#EFF6FF;border-color:#93C5FD;color:#1D4ED8;font-weight:700}
 .fc-g{background:#F0FDF4;border-color:#86EFAC;color:#166534;font-weight:700}
-.sec{background:var(--lt);border:1px solid var(--bd);border-radius:9px;padding:13px;margin-bottom:12px}
-.sec-t{font-size:11px;font-weight:800;color:var(--nv);text-transform:uppercase;letter-spacing:.7px;margin-bottom:10px}
-.lhdr{border-radius:10px;padding:14px 18px;margin-bottom:13px;display:flex;justify-content:space-between;align-items:center}
+.sec{background:var(--lt);border:1px solid var(--bd);border-radius:14px;padding:16px;margin-bottom:12px}
+.sec-t{font-family:'Sora',sans-serif;font-size:13.5px;font-weight:700;color:var(--nv);margin-bottom:10px}
+.lhdr{border-radius:16px;padding:18px 20px;margin-bottom:13px;display:flex;justify-content:space-between;align-items:center}
 .lp{font-family:'Sora',sans-serif;font-size:14px;font-weight:700}
 .lb{font-family:'Sora',sans-serif;font-size:20px;font-weight:800;color:var(--am2)}
 .bars{display:flex;align-items:flex-end;gap:6px;height:120px}
@@ -263,15 +287,15 @@ tbody tr:last-child td{border-bottom:none}
 .tog.on{background:var(--gn)}.tog.on::after{transform:translateX(17px)}
 .tog.off{background:#CBD5E1}
 .fgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:13px}
-.fcard{background:#fff;border:1px solid var(--bd);border-radius:12px;padding:15px;transition:all .15s;cursor:pointer}
+.fcard{background:#fff;border:1px solid var(--bd);border-radius:18px;padding:15px;transition:all .15s;cursor:pointer}
 .fcard:hover{box-shadow:0 4px 14px #0000001a;transform:translateY(-1px)}
 .pp{display:inline-flex;align-items:center;gap:6px;border-radius:8px;padding:5px 11px;margin-bottom:12px;font-size:13px;font-weight:700}
-.lw{min-height:100vh;display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#0d1a2e,#1B2A4A,#2a4a7a)}
+.lw{min-height:100vh;display:flex;align-items:center;justify-content:center;background:radial-gradient(80% 90% at 85% 0%,#23457F 0%,transparent 60%),#0D1A33}
 .lc{background:#fff;border-radius:20px;padding:42px;width:420px;box-shadow:0 32px 80px #0000004d}
 .lin{width:100%;border:1.5px solid var(--bd);border-radius:9px;padding:11px 13px;font-size:14px;color:var(--tx);outline:none;transition:all .18s;background:var(--bg)}
 .lin:focus{border-color:var(--nv);background:#fff}
-.lbtn{width:100%;background:var(--nv);color:#fff;border:none;border-radius:10px;padding:13px;font-size:15px;font-weight:700;font-family:'Sora',sans-serif;cursor:pointer;transition:all .18s;margin-top:8px}
-.lbtn:hover{background:var(--nv2);transform:translateY(-1px)}
+.lbtn{width:100%;background:#FFB020;color:#1B1300;border:none;border-radius:12px;padding:13px;font-size:15px;font-weight:700;font-family:'Sora',sans-serif;cursor:pointer;transition:all .18s;margin-top:8px}
+.lbtn:hover{background:#FFC24D;transform:translateY(-1px)}
 .g2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
 .g23{display:grid;grid-template-columns:2fr 1fr;gap:14px}
 .c-gn{color:var(--gn)}.c-rd{color:var(--rd)}.c-am{color:var(--am)}.c-nv{color:var(--nv)}.c-mu{color:var(--mu)}
@@ -280,9 +304,10 @@ tbody tr:last-child td{border-bottom:none}
 .toast{position:fixed;top:18px;right:18px;z-index:999;background:#fff;border:1px solid var(--bd);border-radius:12px;padding:12px 16px;box-shadow:0 8px 24px #00000020;display:flex;align-items:center;gap:10px;font-size:13px;font-weight:600;border-left:4px solid var(--gn);min-width:280px;animation:tin .25s ease}
 @keyframes tin{from{opacity:0;transform:translateX(40px)}to{opacity:1;transform:none}}
 hr.dv{border:none;border-top:1px solid var(--bd);margin:14px 0}
-.tabs{display:flex;gap:2px;border-bottom:2px solid var(--bd);margin-bottom:16px}
-.tab{padding:9px 18px;font-size:13px;font-weight:600;cursor:pointer;border:none;background:none;color:var(--mu);border-bottom:2px solid transparent;margin-bottom:-2px;transition:all .15s}
-.tab.on{color:var(--nv);border-bottom-color:var(--am2)}
+.tabs{display:flex;gap:4px;margin-bottom:16px;background:#E6EBF3;border-radius:14px;padding:4px;max-width:100%;overflow-x:auto;scrollbar-width:none}
+.tab{padding:9px 16px;font-size:13px;font-weight:600;cursor:pointer;border:none;background:none;color:var(--mu);border-radius:11px;white-space:nowrap;flex-shrink:0;transition:background .15s}
+.tab:hover{color:var(--nv)}
+.tab.on{color:var(--nv);background:#fff;box-shadow:0 1px 3px #0D1A3322}
 .adv-warn{background:#FFFBEB;border:1px solid #FDE68A;border-radius:8px;padding:4px 9px;font-size:11px;color:#B45309;font-weight:700}
 .adv-ok{background:#F0FDF4;border:1px solid #BBF7D0;border-radius:8px;padding:4px 9px;font-size:11px;color:#166534;font-weight:700}
 
@@ -328,6 +353,10 @@ hr.dv{border:none;border-top:1px solid var(--bd);margin:14px 0}
   .kg{grid-template-columns:repeat(2,1fr);gap:9px}
   .kc{padding:12px 13px}
   .kv{font-size:16px}
+  .stat{padding:13px;gap:10px}
+  .stat-i{width:34px;height:34px;border-radius:11px;font-size:15px}
+  .spv{font-size:16px}
+  .sp{padding:12px 14px}
 
   /* Report grid: 1 col */
   .rg{grid-template-columns:1fr}
@@ -336,8 +365,10 @@ hr.dv{border:none;border-top:1px solid var(--bd);margin:14px 0}
   .fstrip{flex-wrap:wrap;gap:6px}
   .fstrip .btn{font-size:12px;padding:7px 11px}
   .srch input{width:100% !important}
-  .srch{flex:1;min-width:0}
-  .fsel{flex:1}
+  .srch{flex:1 1 100%;min-width:0}
+  .fsel{flex:1 1 40%;min-width:0}
+  .page input[type="date"]{flex:1 1 38%;min-width:118px}
+  .resp-kpi5,.cf-kpi{gap:9px !important}
 
   /* Stats strip: wrap */
   .ss{flex-wrap:wrap;gap:7px}
@@ -400,8 +431,8 @@ hr.dv{border:none;border-top:1px solid var(--bd);margin:14px 0}
   .resp-3col{grid-template-columns:1fr !important}
   .resp-6col{grid-template-columns:repeat(2,1fr) !important}
   .resp-report-grid{grid-template-columns:1fr !important}
-  .kg{grid-template-columns:1fr}
-  .sp{min-width:100%}
+  .kg{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .sp{min-width:calc(50% - 6px)}
   .page{padding:10px}
   .topbar{padding:0 10px}
 
@@ -468,7 +499,7 @@ const Tog = ({on,onClick}) => <button className={`tog ${on?"on":"off"}`} onClick
 const Toast = ({msg}) => msg ? <div className="toast">✅ {msg}</div> : null;
 const ConfirmDel = ({msg,onYes,onNo}) => (
   <div className="mov"><div className="mod mod-sm">
-    <div className="mh"><span className="mt">⚠️ Confirm Delete</span><MX onClick={onNo}/></div>
+    <div className="mh"><span className="mt">⚠ Confirm Delete</span><MX onClick={onNo}/></div>
     <div className="mb"><p style={{fontSize:14,lineHeight:1.6}}>{msg}</p></div>
     <div className="mft"><button className="btn b-o" onClick={onNo}>Cancel</button><button className="btn b-r" onClick={onYes}>🗑 Delete</button></div>
   </div></div>
@@ -599,7 +630,7 @@ const TripModal = ({init,clients,vendors,fleet,staff=[],trips=[],customVtypes,se
             background:current===m?"#1B2A4A":"#F8FAFC",
             color:current===m?"#fff":"#64748B",transition:"all .15s"}}
           onClick={()=>onChange(m)}>
-          {m==="lumpSum"?"💰 Lump Sum":"⚖️ Per Ton"}
+          {m==="lumpSum"?"💰 Lump Sum":"⚖ Per Ton"}
         </button>
       ))}
     </div>
@@ -607,8 +638,8 @@ const TripModal = ({init,clients,vendors,fleet,staff=[],trips=[],customVtypes,se
 
   return (
     <div className="mov"><div className="mod" style={{maxWidth:680}}>
-      <div className="mh" style={{background:"linear-gradient(135deg,#0F1C34,#1B2A4A)"}}>
-        <span className="mt" style={{color:"#fff"}}>{isEdit?"✏️ Edit Trip":"➕ New Trip Entry"}</span>
+      <div className="mh" style={{background:HERO}}>
+        <span className="mt" style={{color:"#fff"}}>{isEdit?"✏ Edit Trip":"➕ New Trip Entry"}</span>
         <MX onClick={onClose}/>
       </div>
 
@@ -618,7 +649,7 @@ const TripModal = ({init,clients,vendors,fleet,staff=[],trips=[],customVtypes,se
           background:pv>=0?"linear-gradient(135deg,#ECFDF5,#D1FAE5)":"linear-gradient(135deg,#FEF2F2,#FECACA)",
           border:`1.5px solid ${pv>=0?"#86EFAC":"#FCA5A5"}`}}>
           <div style={{fontSize:11,fontWeight:700,color:pv>=0?"#166534":"#991B1B",textTransform:"uppercase",letterSpacing:".4px"}}>
-            {pv>=0?"✅ Net Profit":"⚠️ Loss"}
+            {pv>=0?"✅ Net Profit":"⚠ Loss"}
           </div>
           <div style={{fontSize:18,fontWeight:800,color:pv>=0?"#166534":"#DC2626"}}>{pkr(pv)}</div>
           <div style={{fontSize:11,color:pv>=0?"#166534":"#991B1B",opacity:.7}}>{margin}% margin</div>
@@ -825,7 +856,7 @@ const TripModal = ({init,clients,vendors,fleet,staff=[],trips=[],customVtypes,se
             )}
             {/* Weight Station Charges — TWO separate fields */}
             <div style={{marginTop:8,background:"#FAFAFA",borderRadius:9,border:"1px solid #E5E7EB",padding:"10px 12px"}}>
-              <div style={{fontSize:10,fontWeight:800,color:"#374151",marginBottom:8}}>⚖️ Weight Station Charges</div>
+              <div style={{fontSize:10,fontWeight:800,color:"#374151",marginBottom:8}}>⚖ Weight Station Charges</div>
               <div className="fg fg2">
                 <div className="fgp">
                   <label className="flab" style={{color:"#166534",fontWeight:700,fontSize:10}}>↑ Client Side (Rs)</label>
@@ -948,7 +979,7 @@ const TripModal = ({init,clients,vendors,fleet,staff=[],trips=[],customVtypes,se
         {/* Halting Charges — TWO separate fields: client amount vs vendor amount */}
         <div className="sec" style={{marginBottom:12,background:"#FFFBEB",borderColor:"#FDE68A"}}>
           <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:8}}>
-            <div className="sec-t" style={{color:"#B45309",marginBottom:0}}>⏱️ Halting Charges (Vehicle waited &gt;24h)</div>
+            <div className="sec-t" style={{color:"#B45309",marginBottom:0}}>⏱ Halting Charges (Vehicle waited &gt;24h)</div>
             {(()=>{const ch=parseFloat(f.clientHalting)||0,vh=parseFloat(f.vendorHalting)||0,net=ch-vh;
               return net!==0&&<span style={{fontSize:10,background:net>0?"#DCFCE7":"#FEF2F2",color:net>0?"#166534":"#DC2626",padding:"3px 10px",borderRadius:20,fontWeight:700}}>
                 {net>0?"PGT gains ":"PGT pays "}{pkr(Math.abs(net))} extra
@@ -1106,7 +1137,7 @@ const PaymentModal = ({party,type,onClose,onSave,initPayment=null,customBanks:pr
   const amt=parseFloat(f.amount)||0;
   return (
     <div className="mov"><div className="mod mod-sm">
-      <div className="mh"><span className="mt">{isEdit?"✏️ Edit Payment":(type==="client"?"💰 Record Receipt":"💳 Record Payment")}</span><MX onClick={onClose}/></div>
+      <div className="mh"><span className="mt">{isEdit?"✏ Edit Payment":(type==="client"?"💰 Record Receipt":"💳 Record Payment")}</span><MX onClick={onClose}/></div>
       <div className="mb">
         <div style={{background:"var(--bg)",borderRadius:9,padding:"11px 14px",marginBottom:14}}>
           <div style={{fontWeight:700,fontSize:14,color:"var(--nv)"}}>{party.name}</div>
@@ -1177,7 +1208,7 @@ const LedgerModal = ({party,entries,type,onClose,onPayment,canPay=true,onEditPay
     <div className="mov"><div className="mod mod-lg">
       <div className="mh"><span className="mt">📒 Ledger — {party.name}</span><MX onClick={onClose}/></div>
       <div className="mb">
-        <div className="lhdr" style={{background:isC?"linear-gradient(135deg,#1B2A4A,#243558)":"linear-gradient(135deg,#4C1D95,#6D28D9)"}}>
+        <div className="lhdr" style={{background:HERO}}>
           <div>
             <div style={{fontSize:10,color:"#fff8",marginBottom:3}}>{isC?"CLIENT":"VENDOR"} ACCOUNT STATEMENT</div>
             <div className="lp" style={{color:"#fff"}}>{party.name}</div>
@@ -1226,7 +1257,7 @@ const LedgerModal = ({party,entries,type,onClose,onPayment,canPay=true,onEditPay
                   <td style={{fontFamily:"monospace",fontSize:11,fontWeight:700,color:isC?"var(--nv)":"#6D28D9"}}>{e.vno}</td>
                   <td style={{maxWidth:220,whiteSpace:"normal"}}>
                     {e.desc}
-                    {e.editedAt&&<div style={{fontSize:9,color:"#94A3B8",marginTop:2}}>✏️ Edited {e.editedAt} by {e.editedBy||'user'} (was {pkr(e.oldAmount||0)})</div>}
+                    {e.editedAt&&<div style={{fontSize:9,color:"#94A3B8",marginTop:2}}>✏ Edited {e.editedAt} by {e.editedBy||'user'} (was {pkr(e.oldAmount||0)})</div>}
                   </td>
                   <td className="c-nv fw7" style={{textAlign:"right"}}>
                     {e.debit?pkr(e.debit):"—"}
@@ -1258,7 +1289,7 @@ const LedgerModal = ({party,entries,type,onClose,onPayment,canPay=true,onEditPay
                     {e.credit>0&&canPay&&onEditPayment&&<button
                       onClick={()=>onEditPayment(e)}
                       title="Edit this payment"
-                      style={{marginLeft:6,background:"var(--am)",border:"none",borderRadius:5,padding:"2px 7px",fontSize:10,cursor:"pointer",color:"#fff",fontWeight:700}}>✏️ Edit</button>}
+                      style={{marginLeft:6,background:"var(--am)",border:"none",borderRadius:5,padding:"2px 7px",fontSize:10,cursor:"pointer",color:"#fff",fontWeight:700}}>✏ Edit</button>}
                   </td>
                   <td style={{textAlign:"right",fontWeight:800,fontFamily:"'Sora',sans-serif",color:e.balance>=0?"var(--nv)":"var(--rd)"}}>{pkr(e.balance)}</td>
                 </tr>
@@ -1267,7 +1298,7 @@ const LedgerModal = ({party,entries,type,onClose,onPayment,canPay=true,onEditPay
             </tbody>
           </table>
           {!isC&&<div style={{padding:"7px 11px",background:"#FFFBEB",borderTop:"1px solid #FDE68A",fontSize:10,color:"#92400E"}}>
-            ⚠️ Munshiyana shown for reference only — does NOT reduce vendor payable amount
+            ⚠ Munshiyana shown for reference only — does NOT reduce vendor payable amount
           </div>}
         </div>
       </div>
@@ -1283,7 +1314,7 @@ const LedgerModal = ({party,entries,type,onClose,onPayment,canPay=true,onEditPay
             : `<tr><td>${i+1}</td><td>${e.date}</td><td>${e.vno}</td><td>${e.desc}</td><td class="r rd">${e.debit?pkr(e.debit):""}</td><td class="r" style="color:#B45309">${e.munshiyana?pkr(e.munshiyana):"—"}</td><td class="r gn">${e.credit?pkr(e.credit):""}</td><td class="r">${pkr(e.balance)}</td></tr>`
           ).join("");
           const footer = isC ? "" : '<tr><td colspan="8" style="font-size:10px;color:#92400E;padding:8px;background:#FFFBEB">⚠️ Munshiyana is shown for reference only — does NOT reduce vendor payable amount</td></tr>';
-          printHTML(`<table><thead><tr>${hdrs}</tr></thead><tbody>${rows}${footer}</tbody></table>`,`Ledger - ${party.name}`,'landscape');
+          printHTML(`${buildLH(`ACCOUNT LEDGER — ${party.name.toUpperCase()}`,[{l:isC?'Outstanding':'Payable',v:pkr(party.balance)}])}<table><thead><tr>${hdrs}</tr></thead><tbody>${rows}${footer}</tbody></table>`,`Ledger - ${party.name}`,'landscape');
         }}>🖨 Print PDF</button>
         <button className="btn b-p" onClick={onClose}>Close</button>
       </div>
@@ -1297,7 +1328,7 @@ const FleetModal = ({init,onClose,onSave}) => {
   const [f,sf]=useState(init||{reg:"",type:"40 Ft Container",owner:"Owner Driver",broker:"",status:"Available",ins:"",yr:2022,notes:""});
   return (
     <div className="mov"><div className="mod">
-      <div className="mh"><span className="mt">{isEdit?"✏️ Edit Vehicle":"🚛 Add Vehicle"}</span><MX onClick={onClose}/></div>
+      <div className="mh"><span className="mt">{isEdit?"✏ Edit Vehicle":"🚛 Add Vehicle"}</span><MX onClick={onClose}/></div>
       <div className="mb">
         <div className="fg fg3 mb14">
           <div className="fgp"><label className="flab">Registration # *</label><input className="fc" placeholder="JW-6444" value={f.reg} onChange={e=>sf(p=>({...p,reg:e.target.value}))}/></div>
@@ -1427,7 +1458,8 @@ const Sparkline = ({data, color="#1B2A4A", h=28}) => {
 };
 
 // ─── PAGES ───────────────────────────────────────────────
-const Dashboard = ({trips: recentTrips,clients,vendors,fleet,expenses=[],go,userRole="Super Admin"}) => {
+const DashStatus = ({s}) => <Bdg s={s} cfg={ST}/>;
+const Dashboard = ({trips: recentTrips,clients,vendors,fleet,expenses=[],payroll=[],go,userRole="Super Admin"}) => {
   // App state holds only the newest 50 trips; the period filter needs every month.
   const [trips, setDashTrips] = useState(recentTrips);
   useEffect(() => {
@@ -1454,9 +1486,11 @@ const Dashboard = ({trips: recentTrips,clients,vendors,fleet,expenses=[],go,user
     if (dTo) params.to = dTo;
     if (dMo) params.month = dMo;
     if (dYr) params.year = dYr;
-    API.fetchOverview(params).then(r => setOverview(r.data)).catch(() => setOverview(null));
+    let live = true; // ignore a slow reply for a period that is no longer selected
+    API.fetchOverview(params).then(r => { if (live) setOverview(r.data); }).catch(() => { if (live) setOverview(null); });
+    return () => { live = false; };
   }, [dMo, dYr, dFrom, dTo]);
-  const dPeriodLbl = dFrom&&dTo ? `${dFrom} → ${dTo}`
+  const dPeriodLbl = dFrom||dTo ? `${dFrom||'Start'} → ${dTo||'Today'}`
     : dMo ? (()=>{const[y,m]=dMo.split('-');return ['','Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][+m]+' '+y;})()
     : dYr ? `Year ${dYr}` : 'All Time';
   // Filter trips based on selected period
@@ -1495,7 +1529,7 @@ const Dashboard = ({trips: recentTrips,clients,vendors,fleet,expenses=[],go,user
   }) : [2,1,0].map(offset => {
     const d = new Date(nowRef.getFullYear(), nowRef.getMonth() - offset, 1);
     const key = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;
-    const mt = trips.filter(t => (t.date||'').slice(0,7) === key);
+    const mt = trips.filter(t => isBilled(t) && (t.date||'').slice(0,7) === key);
     const mRev  = mt.reduce((s,t)=>s+(t.cFreight||0),0);
     const mCost = mt.reduce((s,t)=>s+(t.vFreight||0)+(t.vendorHalting||0)+(t.vendorWeightStation||0),0);
     const mProf = mt.reduce((s,t)=>s+(t.profit||0),0);
@@ -1508,396 +1542,78 @@ const Dashboard = ({trips: recentTrips,clients,vendors,fleet,expenses=[],go,user
 
   const topC=overview?.topClients?.length
     ? overview.topClients.map(c => [c.name, c.revenue])
-    : Object.entries(fdTrips.reduce((a,t)=>{a[t.client]=(a[t.client]||0)+t.cFreight;return a},{})).sort((a,b)=>b[1]-a[1]).slice(0,5);
-  const CLR=["#1B2A4A","#3B82F6","#16A34A","#8B5CF6","#F59E0B"];
-  const mx2=Math.max(...monthData.map(d=>Math.max(d.prof,d.exp)),1)*1.1;
-
-  // Mini sparkbars for KPI cards
-  const Bars=({data,color})=>{
-    const mx=Math.max(...data)||1;
-    return <div style={{display:"flex",alignItems:"flex-end",gap:2,height:24}}>
-      {data.map((v,i)=><div key={i} style={{flex:1,height:Math.max((v/mx)*100,8)+"%",background:i===data.length-1?color:"#E2E8F0",borderRadius:"2px 2px 0 0"}}/>)}
-    </div>;
-  };
-
-  // SVG smooth line chart
-  const W=540,H=140;
-  const keys=["rev","cost","prof"],colors=["#3B82F6","#F59E0B","#22C55E"];
-  const keyLbl={rev:"Rev",cost:"Cost",prof:"Profit"};
-  const allV=keys.flatMap(k=>monthData.map(d=>d[k]));
-  const mn=Math.min(...allV)*0.85,mxV=Math.max(...allV)*1.08||1;
-  const cx=i=>(i/(monthData.length-1))*(W-40)+20;
-  const cy=v=>H-((v-mn)/(mxV-mn||1))*(H-10)-5;
-  const mkP=pts=>{let d="M "+cx(0)+" "+cy(pts[0]);for(let i=1;i<pts.length;i++){const m=(cx(i-1)+cx(i))/2;d+=" C "+m+" "+cy(pts[i-1])+", "+m+" "+cy(pts[i])+", "+cx(i)+" "+cy(pts[i]);}return d;};
-  // End labels (latest month) — shift right + vertical deconflict so close values stay readable
-  const lastI = monthData.length - 1;
-  const lastX = cx(lastI);
-  const endLabels = (() => {
-    const last = monthData[lastI] || {};
-    const rows = keys.map((k, i) => ({
-      k, i, color: colors[i],
-      text: `${keyLbl[k]} ${fmtAmt(last[k])}`,
-      y: cy(last[k] || 0),
-      rawY: cy(last[k] || 0),
-    })).sort((a, b) => a.rawY - b.rawY);
-    const minGap = 14;
-    for (let i = 1; i < rows.length; i++) {
-      if (rows[i].y - rows[i - 1].y < minGap) rows[i].y = rows[i - 1].y + minGap;
-    }
-    // Keep within chart vertical bounds
-    const top = 10, bot = H - 4;
-    if (rows.length && rows[0].y < top) {
-      const shift = top - rows[0].y;
-      rows.forEach(r => { r.y += shift; });
-    }
-    if (rows.length && rows[rows.length - 1].y > bot) {
-      const shift = rows[rows.length - 1].y - bot;
-      rows.forEach(r => { r.y -= shift; });
-    }
-    // Re-enforce gaps after clamp
-    for (let i = 1; i < rows.length; i++) {
-      if (rows[i].y - rows[i - 1].y < minGap) rows[i].y = rows[i - 1].y + minGap;
-    }
-    return rows;
-  })();
-
-  // Ring donut
-  const rSlices=[{v:fStat("On Trip"),c:"#F59E0B",l:"On Trip"},{v:fStat("Available"),c:"#22C55E",l:"Available"},{v:fStat("Maintenance"),c:"#EF4444",l:"Maintenance"},{v:0,c:"#CBD5E1",l:"Inactive"}];
-  const rTotal=rSlices.reduce((s,x)=>s+x.v,0)||1;
-  let cumR=-90;
-  const rArcs=rSlices.map(sl=>{
-    const sw=(sl.v/rTotal)*360,a1=cumR*Math.PI/180,a2=(cumR+sw)*Math.PI/180;
-    const x1=55+44*Math.cos(a1),y1=55+44*Math.sin(a1),x2=55+44*Math.cos(a2),y2=55+44*Math.sin(a2);
-    cumR+=sw;
-    return {d:"M "+x1+" "+y1+" A 44 44 0 "+(sw>180?1:0)+" 1 "+x2+" "+y2,c:sl.c,v:sl.v,l:sl.l};
+    : Object.entries(billedTrips.reduce((a,t)=>{a[t.client]=(a[t.client]||0)+t.cFreight;return a},{})).sort((a,b)=>b[1]-a[1]).slice(0,5);
+  // The API already returns up to six months of these same totals, limited to the selected period.
+  const periodMonths = (overview?.months || []).map(r => {
+    const [y, m] = r.key.split('-');
+    return { m: MN_SHORT[(+m || 1) - 1], key: r.key, yr: +y, rev: r.rev, cost: r.cost, prof: r.prof, exp: r.exp };
+  });
+  // One month selected: draw that month week by week instead of a single dot.
+  const weeksOf = ({ key, m, yr }) => [[1,7],[8,14],[15,21],[22,31]].map(([d1, d2]) => {
+    const inWeek = x => (x.date||'').slice(0,7) === key && +x.date.slice(8,10) >= d1 && +x.date.slice(8,10) <= d2 && (!dFrom || x.date >= dFrom) && (!dTo || x.date <= dTo);
+    const wt = trips.filter(t => isBilled(t) && inWeek(t));
+    return {
+      m: d1 === 22 ? `22+ ${m}` : `${d1}–${d2} ${m}`, key: `${key}-${d1}`, yr,
+      rev: wt.reduce((s,t)=>s+(t.cFreight||0),0),
+      cost: wt.reduce((s,t)=>s+(t.vFreight||0)+(t.vendorHalting||0)+(t.vendorWeightStation||0),0),
+      prof: wt.reduce((s,t)=>s+(t.profit||0),0),
+      exp: (expenses||[]).filter(e => e.type === 'out' && inWeek(e)).reduce((s,e)=>s+(e.amt||0),0),
+    };
+  });
+  const chartMonths = periodMonths.length >= 2 ? periodMonths
+    : dHasFilter ? (periodMonths.length ? weeksOf(periodMonths[0]) : [])
+    : monthData;
+  const stripMonths = dHasFilter ? periodMonths.slice(-3) : monthData;
+  const coProfit = companyProfit({ tripProfit: prof, payroll, expenses, inPeriod: d =>
+    (!dFrom||d>=dFrom)&&(!dTo||d<=dTo)&&(!dMo||d.slice(0,7)===dMo)&&(!dYr||d.slice(0,4)===dYr) });
+  const MN_LONG = ["","Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+  const lowMarginN = overview ? overview.lowMarginCount : lowMarginActiveTrips(fdTrips).length;
+  const tripTotal = overview?.tripCount ?? trips.length;
+  const statuses = [["Booked","#3B82F6"],["In Transit","#F59E0B"],["Delivered","#22C55E"],["Invoiced","#8B5CF6"],["Paid","#0F766E"]].map(([l,c])=>{
+    const n = overview?.statusCounts ? (overview.statusCounts[l] || 0) : trips.filter(t=>t.status===l).length;
+    return { l, c, n, pct: tripTotal ? Math.round(n/tripTotal*100) : 0 };
   });
 
   return (
-    <div>
-      <BriefingCard userRole={userRole} />
-      {/* ── PERIOD FILTER BAR ── */}
-      <div style={{background:"#fff",border:"1.5px solid var(--bd)",borderRadius:12,padding:"12px 16px",marginBottom:14,display:"flex",flexWrap:"wrap",gap:10,alignItems:"center"}}>
-        <div style={{fontSize:11,fontWeight:700,color:"var(--nv)",letterSpacing:".5px",marginRight:4}}>📅 DASHBOARD PERIOD:</div>
-        <select value={dMo} onChange={e=>{setDMo(e.target.value);setDYr('');setDFrom('');setDTo('');}}
-          style={{padding:"6px 12px",borderRadius:8,border:"1.5px solid var(--bd)",fontSize:12,background:"var(--bg)",color:"var(--tx)",cursor:"pointer",fontFamily:"inherit",minWidth:130}}>
-          <option value="">All Months</option>
-          {[...new Set(trips.map(t=>t.date?.slice(0,7)).filter(Boolean))].sort().reverse().map(m=>{
-            const [yr,mo]=m.split('-');
-            const mn=["","Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][parseInt(mo)];
-            return <option key={m} value={m}>{mn} {yr}</option>;
-          })}
-        </select>
-        <select value={dYr} onChange={e=>{setDYr(e.target.value);setDMo('');setDFrom('');setDTo('');}}
-          style={{padding:"6px 12px",borderRadius:8,border:"1.5px solid var(--bd)",fontSize:12,background:"var(--bg)",color:"var(--tx)",cursor:"pointer",fontFamily:"inherit",minWidth:100}}>
-          <option value="">All Years</option>
-          {[...new Set(trips.map(t=>t.date?.slice(0,4)).filter(Boolean))].sort().reverse().map(y=><option key={y} value={y}>{y}</option>)}
-        </select>
-        <input type="date" value={dFrom} onChange={e=>{setDFrom(e.target.value);setDMo('');setDYr('');}}
-          style={{padding:"6px 10px",borderRadius:8,border:"1.5px solid var(--bd)",fontSize:12,background:"var(--bg)",color:"var(--tx)",fontFamily:"inherit"}}/>
-        <span style={{fontSize:11,color:"var(--mu)"}}>to</span>
-        <input type="date" value={dTo} onChange={e=>{setDTo(e.target.value);setDMo('');setDYr('');}}
-          style={{padding:"6px 10px",borderRadius:8,border:"1.5px solid var(--bd)",fontSize:12,background:"var(--bg)",color:"var(--tx)",fontFamily:"inherit"}}/>
-        {dHasFilter&&<button onClick={()=>{setDMo('');setDYr('');setDFrom('');setDTo('');}}
-          style={{padding:"6px 14px",borderRadius:8,border:"1.5px solid var(--rd)",background:"#FEF2F2",color:"var(--rd)",fontSize:11,cursor:"pointer",fontWeight:700}}>✕ Clear</button>}
-        {dHasFilter&&<div style={{marginLeft:"auto",background:"linear-gradient(135deg,#4F46E5,#06B6D4)",borderRadius:20,padding:"4px 14px",fontSize:11,fontWeight:700,color:"#fff"}}>
-          Showing: {dPeriodLbl} · {fdTrips.length} trips
-        </div>}
-        {!dHasFilter&&<div style={{marginLeft:"auto",fontSize:11,color:"var(--mu)"}}>Showing all-time data · {trips.length} trips</div>}
-      </div>
-
-      {/* KPI CARDS */}
-      <div className="kg" style={{marginBottom:16}}>
-        {[
-          {icon:"💰",label:"Total Receivable",value:pkr(recv),sub:clients.filter(c=>c.balance>0).length+" clients outstanding — click to view",bars:[4200,4800,5000,5173,Math.round(recv/1000)],color:"#2563EB",bg:"linear-gradient(135deg,#EFF6FF,#DBEAFE)",border:"#BFDBFE",pg:"clients"},
-          {icon:"🏦",label:"Total Payable",value:pkr(pay),sub:vendors.filter(v=>v.balance>0).length+" vendors pending — click to view",bars:[8200,9100,9800,10200,Math.round(pay/1000)],color:"#DC2626",bg:"linear-gradient(135deg,#FEF2F2,#FEE2E2)",border:"#FECACA",pg:"vendors"},
-          {icon:"📈",label:dHasFilter?`Net Profit (${dPeriodLbl})`:"Net Profit",value:pkr(prof),sub:(rev?((prof/rev)*100).toFixed(1):0)+"% margin · "+fdTrips.length+" trips — click to view",bars:monthData.slice(1).map(d=>Math.round(d.prof/1000)),color:"#16A34A",bg:"linear-gradient(135deg,#F0FDF4,#DCFCE7)",border:"#BBF7D0",pg:"trips"},
-          {icon:"🚛",label:"Fleet Active",value:onTrip+"/"+fleet.length,sub:fStat("Available")+" available · "+fStat("Maintenance")+" in repair — click to view",bars:[5,4,6,5,onTrip],color:"#D97706",bg:"linear-gradient(135deg,#FFFBEB,#FEF3C7)",border:"#FDE68A",pg:"fleet"},
-        ].map((k,i)=>(
-          <div key={i} onClick={()=>k.pg&&canAccess(userRole,k.pg)&&go(k.pg)} style={{background:k.bg,border:"1px solid "+k.border,borderRadius:13,padding:"14px 16px",cursor:(k.pg&&canAccess(userRole,k.pg))?"pointer":"default",transition:"transform .15s,box-shadow .15s"}}
-            onMouseEnter={e=>{if(k.pg){e.currentTarget.style.transform="translateY(-2px)";e.currentTarget.style.boxShadow="0 6px 20px #0000001a";}}}
-            onMouseLeave={e=>{e.currentTarget.style.transform="";e.currentTarget.style.boxShadow="";}}>
-            <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:8}}>
-              <div style={{width:34,height:34,borderRadius:9,background:"#fff",display:"flex",alignItems:"center",justifyContent:"center",fontSize:16,boxShadow:"0 2px 6px #0000000f"}}>{k.icon}</div>
-              <Bars data={k.bars} color={k.color}/>
-            </div>
-            <div style={{fontFamily:"'Sora',sans-serif",fontSize:19,fontWeight:900,color:"#1E293B"}}>{k.value}</div>
-            <div style={{fontSize:10,fontWeight:700,color:"#64748B",textTransform:"uppercase",letterSpacing:".5px",marginTop:3}}>{k.label}</div>
-            <div style={{fontSize:11,color:k.color,fontWeight:600,marginTop:3}}>{k.sub}{k.pg&&<span style={{marginLeft:6,opacity:.7}}>→</span>}</div>
-          </div>
-        ))}
-      </div>
-
-      {/* LINE CHART + TRIP STATUS */}
-      <div style={{display:"grid",gridTemplateColumns:"2fr 1fr",gap:13,marginBottom:13}}>
-        <div style={{background:"#fff",border:"1px solid var(--bd)",borderRadius:13,overflow:"hidden"}}>
-          <div style={{background:"linear-gradient(135deg,#1B2A4A,#243558)",padding:"13px 18px",display:"flex",justifyContent:"space-between",alignItems:"center"}}>
-            <div>
-              <div style={{fontFamily:"'Sora',sans-serif",fontWeight:800,color:"#fff",fontSize:13}}>Revenue, Cost &amp; Profit Trend</div>
-              <div style={{fontSize:10,color:"#ffffff60",marginTop:1}}>{trendLbl} · last 3 months</div>
-            </div>
-            <div style={{display:"flex",gap:12}}>
-              {[["Revenue","#60A5FA"],["Cost","#FBBF24"],["Profit","#4ADE80"]].map(([l,c])=>(
-                <div key={l} style={{display:"flex",alignItems:"center",gap:4}}>
-                  <div style={{width:18,height:3,background:c,borderRadius:2}}/>
-                  <span style={{fontSize:10,color:"#ffffff70",fontWeight:600}}>{l}</span>
-                </div>
-              ))}
-            </div>
-          </div>
-          <div style={{padding:"14px 16px 6px"}}>
-            <svg viewBox={"-30 -8 "+(W+110)+" "+(H+30)} style={{width:"100%",height:"auto",display:"block",overflow:"visible"}}>
-              <defs>
-                {keys.map((k,i)=>(
-                  <linearGradient key={k} id={"dlg"+k} x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor={colors[i]} stopOpacity="0.15"/>
-                    <stop offset="100%" stopColor={colors[i]} stopOpacity="0"/>
-                  </linearGradient>
-                ))}
-              </defs>
-              {[0,.25,.5,.75,1].map((t,i)=>{
-                const v=mn+(mxV-mn)*t,y=cy(v);
-                return <g key={i}>
-                  <line x1={20} y1={y} x2={W-20} y2={y} stroke="#E8ECF3" strokeWidth="1" strokeDasharray={i===0?"none":"4 3"}/>
-                  <text x={14} y={y+4} textAnchor="end" fontSize="8" fill="#94A3B8">{v>=1e6?(v/1e6).toFixed(1)+"M":v>=1000?(v/1000).toFixed(0)+"K":v.toFixed(0)}</text>
-                </g>;
-              })}
-              {keys.map((k,i)=>{
-                const pts=monthData.map(d=>d[k]);
-                const areaD=mkP(pts)+" L "+cx(monthData.length-1)+" "+H+" L "+cx(0)+" "+H+" Z";
-                return <g key={k}>
-                  <path d={areaD} fill={"url(#dlg"+k+")"}/>
-                  <path d={mkP(pts)} fill="none" stroke={colors[i]} strokeWidth="2.5" strokeLinecap="round"/>
-                  {monthData.map((d,j)=>(
-                    <circle key={j} cx={cx(j)} cy={cy(d[k])} r={j===lastI?5:3} fill={colors[i]} stroke="#fff" strokeWidth="2"/>
-                  ))}
-                </g>;
-              })}
-              {/* Deconflicted end-of-series labels (avoids Oct overlap when Rev≈Cost) */}
-              {endLabels.map(lb=>(
-                <g key={"endlbl-"+lb.k}>
-                  <line x1={lastX+6} y1={lb.rawY} x2={lastX+14} y2={lb.y} stroke={lb.color} strokeWidth="1" strokeOpacity="0.55"/>
-                  <rect x={lastX+14} y={lb.y-8} width={Math.max(52, lb.text.length*5.2)} height={12} rx="3" fill="#fff" stroke={lb.color} strokeWidth="1" strokeOpacity="0.35"/>
-                  <text x={lastX+18} y={lb.y+1.5} textAnchor="start" fontSize="8.5" fill={lb.color} fontWeight="800">{lb.text}</text>
-                </g>
-              ))}
-              {monthData.map((d,i)=><text key={i} x={cx(i)} y={H+18} textAnchor="middle" fontSize="10" fill="#64748B" fontWeight="600">{d.m}</text>)}
-            </svg>
-          </div>
-          <div style={{display:"grid",gridTemplateColumns:`repeat(${monthData.length},1fr)`,borderTop:"1px solid var(--bd)"}}>
-            {monthData.map((d,i)=>(
-              <div key={i} style={{textAlign:"center",padding:"8px 4px",borderRight:i<monthData.length-1?"1px solid var(--bd)":undefined,background:i===monthData.length-1?"#F8FAFC":"transparent"}}>
-                <div style={{fontSize:10,color:"var(--mu)",fontWeight:700}}>{d.m} {String(d.yr).slice(2)}</div>
-                <div style={{fontFamily:"'Sora',sans-serif",fontSize:11,fontWeight:800,color:"var(--nv)",marginTop:1}}>{fmtAmt(d.rev)}</div>
-                <div style={{fontSize:10,color:"var(--gn)",fontWeight:700}}>{fmtAmt(d.prof)}</div>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        <div style={{background:"#fff",border:"1px solid var(--bd)",borderRadius:13,overflow:"hidden"}}>
-          <div style={{background:"linear-gradient(135deg,#7C3AED,#6D28D9)",padding:"13px 17px"}}>
-            <div style={{fontFamily:"'Sora',sans-serif",fontWeight:800,color:"#fff",fontSize:13}}>Trip Status</div>
-            <div style={{fontSize:10,color:"#ffffff60",marginTop:1}}>{overview?.tripCount ?? trips.length} total trips</div>
-          </div>
-          <div style={{padding:"13px 16px"}}>
-            {[["Booked","#3B82F6"],["In Transit","#F59E0B"],["Delivered","#22C55E"],["Invoiced","#8B5CF6"],["Paid","#10B981"]].map(([s,c])=>{
-              const n = overview?.statusCounts ? (overview.statusCounts[s] || 0) : trips.filter(t=>t.status===s).length;
-              const denom = overview?.tripCount ?? trips.length;
-              const pct=denom?Math.round(n/denom*100):0;
-              return (
-                <div key={s} style={{marginBottom:10}}>
-                  <div style={{display:"flex",justifyContent:"space-between",marginBottom:3,alignItems:"center"}}>
-                    <div style={{display:"flex",alignItems:"center",gap:6}}>
-                      <div style={{width:7,height:7,borderRadius:"50%",background:c}}/>
-                      <span style={{fontSize:11,fontWeight:600,color:"var(--tx)"}}>{s}</span>
-                    </div>
-                    <div style={{display:"flex",gap:7,alignItems:"center"}}>
-                      <span style={{fontFamily:"'Sora',sans-serif",fontSize:13,fontWeight:800,color:"var(--nv)"}}>{n}</span>
-                      <span style={{fontSize:10,color:"var(--mu)",width:26,textAlign:"right"}}>{pct}%</span>
-                    </div>
-                  </div>
-                  <div style={{height:5,background:"#F1F5F9",borderRadius:3}}>
-                    <div style={{height:"100%",width:pct+"%",background:c,borderRadius:3,opacity:.85}}/>
-                  </div>
-                </div>
-              );
-            })}
-            <div style={{marginTop:11,padding:"9px 11px",background:"#F5F3FF",borderRadius:8,border:"1px solid #DDD6FE"}}>
-              <div style={{fontSize:9,color:"#6D28D9",fontWeight:800,letterSpacing:".4px",textTransform:"uppercase"}}>Monthly Revenue</div>
-              <div style={{fontFamily:"'Sora',sans-serif",fontSize:18,fontWeight:900,color:"#4C1D95",marginTop:2}}>{pkr(rev)}</div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* FLEET + TOP CLIENTS + ALERTS */}
-      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:13,marginBottom:13}} className="resp-3col">
-        <div style={{background:"#fff",border:"1px solid var(--bd)",borderRadius:13,overflow:"hidden"}}>
-          <div style={{padding:"12px 16px",borderBottom:"1px solid var(--bd)",display:"flex",justifyContent:"space-between",alignItems:"center"}}>
-            <div style={{fontFamily:"'Sora',sans-serif",fontSize:12,fontWeight:700,color:"var(--nv)"}}>🚛 Fleet Status</div>
-            {canAccess(userRole,"fleet")&&<button className="btn b-o b-xs" onClick={()=>go("fleet")}>View →</button>}
-          </div>
-          <div style={{padding:"13px 16px",display:"flex",alignItems:"center",gap:13}}>
-            <svg viewBox="0 0 110 110" style={{width:100,height:100,flexShrink:0}}>
-              <circle cx="55" cy="55" r="44" fill="none" stroke="#F0F4F9" strokeWidth="13"/>
-              {rArcs.map((a,i)=><path key={i} d={a.d} fill="none" stroke={a.c} strokeWidth="13" strokeLinecap="butt"/>)}
-              <text x="55" y="51" textAnchor="middle" fontSize="13" fontWeight="800" fill="#1B2A4A">{Math.round(fStat("On Trip")/fleet.length*100)||0}%</text>
-              <text x="55" y="64" textAnchor="middle" fontSize="7" fill="#94A3B8">ON TRIP</text>
-            </svg>
-            <div style={{flex:1}}>
-              {rSlices.map((sl,i)=>(
-                <div key={i} style={{display:"flex",alignItems:"center",gap:6,marginBottom:6}}>
-                  <div style={{width:7,height:7,borderRadius:"50%",background:sl.c,flexShrink:0}}/>
-                  <span style={{flex:1,fontSize:11,color:"var(--tx)"}}>{sl.l}</span>
-                  <span style={{fontFamily:"'Sora',sans-serif",fontSize:12,fontWeight:800,color:"var(--nv)"}}>{sl.v}</span>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-
-        <div style={{background:"#fff",border:"1px solid var(--bd)",borderRadius:13,overflow:"hidden"}}>
-          <div style={{padding:"12px 16px",borderBottom:"1px solid var(--bd)",display:"flex",justifyContent:"space-between",alignItems:"center"}}>
-            <div style={{fontFamily:"'Sora',sans-serif",fontSize:12,fontWeight:700,color:"var(--nv)"}}>🏆 Top Clients</div>
-            {canAccess(userRole,"clients")&&<button className="btn b-o b-xs" onClick={()=>go("clients")}>View →</button>}
-          </div>
-          <div style={{padding:"13px 16px"}}>
-            {topC.map(([c,v],i)=>{
-              const pct=(v/topC[0][1])*100;
-              return (
-                <div key={i} style={{marginBottom:9}}>
-                  <div style={{display:"flex",justifyContent:"space-between",marginBottom:3,alignItems:"center"}}>
-                    <div style={{display:"flex",alignItems:"center",gap:5}}>
-                      <div style={{width:16,height:16,borderRadius:4,background:CLR[i],display:"flex",alignItems:"center",justifyContent:"center",color:"#fff",fontSize:9,fontWeight:800,flexShrink:0}}>{i+1}</div>
-                      <span style={{fontSize:11,fontWeight:600,color:"var(--tx)"}}>{c.split(",")[0]}</span>
-                    </div>
-                    <span style={{fontFamily:"'Sora',sans-serif",fontSize:11,fontWeight:800,color:"var(--nv)"}}>{(v/1e6).toFixed(2)}M</span>
-                  </div>
-                  <div style={{height:5,background:"#F1F5F9",borderRadius:3}}>
-                    <div style={{height:"100%",width:pct+"%",background:CLR[i],borderRadius:3,opacity:.8}}/>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-
-        <div style={{background:"#fff",border:"1px solid var(--bd)",borderRadius:13,overflow:"hidden"}}>
-          <div style={{padding:"12px 16px",borderBottom:"1px solid var(--bd)"}}>
-            <div style={{fontFamily:"'Sora',sans-serif",fontSize:12,fontWeight:700,color:"var(--nv)"}}>⚡ Live Alerts</div>
-          </div>
-          <div style={{padding:"11px 13px",display:"flex",flexDirection:"column",gap:5}}>
-            {[
-              ...agentAlerts.map(a => ({ t: a.level === 'err' ? 'err' : 'warn', m: a.message, pg: a.page })),
-              {t:"warn",m:(overview?.liveTrips ?? trips.filter(t=>t.status==="In Transit").length)+" trips In Transit",pg:"trips"},
-              {t:(overview ? overview.lowMarginCount : lowMarginActiveTrips(fdTrips).length)?"err":"ok",m:(overview ? overview.lowMarginCount : lowMarginActiveTrips(fdTrips).length)?`${overview ? overview.lowMarginCount : lowMarginActiveTrips(fdTrips).length} low-margin trips (<${MARGIN_WARN_PCT}%) — review before invoice`:"No low-margin active trips",pg:"trips"},
-              {t:"err",m:clients.filter(c=>c.balance>500000).length+" clients over Rs 500K",pg:"clients"},
-              {t:"ok",m:(overview?.statusCounts ? (overview.statusCounts.Paid || 0) : trips.filter(t=>t.status==="Paid").length)+" trips fully Paid"},
-              {t:"info",m:fleet.filter(f=>{const d=(new Date(f.ins)-new Date())/86400000;return d<60&&d>0;}).length+" vehicles insurance expiring",pg:"fleet"},
-              {t:"warn",m:vendors.filter(v=>v.balance>500000).length+" brokers over Rs 500K",pg:"vendors"},
-            ].map((a,i)=>{
-              const cfg={warn:{bg:"#FFFBEB",bc:"#F59E0B",ic:"⚠️"},err:{bg:"#FEF2F2",bc:"#DC2626",ic:"🔴"},ok:{bg:"#F0FDF4",bc:"#22C55E",ic:"✅"},info:{bg:"#EFF6FF",bc:"#3B82F6",ic:"ℹ️"}};
-              const s=cfg[a.t];
-              return (
-                <div key={i} onClick={()=>a.pg&&canAccess(userRole,a.pg)&&go(a.pg)} style={{padding:"6px 9px",background:s.bg,borderRadius:7,borderLeft:"3px solid "+s.bc,fontSize:11,cursor:(a.pg&&canAccess(userRole,a.pg))?"pointer":"default",display:"flex",justifyContent:"space-between",alignItems:"center"}}>
-                  <span>{s.ic} {a.m}</span>
-                  {a.pg&&<span style={{color:s.bc,fontWeight:700}}>→</span>}
-                </div>
-              );
-            })}
-            <div style={{marginTop:5,padding:"9px 11px",background:"linear-gradient(135deg,#1B2A4A,#243558)",borderRadius:8}}>
-              <div style={{fontSize:9,color:"#ffffff50",textTransform:"uppercase",letterSpacing:".5px",marginBottom:4}}>{dHasFilter?`${dPeriodLbl} Summary`:"Overall Summary"}</div>
-              <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:6}}>
-                {[["Trips",""+fdTrips.length],["Revenue",(rev/1e6).toFixed(1)+"M"],["Profit",(prof/1e3).toFixed(0)+"K"],["Avg/Trip",fdTrips.length?pkr(Math.round(prof/fdTrips.length)):"—"]].map(([l,v])=>(
-                  <div key={l} style={{textAlign:"center"}}>
-                    <div style={{fontFamily:"'Sora',sans-serif",fontSize:13,fontWeight:900,color:l==="Profit"?"#86EFAC":"#fff"}}>{v}</div>
-                    <div style={{fontSize:9,color:"#ffffff50",textTransform:"uppercase"}}>{l}</div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* QUICK ACTIONS */}
-      <div style={{display:"grid",gridTemplateColumns:"repeat(5,1fr)",gap:9,marginBottom:13}} className="resp-5col">
-        {[
-          {em:"➕",l:"New Trip",c:"#1B2A4A",pg:"trips"},
-          {em:"👥",l:"Clients",c:"#2563EB",pg:"clients"},
-          {em:"🏠",l:"Vendors",c:"#7C3AED",pg:"vendors"},
-          {em:"🚛",l:"Fleet",c:"#D97706",pg:"fleet"},
-          {em:"📋",l:"Reports",c:"#0D9488",pg:"reports"},
-        ].filter(q=>canAccess(userRole,q.pg)).map((q,i)=>(
-          <div key={i} onClick={()=>go(q.pg)} style={{background:"#fff",border:"1.5px solid",borderColor:q.c+"33",borderRadius:10,padding:"10px 13px",cursor:"pointer",display:"flex",alignItems:"center",gap:9,transition:"all .2s"}}
-            onMouseEnter={e=>{e.currentTarget.style.background=q.c;e.currentTarget.style.transform="translateY(-2px)";}}
-            onMouseLeave={e=>{e.currentTarget.style.background="#fff";e.currentTarget.style.transform="none";}}>
-            <div style={{width:30,height:30,borderRadius:8,background:q.c+"18",display:"flex",alignItems:"center",justifyContent:"center",fontSize:14,flexShrink:0}}>{q.em}</div>
-            <div style={{fontWeight:700,fontSize:12,color:q.c}}>{q.l}</div>
-          </div>
-        ))}
-      </div>
-
-      {/* MONTHLY BAR CHART */}
-      <div style={{background:"#fff",border:"1px solid var(--bd)",borderRadius:13,overflow:"hidden",marginBottom:13}}>
-        <div style={{background:"linear-gradient(135deg,#0f2744,#1B2A4A)",padding:"13px 18px",display:"flex",justifyContent:"space-between",alignItems:"center"}}>
-          <div>
-            <div style={{fontFamily:"'Sora',sans-serif",fontWeight:800,color:"#fff",fontSize:13}}>Monthly Profit &amp; Expense Analysis</div>
-            <div style={{fontSize:10,color:"#ffffff50",marginTop:1}}>{trendLbl} · last 3 months</div>
-          </div>
-          <div style={{display:"flex",gap:13}}>
-            {[["Net Profit","#4ADE80"],["Office Exp.","#FCD34D"]].map(([l,c])=>(
-              <div key={l} style={{display:"flex",alignItems:"center",gap:4}}>
-                <div style={{width:9,height:9,borderRadius:2,background:c}}/>
-                <span style={{fontSize:10,color:"#ffffff60",fontWeight:600}}>{l}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-        <div style={{padding:"18px 20px 10px"}}>
-          <div style={{display:"flex",alignItems:"flex-end",gap:10,height:120}}>
-            {monthData.map((d,i)=>{
-              const isLast=i===monthData.length-1;
-              return (
-                <div key={i} style={{flex:1,display:"flex",flexDirection:"column",alignItems:"center"}}>
-                  {isLast?<div style={{fontSize:9,fontWeight:800,color:"#16A34A",marginBottom:2}}>{fmtAmt(d.prof)}</div>:<div style={{height:14}}/>}
-                  <div style={{display:"flex",alignItems:"flex-end",gap:3,width:"100%",justifyContent:"center"}}>
-                    <div style={{width:"44%",height:Math.max((d.prof/mx2)*110,4)+"px",background:isLast?"linear-gradient(180deg,#4ADE80,#16A34A)":"#86EFAC66",borderRadius:"4px 4px 0 0"}} title={d.m+" Profit: "+pkr(d.prof)}/>
-                    <div style={{width:"44%",height:Math.max((d.exp/mx2)*110,4)+"px",background:isLast?"linear-gradient(180deg,#FCD34D,#F59E0B)":"#FDE68A66",borderRadius:"4px 4px 0 0"}} title={d.m+" Exp: "+pkr(d.exp)}/>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-          <div style={{display:"flex",gap:10,marginTop:5}}>
-            {monthData.map((d,i)=><div key={i} style={{flex:1,textAlign:"center",fontSize:11,color:i===monthData.length-1?"var(--nv)":"var(--mu)",fontWeight:i===monthData.length-1?800:500}}>{d.m}</div>)}
-          </div>
-        </div>
-      </div>
-
-      {/* RECENT TRIPS */}
-      <div className="card">
-        <div className="ch"><div className="ct">Recent Trips</div><button className="btn b-o b-sm" onClick={()=>go("trips")}>View All →</button></div>
-        <div className="tw">
-          <table>
-            <thead><tr><th>Date</th><th>Vehicle</th><th>Client</th><th>Product</th><th>Route</th><th style={{textAlign:"right"}}>Freight</th><th style={{textAlign:"right"}}>Profit</th><th>Status</th></tr></thead>
-            <tbody>
-              {[...trips].sort((a,b)=>b.id-a.id).slice(0,6).map(t=>(
-                <tr key={t.id}>
-                  <td className="c-mu">{t.date}</td>
-                  <td className="sf c-nv fw8" style={{letterSpacing:".5px"}}>{t.vehicle}</td>
-                  <td>{t.client.split(",")[0]}</td><td>{t.product}</td>
-                  <td className="c-mu" style={{maxWidth:140,overflow:"hidden",textOverflow:"ellipsis"}}>{t.route}</td>
-                  <td className="c-nv fw7" style={{textAlign:"right"}}>{pkr(t.cFreight)}</td>
-                  <td style={{textAlign:"right",fontWeight:700,color:t.profit>=0?"var(--gn)":"var(--rd)"}}>{pkr(t.profit)}</td>
-                  <td><Bdg s={t.status} cfg={ST}/></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </div>
+    <DashboardView
+      filter={{
+        month:dMo, year:dYr, from:dFrom, to:dTo, active:dHasFilter, count:fdTrips.length,
+        months:[...new Set(trips.map(t=>t.date?.slice(0,7)).filter(Boolean))].sort().reverse().map(m=>{const [yr,mo]=m.split('-');return {v:m,l:MN_LONG[parseInt(mo)]+' '+yr};}),
+        years:[...new Set(trips.map(t=>t.date?.slice(0,4)).filter(Boolean))].sort().reverse(),
+        setMonth:v=>{setDMo(v);setDYr('');setDFrom('');setDTo('');},
+        setYear:v=>{setDYr(v);setDMo('');setDFrom('');setDTo('');},
+        setFrom:v=>{setDFrom(v);setDMo('');setDYr('');},
+        setTo:v=>{setDTo(v);setDMo('');setDYr('');},
+        clear:()=>{setDMo('');setDYr('');setDFrom('');setDTo('');},
+      }}
+      kpis={{
+        profit:{value:pkr(coProfit.net),neg:coProfit.net<0,trip:pkr(prof),costs:pkr(coProfit.costs),noPayroll:!coProfit.runs&&!coProfit.manualSalaries,margin:rev?((prof/rev)*100).toFixed(1):0},
+        receivable:{label:"Total receivable",value:pkr(recv),sub:clients.filter(c=>c.balance>0).length+" clients outstanding"+(dHasFilter?", as of today":""),pg:"clients"},
+        payable:{label:"Total payable",value:pkr(pay),sub:vendors.filter(v=>v.balance>0).length+" vendors pending"+(dHasFilter?", as of today":""),pg:"vendors"},
+        fleet:{value:onTrip+" of "+fleet.length},
+      }}
+      chartMonths={chartMonths}
+      monthData={stripMonths}
+      statuses={statuses} tripTotal={tripTotal}
+      periodLbl={dPeriodLbl} rev={rev} avgTrip={billedTrips.length?pkr(Math.round(prof/billedTrips.length)):"—"}
+      expected={expectedProfit(fdTrips)} billedCount={billedTrips.length}
+      fleetRows={[{l:"On Trip",c:"#F59E0B"},{l:"Available",c:"#22C55E"},{l:"Maintenance",c:"#EF4444"}].map(f=>({...f,n:fStat(f.l)}))}
+      onTripPct={Math.round(fStat("On Trip")/fleet.length*100)||0}
+      topClients={topC}
+      alerts={[
+        ...agentAlerts.map(a => ({ t: a.level === 'err' ? 'err' : 'warn', m: a.message, pg: a.page })),
+        {t:lowMarginN?"err":"ok",m:lowMarginN?`${lowMarginN} low-margin trips (<${MARGIN_WARN_PCT}%), review before invoice`:"No low-margin active trips",pg:"trips"},
+        {t:"err",m:clients.filter(c=>c.balance>500000).length+" clients over Rs 500K",pg:"clients"},
+        {t:"warn",m:vendors.filter(v=>v.balance>500000).length+" brokers over Rs 500K",pg:"vendors"},
+        {t:"err",m:fleet.filter(f=>f.ins&&f.status!=="Inactive"&&new Date(f.ins)<new Date()).length+" vehicles with expired insurance",pg:"fleet"},
+        {t:"info",m:fleet.filter(f=>{const d=(new Date(f.ins)-new Date())/86400000;return f.ins&&f.status!=="Inactive"&&d<60&&d>0;}).length+" vehicles insurance expiring",pg:"fleet"},
+        {t:"info",m:(overview?.liveTrips ?? trips.filter(t=>t.status==="In Transit").length)+" trips In Transit",pg:"trips"},
+      ]}
+      quick={[{l:"New trip",pg:"trips"},{l:"Clients",pg:"clients"},{l:"Vendors",pg:"vendors"},{l:"Fleet",pg:"fleet"},{l:"Reports",pg:"reports"}].filter(q=>canAccess(userRole,q.pg))}
+      recentTrips={[...fdTrips].sort((a,b)=>b.id-a.id).slice(0,6)}
+      StatusBadge={DashStatus}
+      can={pg=>canAccess(userRole,pg)} go={go} pkr={pkr} fmtAmt={fmtAmt}
+    />
   );
 };
 
@@ -1915,6 +1631,19 @@ const TripsPage = ({trips,setTrips,clients,setClients,vendors,setVendors,fleet,s
   const pageSize = 40;
   const filterKey = [q, fCl, fSt, fMo, fYr, fFrom, fTo, fProv].join("\u0001");
   const prevFilter = useRef(filterKey);
+  // One definition of the active filters, shared by the table, the totals and the export.
+  const filterParams = () => {
+    const params = { all: '1' };
+    if (q) params.q = q;
+    if (fSt) params.status = fSt;
+    if (fProv) params.province = fProv;
+    if (fCl) params.client = fCl;
+    if (fFrom) params.from = fFrom;
+    if (fTo) params.to = fTo;
+    if (fMo) { params.from = `${fMo}-01`; params.to = `${fMo}-31`; }
+    else if (fYr) { params.from = `${fYr}-01-01`; params.to = `${fYr}-12-31`; }
+    return params;
+  };
   useEffect(() => {
     let cancel = false;
     const handle = setTimeout(async () => {
@@ -1923,15 +1652,8 @@ const TripsPage = ({trips,setTrips,clients,setClients,vendors,setVendors,fleet,s
         if (pageNo !== 0) { setPageNo(0); return; }
       }
       try {
-        const params = { limit: String(pageSize), offset: String(pageNo * pageSize) };
-        if (q) params.q = q;
-        if (fSt) params.status = fSt;
-        if (fProv) params.province = fProv;
-        if (fCl) params.client = fCl;
-        if (fFrom) params.from = fFrom;
-        if (fTo) params.to = fTo;
-        if (fMo) { params.from = `${fMo}-01`; params.to = `${fMo}-31`; }
-        else if (fYr) { params.from = `${fYr}-01-01`; params.to = `${fYr}-12-31`; }
+        const params = { ...filterParams(), limit: String(pageSize), offset: String(pageNo * pageSize) };
+        delete params.all;
         const r = await API.fetchTrips(params);
         if (cancel) return;
         setRemoteTrips(r.data || []);
@@ -1943,18 +1665,28 @@ const TripsPage = ({trips,setTrips,clients,setClients,vendors,setVendors,fleet,s
     return () => { cancel = true; clearTimeout(handle); };
   }, [filterKey, pageNo, reloadKey, q, fSt, fProv, fCl, fFrom, fTo, fMo, fYr]);
   const localList=trips.filter(t=>{
-    const txt=(t.vehicle+t.client+t.broker+t.product+(t.builty||"")).toLowerCase().includes(q.toLowerCase());
+    const txt=(t.vehicle+t.client+t.broker+t.product+(t.route||"")+(t.builty||"")).toLowerCase().includes(q.toLowerCase());
     const cl=!fCl||t.client===fCl;
     const st=!fSt||t.status===fSt;
     const mo=!fMo||t.date?.slice(0,7)===fMo;
     const yr=!fYr||t.date?.slice(0,4)===fYr;
     const from=!fFrom||t.date>=fFrom;
     const to=!fTo||t.date<=fTo;
-    const prov=!fProv||t.province===fProv;
+    const prov=!fProv||(t.province||'Punjab')===fProv;
     return txt&&cl&&st&&mo&&yr&&from&&to&&prov;
   });
   const list = remoteTrips || localList;
-  const totR=list.reduce((s,t)=>s+(t.cFreight||0),0), totP=list.reduce((s,t)=>s+(t.profit||0),0);
+  const [matched, setMatched] = useState(null); // every trip that matches the filters, for the totals
+  useEffect(() => {
+    let cancel = false;
+    const handle = setTimeout(() => {
+      API.fetchTrips(filterParams()).then(r => { if (!cancel) setMatched(r.data || []); }).catch(() => { if (!cancel) setMatched(null); });
+    }, 250);
+    return () => { cancel = true; clearTimeout(handle); };
+  }, [filterKey, reloadKey, trips]);
+  const statList = matched || localList;
+  const doneTrips = statList.filter(isBilled);
+  const totR=doneTrips.reduce((s,t)=>s+(t.cFreight||0),0), totP=doneTrips.reduce((s,t)=>s+(t.profit||0),0);
 
   const refreshParties = async () => {
     try {
@@ -1999,15 +1731,8 @@ const TripsPage = ({trips,setTrips,clients,setClients,vendors,setVendors,fleet,s
         <button className="btn b-p" style={{marginLeft:"auto"}} onClick={()=>{se(null);sm("form");}}>➕ New Trip</button>
         {!addOnly&&<button className="btn b-o" style={{position:"relative"}} onClick={()=>{setBin(true);loadBin();}}>🗑 Recycle Bin{binItems.length>0&&<span style={{position:"absolute",top:-5,right:-5,background:"#DC2626",color:"#fff",borderRadius:"50%",width:16,height:16,fontSize:9,display:"flex",alignItems:"center",justifyContent:"center",fontWeight:800}}>{binItems.length}</span>}</button>}
         <button className="btn b-o" onClick={async()=>{
-          const params = { all: '1' };
-          if (q) params.q = q;
-          if (fSt) params.status = fSt;
-          if (fProv) params.province = fProv;
-          if (fCl) params.client = fCl;
-          if (fFrom) params.from = fFrom;
-          if (fTo) params.to = fTo;
-          const r = await API.fetchTrips(params).catch(()=>({ data: list }));
-          const rows = r.data || list;
+          const r = await API.fetchTrips(filterParams()).catch(()=>({ data: localList }));
+          const rows = r.data || localList;
           downloadCSV([
             ["#","Date","Vehicle","Type","Client","Broker","Builty","BL#","Product","Route","Weight (T)","Co.Freight","V.Freight","Munshiyana","Local/Shift","Profit","Status"],
             ...rows.map(t=>[t.id,t.date,t.vehicle,t.vtype,t.client,t.broker,t.builty||"",t.bl||"",t.product,t.route,t.weight||"",t.cFreight,t.vFreight,t.munshiyana,t.localShift,t.profit,t.status])
@@ -2021,7 +1746,7 @@ const TripsPage = ({trips,setTrips,clients,setClients,vendors,setVendors,fleet,s
         <button className="btn b-o b-xs" disabled={(pageNo+1)*pageSize>=tripTotal} onClick={()=>setPageNo(p=>p+1)}>Next</button>
       </div>
       <div className="ss">
-        {[["Trips",list.length,""],["Revenue",pkr(totR),"var(--nv)"],["Net Profit",pkr(totP),"var(--gn)"],["In Transit",list.filter(t=>t.status==="In Transit").length,"var(--am)"],["Paid",list.filter(t=>t.status==="Paid").length,"var(--gn)"]].map(([l,v,c],i)=>(
+        {[["Trips",statList.length,""],["Revenue",pkr(totR),"var(--nv)"],["Trip Profit",pkr(totP),"var(--gn)"],["Expected Profit",pkr(expectedProfit(statList)),"var(--am)"],["In Transit",statList.filter(t=>t.status==="In Transit").length,"var(--am)"],["Paid",statList.filter(t=>t.status==="Paid").length,"var(--gn)"]].map(([l,v,c],i)=>(
           <div key={i} className="sp"><div className="spl">{l}</div><div className="spv" style={{color:c||"var(--nv)"}}>{v}</div></div>
         ))}
       </div>
@@ -2047,11 +1772,11 @@ const TripsPage = ({trips,setTrips,clients,setClients,vendors,setVendors,fleet,s
                   <td style={{textAlign:"right"}}>{t.weight||"—"}</td>
                   <td style={{textAlign:"right"}}>
                     <div style={{fontWeight:800,color:"var(--nv)"}}>{pkr(t.cFreight)}</div>
-                    <div style={{fontSize:9,color:"#64748B",marginTop:1}}>{t.freightMode==="perTon"?`⚖️ ${t.cRate?.toLocaleString()}/T`:"💰 Lump Sum"}</div>
+                    <div style={{fontSize:9,color:"#64748B",marginTop:1}}>{t.freightMode==="perTon"?`⚖ ${t.cRate?.toLocaleString()}/T`:"💰 Lump Sum"}</div>
                   </td>
                   <td style={{textAlign:"right"}}>
                     <div style={{color:"#64748B"}}>{pkr(t.vFreight)}</div>
-                    {t.haltingCharges>0&&<div style={{fontSize:9,color:"#B45309",marginTop:1}}>⏱️ Halt: {pkr(t.haltingCharges)}</div>}
+                    {t.haltingCharges>0&&<div style={{fontSize:9,color:"#B45309",marginTop:1}}>⏱ Halt: {pkr(t.haltingCharges)}</div>}
                   </td>
                   <td style={{textAlign:"right",color:"#64748B",fontSize:11}}>{pkr(t.munshiyana)}</td>
                   <td style={{textAlign:"right",fontWeight:800,color:t.profit>=0?"var(--gn)":"var(--rd)"}}>
@@ -2074,7 +1799,7 @@ const TripsPage = ({trips,setTrips,clients,setClients,vendors,setVendors,fleet,s
                         if(!wasActive&&nowActive){
                           toast(`✅ ${t.vehicle}: Rs ${(t.cFreight||0).toLocaleString()} added to ${t.client.split(',')[0]} receivable · Rs ${(t.vFreight||0).toLocaleString()} added to ${(t.broker||'').split(' ').slice(0,2).join(' ')} payable`);
                         } else if(wasActive&&!nowActive){
-                          toast(`↩️ ${t.vehicle}: Status reversed — balances adjusted`);
+                          toast(`↩ ${t.vehicle}: Status reversed — balances adjusted`);
                         } else {
                           toast(`Status: ${t.vehicle} → ${newStatus}`);
                         }
@@ -2085,8 +1810,8 @@ const TripsPage = ({trips,setTrips,clients,setClients,vendors,setVendors,fleet,s
                     </select>
                   </td>
                   <td><div style={{display:"flex",gap:4}}>
-                    {!addOnly&&<button className="btn b-o b-xs" onClick={()=>{se(t);sm("form");}}>✏️</button>}
-                    {!addOnly&&<button className="btn b-r b-xs" onClick={()=>sd(t.id)}>🗑</button>}
+                    {!addOnly&&<button className="btn b-o b-xs" onClick={()=>{se(t);sm("form");}} title="Edit" aria-label="Edit">✏</button>}
+                    {!addOnly&&<button className="btn b-r b-xs" onClick={()=>sd(t.id)} title="Delete" aria-label="Delete">🗑</button>}
                   </div></td>
                 </tr>
               ))}
@@ -2133,16 +1858,16 @@ const TripsPage = ({trips,setTrips,clients,setClients,vendors,setVendors,fleet,s
           }
         }catch(e){toast("Error: "+e.message);}
       }}/>}
-      {del&&<ConfirmDel msg="Move this trip to Recycle Bin? You can restore it later." onYes={async()=>{try{await API.deleteTrip(del);setTrips(p=>p.filter(x=>x.id!==del));setRemoteTrips(p=>p?p.filter(x=>x.id!==del):p);setReloadKey(k=>k+1);await refreshParties();sd(null);toast("Trip moved to Recycle Bin ♻️");sBin(prev=>[...prev,{id:Date.now()}]);loadBin();}catch(e){toast("Error: "+e.message);}}} onNo={()=>sd(null)}/>}
+      {del&&<ConfirmDel msg="Move this trip to Recycle Bin? You can restore it later." onYes={async()=>{try{await API.deleteTrip(del);setTrips(p=>p.filter(x=>x.id!==del));setRemoteTrips(p=>p?p.filter(x=>x.id!==del):p);setReloadKey(k=>k+1);await refreshParties();sd(null);toast("Trip moved to Recycle Bin ♻");sBin(prev=>[...prev,{id:Date.now()}]);loadBin();}catch(e){toast("Error: "+e.message);}}} onNo={()=>sd(null)}/>}
       {showBin&&(
         <div className="mov"><div className="mod mod-lg">
-          <div className="mh" style={{background:"linear-gradient(135deg,#1e293b,#334155)"}}>
-            <span className="mt" style={{color:"#fff"}}>♻️ Recycle Bin — Deleted Trips</span>
+          <div className="mh" style={{background:HERO}}>
+            <span className="mt" style={{color:"#fff"}}>♻ Recycle Bin — Deleted Trips</span>
             <MX onClick={()=>setBin(false)}/>
           </div>
           <div className="mb">
             <div style={{padding:"8px 11px",background:"#FFFBEB",border:"1px solid #FDE68A",borderRadius:8,fontSize:12,color:"#B45309",marginBottom:14}}>
-              ⚠️ Trips are kept here indefinitely. Restore to bring them back, or permanently delete to clear.
+              ⚠ Trips are kept here indefinitely. Restore to bring them back, or permanently delete to clear.
             </div>
             {binLoading&&<div style={{textAlign:"center",padding:30,color:"var(--mu)"}}>Loading…</div>}
             {!binLoading&&!binItems.length&&<div style={{textAlign:"center",padding:30,color:"var(--mu)"}}>✅ Recycle bin is empty — no deleted trips</div>}
@@ -2197,8 +1922,8 @@ const FleetPage = ({fleet,setFleet,trips,toast,addOnly=false}) => {
   // Filter trips by selected period
   const fleetTripsInPeriod=(reg)=>trips.filter(t=>{if(t.vehicle!==reg)return false;if(fFrom&&t.date<fFrom)return false;if(fTo&&t.date>fTo)return false;if(fMo&&t.date?.slice(0,7)!==fMo)return false;if(fYr&&t.date?.slice(0,4)!==fYr)return false;return true;});
   const list=fleet.filter(v=>(v.reg+v.type+v.broker).toLowerCase().includes(q.toLowerCase())&&(!fSt||v.status===fSt));
-  const stats={trip:fleet.filter(f=>f.status==="On Trip").length,avail:fleet.filter(f=>f.status==="Available").length,maint:fleet.filter(f=>f.status==="Maintenance").length};
-  const insWarn=ins=>{if(!ins)return false;const d=(new Date(ins)-new Date())/86400000;return d<30&&d>0;};
+  const stats={trip:list.filter(f=>f.status==="On Trip").length,avail:list.filter(f=>f.status==="Available").length,maint:list.filter(f=>f.status==="Maintenance").length};
+  const insWarn=ins=>{if(!ins)return false;const d=(new Date(ins)-new Date())/86400000;return d<30;}; // includes already expired
   const [insAlerts, setInsAlerts] = useState([]);
   useEffect(() => { API.fetchInsuranceAlerts().then(r => setInsAlerts(r.data || [])).catch(() => {}); }, []);
   return (
@@ -2227,7 +1952,7 @@ const FleetPage = ({fleet,setFleet,trips,toast,addOnly=false}) => {
           })}
         </select>
         {/* Year */}
-        <select value={fYr} onChange={e=>{sFYr(e.target.value);sFMo("");}}
+        <select value={fYr} onChange={e=>{sFYr(e.target.value);sFMo("");sFFrom("");sFTo("");}}
           style={{padding:"7px 12px",borderRadius:8,border:"1.5px solid var(--bd)",fontSize:12,background:"var(--bg)",color:"var(--tx)",cursor:"pointer",fontFamily:"inherit",minWidth:100}}>
           <option value="">All Years</option>
           {[...new Set(trips.map(t=>t.date?.slice(0,4)).filter(Boolean))].sort().reverse().map(y=><option key={y} value={y}>{y}</option>)}
@@ -2246,7 +1971,7 @@ const FleetPage = ({fleet,setFleet,trips,toast,addOnly=false}) => {
         </div>
       </div>
       <div className="ss">
-        {[["Total",fleet.length],["On Trip",stats.trip,"var(--am)"],["Available",stats.avail,"var(--gn)"],["Maintenance",stats.maint,"var(--rd)"],["Utilization",`${fleet.length?Math.round((stats.trip/fleet.length)*100):0}%`,"var(--nv)"]].map(([l,v,c],i)=>(
+        {[["Total",list.length],["On Trip",stats.trip,"var(--am)"],["Available",stats.avail,"var(--gn)"],["Maintenance",stats.maint,"var(--rd)"],["Utilization",`${list.length?Math.round((stats.trip/list.length)*100):0}%`,"var(--nv)"]].map(([l,v,c],i)=>(
           <div key={i} className="sp"><div className="spl">{l}</div><div className="spv" style={{color:c||"var(--nv)"}}>{v}</div></div>
         ))}
       </div>
@@ -2264,12 +1989,12 @@ const FleetPage = ({fleet,setFleet,trips,toast,addOnly=false}) => {
                     <td className="c-mu">{v.yr}</td><td>{v.owner}</td><td className="c-mu">{v.broker||"—"}</td>
                     <td style={{textAlign:"center",fontWeight:700}}>{vTrips.length}{(fMo||fYr)&&<div style={{fontSize:9,color:"var(--mu)"}}>{fMo||fYr}</div>}</td>
                     <td style={{color:warn?"var(--rd)":"var(--mu)",fontWeight:warn?700:400}}>
-                      {v.ins?<>{v.ins}{warn&&<span style={{fontSize:10,background:"#FEF2F2",color:"var(--rd)",borderRadius:4,padding:"1px 5px",marginLeft:5}}>⚠️ expiring</span>}</>:"—"}
+                      {v.ins?<>{v.ins}{warn&&<span style={{fontSize:10,background:"#FEF2F2",color:"var(--rd)",borderRadius:4,padding:"1px 5px",marginLeft:5}}>⚠ {new Date(v.ins)<new Date()?"expired":"expiring"}</span>}</>:"—"}
                     </td>
                     <td><Bdg s={v.status} cfg={FST}/></td>
                     <td><div style={{display:"flex",gap:4}}>
-                      {!addOnly&&<button className="btn b-o b-xs" onClick={()=>{se(v);sm("form");}}>✏️</button>}
-                      {!addOnly&&<button className="btn b-r b-xs" onClick={()=>sd(v.id)}>🗑</button>}
+                      {!addOnly&&<button className="btn b-o b-xs" onClick={()=>{se(v);sm("form");}} title="Edit" aria-label="Edit">✏</button>}
+                      {!addOnly&&<button className="btn b-r b-xs" onClick={()=>sd(v.id)} title="Delete" aria-label="Delete">🗑</button>}
                     </div></td>
                   </tr>);
                 })}
@@ -2281,7 +2006,7 @@ const FleetPage = ({fleet,setFleet,trips,toast,addOnly=false}) => {
       ):(
         <div className="fgrid">
           {list.map(v=>{
-            const vT=trips.filter(t=>t.vehicle===v.reg);
+            const vT=fleetTripsInPeriod(v.reg);
             return (<div key={v.id} className="fcard" onClick={()=>{if(!addOnly){se(v);sm("form");}}}>  
               <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:10}}>
                 <div><div className="sf fw8" style={{fontSize:17,color:"var(--nv)",letterSpacing:"1px"}}>{v.reg}</div>
@@ -2289,7 +2014,7 @@ const FleetPage = ({fleet,setFleet,trips,toast,addOnly=false}) => {
                 <Bdg s={v.status} cfg={FST}/>
               </div>
               <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:8,padding:"10px 0",borderTop:"1px solid var(--bd)"}} className="resp-3col">
-                {[["Trips",vT.length],["Revenue",pkr(vT.reduce((s,t)=>s+(t.cFreight||0),0))],["Profit",pkr(vT.reduce((s,t)=>s+(t.profit||0),0))]].map(([l,val],i)=>(
+                {[["Trips",vT.length],["Revenue",pkr(vT.filter(isBilled).reduce((s,t)=>s+(t.cFreight||0),0))],["Profit",pkr(vT.filter(isBilled).reduce((s,t)=>s+(t.profit||0),0))]].map(([l,val],i)=>(
                   <div key={i} style={{textAlign:"center"}}>
                     <div className="sf fw8" style={{fontSize:12,color:"var(--nv)"}}>{val}</div>
                     <div style={{fontSize:10,color:"var(--mu)",textTransform:"uppercase"}}>{l}</div>
@@ -2334,7 +2059,7 @@ const ClientsPage = ({clients,setClients,trips,toast,addOnly=false,customBanks=[
     }
   };
   const list=clients.filter(c=>c.name.toLowerCase().includes(q.toLowerCase()));
-  const total=clients.reduce((s,c)=>s+(Number(c.balance)||0),0);
+  const total=list.reduce((s,c)=>s+(Number(c.balance)||0),0);
   const heatRows=buildClientCreditHeat(clients, heatTrips || trips).filter(r=>!q||r.name.toLowerCase().includes(q.toLowerCase()));
   const bandStyle={
     clear:{bg:"#F8FAFC",fg:"#64748B",l:"Clear"},
@@ -2372,7 +2097,7 @@ const ClientsPage = ({clients,setClients,trips,toast,addOnly=false,customBanks=[
     const[services,setServices]=useState([]);
     useEffect(()=>{ API.fetchFbrServices().then(r=>setServices(r.data||[])).catch(()=>{}); },[]);
     return(<div className="mov"><div className="mod">
-      <div className="mh"><span className="mt">{isE?"✏️ Edit Client":"➕ Add Client"}</span><MX onClick={onClose}/></div>
+      <div className="mh"><span className="mt">{isE?"✏ Edit Client":"➕ Add Client"}</span><MX onClick={onClose}/></div>
       <div className="mb">
         <div className="fg fg2 mb14">
           <div className="fgp"><label className="flab">Company Name *</label><input className="fc" value={f.name} onChange={e=>sf2(p=>({...p,name:e.target.value}))}/></div>
@@ -2501,7 +2226,7 @@ const ClientsPage = ({clients,setClients,trips,toast,addOnly=false,customBanks=[
         }}>⬇ Export CSV</button>
       </div>
       <div className="ss">
-        {[["Clients",clients.length],["With Balance",clients.filter(c=>c.balance>0).length],["Total Receivable",pkr(total)],
+        {[["Clients",list.length],["With Balance",list.filter(c=>c.balance>0).length],["Total Receivable",pkr(total)],
           ["Critical",heatRows.filter(r=>r.band==="critical").length],
           ["Late / Watch",heatRows.filter(r=>r.band==="late"||r.band==="watch").length],
         ].map(([l,v],i)=>(
@@ -2510,9 +2235,9 @@ const ClientsPage = ({clients,setClients,trips,toast,addOnly=false,customBanks=[
       </div>
       {view==="heat" ? (
         <div className="card">
-          <div className="ch" style={{background:"linear-gradient(135deg,#7C2D12,#B45309)",borderRadius:"13px 13px 0 0"}}>
+          <div className="ch" style={{background:HERO}}>
             <div>
-              <div className="ct sf" style={{color:"#fff",fontSize:14}}>CLIENT CREDIT HEAT MAP</div>
+              <div className="ct sf" style={{color:"#fff",fontSize:14}}>Client credit heat map</div>
               <div style={{fontSize:11,color:"#fff8"}}>Balance × aging vs credit days — click a row to open ledger</div>
             </div>
             <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>
@@ -2563,9 +2288,9 @@ const ClientsPage = ({clients,setClients,trips,toast,addOnly=false,customBanks=[
         </div>
       ) : (
       <div className="card">
-        <div className="ch" style={{background:"var(--nv)",borderRadius:"13px 13px 0 0"}}>
-          <div><div className="ct sf" style={{color:"#fff",fontSize:14}}>PARTIES BALANCE REPORT</div><div style={{fontSize:11,color:"#fff8"}}>{CO.name} · NTN: {CO.ntn}</div></div>
-          <div style={{textAlign:"right"}}><div style={{fontSize:10,color:"#fff8"}}>TOTAL RECEIVABLE</div><div className="sf fw8" style={{fontSize:20,color:"var(--am2)"}}>{pkr(total)}</div></div>
+        <div className="ch" style={{background:HERO}}>
+          <div><div className="ct sf" style={{color:"#fff",fontSize:14}}>Parties balance</div><div style={{fontSize:11,color:"#fff8"}}>{CO.name} · NTN: {CO.ntn}</div></div>
+          <div style={{textAlign:"right"}}><div style={{fontSize:12,color:"#B9C6DE"}}>Total receivable</div><div className="sf fw8" style={{fontSize:22,color:"#fff",letterSpacing:"-.5px"}}>{pkr(total)}</div></div>
         </div>
         <div className="tw">
           <table>
@@ -2582,8 +2307,8 @@ const ClientsPage = ({clients,setClients,trips,toast,addOnly=false,customBanks=[
                     {c.isGSTClient&&<span style={{fontSize:9,background:"#1D4ED8",color:"#fff",padding:"2px 6px",borderRadius:10,fontWeight:700,flexShrink:0}}>GST {c.gstPct||16}%</span>}
                     <button className="btn b-o b-xs" onClick={()=>openLedger(c)}>📒 Ledger</button>
                     {!addOnly&&<button className="btn b-am b-xs" onClick={()=>sP(c)}>💳 Pay</button>}
-                    {!addOnly&&<button className="btn b-o b-xs" onClick={()=>{sEC(c);sf(true);}}>✏️</button>}
-                    {!addOnly&&<button className="btn b-r b-xs" onClick={()=>sd(c.id)}>🗑</button>}
+                    {!addOnly&&<button className="btn b-o b-xs" onClick={()=>{sEC(c);sf(true);}} title="Edit" aria-label="Edit">✏</button>}
+                    {!addOnly&&<button className="btn b-r b-xs" onClick={()=>sd(c.id)} title="Delete" aria-label="Delete">🗑</button>}
                   </div></td>
                 </tr>
               ))}
@@ -2627,7 +2352,7 @@ const VendorsPage = ({vendors,setVendors,trips,toast,addOnly=false,customBanks=[
   const [statement, setStatement] = useState(null);
   const list=vendors.filter(v=>(v.name+(v.type||"")).toLowerCase().includes(q.toLowerCase())&&(!fTy||v.type===fTy));
   const getBalance=(v)=>Number(v.balance)||0;
-  const total=vendors.reduce((s,v)=>s+getBalance(v),0);
+  const total=list.reduce((s,v)=>s+getBalance(v),0);
   const getLedger=(party)=>buildVendorLedger(party, trips||[], party._payments||[]);
   const openLedger = async (party) => {
     sL(party);
@@ -2658,7 +2383,7 @@ const VendorsPage = ({vendors,setVendors,trips,toast,addOnly=false,customBanks=[
     // OB is independent — only use what was explicitly saved as ob (NOT the dynamic balance field)
     const[f,sf2]=useState(init?{...init,ob:init.ob||0}:{name:"",phone:"",bank:"",type:"broker",ob:0});
     return(<div className="mov"><div className="mod">
-      <div className="mh"><span className="mt">{isE?"✏️ Edit Vendor":"➕ Add Vendor"}</span><MX onClick={onClose}/></div>
+      <div className="mh"><span className="mt">{isE?"✏ Edit Vendor":"➕ Add Vendor"}</span><MX onClick={onClose}/></div>
       <div className="mb">
         <div className="fg fg2 mb14">
           <div className="fgp"><label className="flab">Name *</label><input className="fc" value={f.name} onChange={e=>sf2(p=>({...p,name:e.target.value}))}/></div>
@@ -2697,14 +2422,14 @@ const VendorsPage = ({vendors,setVendors,trips,toast,addOnly=false,customBanks=[
         }}>⬇ Export CSV</button>
       </div>
       <div className="ss">
-        {[["Vendors",vendors.length],["With Opening Bal.",vendors.filter(v=>(v.ob||0)>0).length],["Total Opening Bal.",pkr(vendors.reduce((s,v)=>s+(v.ob||0),0))],["Total Payable",pkr(total)]].map(([l,v],i)=>(
+        {[["Vendors",list.length],["With Opening Bal.",list.filter(v=>(v.ob||0)>0).length],["Total Opening Bal.",pkr(list.reduce((s,v)=>s+(v.ob||0),0))],["Total Payable",pkr(total)]].map(([l,v],i)=>(
           <div key={i} className="sp"><div className="spl">{l}</div><div className="spv" style={{color:i===2?"#B45309":i===3?"var(--rd)":undefined}}>{v}</div></div>
         ))}
       </div>
       <div className="card">
-        <div className="ch" style={{background:"linear-gradient(135deg,#4C1D95,#6D28D9)",borderRadius:"13px 13px 0 0"}}>
-          <div><div className="ct sf" style={{color:"#fff",fontSize:14}}>BROKERS / VENDOR PAYABLE REPORT</div><div style={{fontSize:11,color:"#fff8"}}>{CO.name}</div></div>
-          <div style={{textAlign:"right"}}><div style={{fontSize:10,color:"#fff8"}}>TOTAL PAYABLE</div><div className="sf fw8" style={{fontSize:20,color:"#FDE68A"}}>{pkr(total)}</div></div>
+        <div className="ch" style={{background:HERO}}>
+          <div><div className="ct sf" style={{color:"#fff",fontSize:14}}>Broker and vendor payables</div><div style={{fontSize:11,color:"#fff8"}}>{CO.name}</div></div>
+          <div style={{textAlign:"right"}}><div style={{fontSize:12,color:"#B9C6DE"}}>Total payable</div><div className="sf fw8" style={{fontSize:22,color:"#fff",letterSpacing:"-.5px"}}>{pkr(total)}</div></div>
         </div>
         <div className="tw">
           <table>
@@ -2713,8 +2438,8 @@ const VendorsPage = ({vendors,setVendors,trips,toast,addOnly=false,customBanks=[
               {list.map((v,i)=>(
                 <tr key={v.id}>
                   <td className="c-mu">{i+1}</td>
-                  <td className="fw7" style={{color:"#6D28D9"}}>{v.name}</td>
-                  <td><span style={{fontSize:10,background:"#F5F3FF",padding:"2px 7px",borderRadius:5,color:"#6D28D9",fontWeight:700}}>{v.type}</span></td>
+                  <td className="fw7 c-nv">{v.name}</td>
+                  <td><span style={{fontSize:11,background:"var(--bg)",padding:"3px 8px",borderRadius:7,color:"var(--mu)",fontWeight:600}}>{v.type}</span></td>
                   <td style={{fontFamily:"monospace",fontSize:11,color:"var(--mu)"}}>{v.phone||"—"}</td>
                   <td className="c-mu">{v.bank||"—"}</td>
                   <td style={{textAlign:"right"}}><span className="sf fw7" style={{fontSize:13,color:(v.ob||0)>0?"#B45309":"var(--mu)"}}>{(v.ob||0)===0?"—":pkr(v.ob||0)}</span></td>
@@ -2722,8 +2447,8 @@ const VendorsPage = ({vendors,setVendors,trips,toast,addOnly=false,customBanks=[
                   <td><div style={{display:"flex",gap:4}}>
                     <button className="btn b-o b-xs" onClick={()=>openLedger(v)}>📒 Ledger</button>
                     {!addOnly&&<button className="btn b-pu b-xs" onClick={()=>sP(v)}>💳 Pay</button>}
-                    {!addOnly&&<button className="btn b-o b-xs" onClick={()=>{sEV(v);sf(true);}}>✏️</button>}
-                    {!addOnly&&<button className="btn b-r b-xs" onClick={()=>sd(v.id)}>🗑</button>}
+                    {!addOnly&&<button className="btn b-o b-xs" onClick={()=>{sEV(v);sf(true);}} title="Edit" aria-label="Edit">✏</button>}
+                    {!addOnly&&<button className="btn b-r b-xs" onClick={()=>sd(v.id)} title="Delete" aria-label="Delete">🗑</button>}
                   </div></td>
                 </tr>
               ))}
@@ -2790,7 +2515,7 @@ const ExpensesPage = ({expenses,setExpenses,trips=[],clients=[],vendors=[],staff
 
   const CATS=[
     // Office Expenses
-    "Guest & Mess","Stationery","Courier","Travelling","Computer","Office Rent","Salaries","Utilities","Fuel","Bank Charges",
+    "Guest & Mess","Stationery","Courier","Travelling","Computer","Office Rent","Cleaning","Salaries","Utilities","Fuel","Bank Charges",
     // Director's Drawing
     "Drawing - Faiz Ahmed Faiz","Drawing - Muhammad Awais Ch",
     // Personal / Household
@@ -2859,8 +2584,8 @@ const ExpensesPage = ({expenses,setExpenses,trips=[],clients=[],vendors=[],staff
     });
   });
 
-  // 4. Payroll runs
-  payroll.filter(r=>inPeriod(r.date)).forEach(r=>{
+  // 4. Payroll runs not already posted to the expense register (salaries count once)
+  payrollRunsNotInExpenses(payroll, expenses).filter(r=>inPeriod(r.date)).forEach(r=>{
     allEvents.push({
       date:r.date, id:'pr-'+r.id,
       category:"Salaries",
@@ -2895,8 +2620,8 @@ const ExpensesPage = ({expenses,setExpenses,trips=[],clients=[],vendors=[],staff
   // Unique months/years for dropdowns
   const allDates = [...expenses.map(e=>e.date), ...clients.flatMap(c=>(c._payments||[]).map(p=>p.date)),
     ...vendors.flatMap(v=>(v._payments||[]).map(p=>p.date)), ...payroll.map(r=>r.date)].filter(Boolean);
-  const months = [...new Set(allDates.map(d=>d.slice(0,7)))].sort().reverse();
-  const years  = [...new Set(allDates.map(d=>d.slice(0,4)))].sort().reverse();
+  const months = [...new Set([...allDates.map(d=>d.slice(0,7)), fMo])].filter(Boolean).sort().reverse(); // keep the selected month listed even when it is empty
+  const years  = [...new Set([...allDates.map(d=>d.slice(0,4)), fYr])].filter(Boolean).sort().reverse();
 
   // ── expense register only (tab 2)
   const expFiltered = expenses.filter(e=>inPeriod(e.date));
@@ -2911,7 +2636,7 @@ const ExpensesPage = ({expenses,setExpenses,trips=[],clients=[],vendors=[],staff
   return (
     <div>
       {/* ── HEADER ── */}
-      <div style={{background:"linear-gradient(135deg,#0f1c34,#1B2A4A)",borderRadius:13,padding:"18px 22px",marginBottom:16,display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:12}}>
+      <div style={{background:HERO,borderRadius:20,padding:"20px 24px",marginBottom:16,display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:12}}>
         <div>
           <div style={{fontFamily:"'Sora',sans-serif",fontWeight:800,color:"#fff",fontSize:16,marginBottom:3}}>💵 Cash Flow Management</div>
           <div style={{fontSize:11,color:"#94A3B8"}}>{CO.name} · Period: {PERIOD_LABEL}</div>
@@ -2920,7 +2645,7 @@ const ExpensesPage = ({expenses,setExpenses,trips=[],clients=[],vendors=[],staff
           {["month","year","all","custom"].map(m=>(
             <button key={m} onClick={()=>setVM(m)}
               style={{padding:"5px 12px",borderRadius:7,border:"none",cursor:"pointer",fontSize:11,fontWeight:700,
-                background:viewMode===m?"var(--am)":"#ffffff22",color:viewMode===m?"#1B2A4A":"#fff"}}>
+                background:viewMode===m?"#FFB020":"#ffffff22",color:viewMode===m?"#1B2A4A":"#fff"}}>
               {m==="month"?"Monthly":m==="year"?"Yearly":m==="all"?"All Time":"Date Range"}
             </button>
           ))}
@@ -2940,7 +2665,7 @@ const ExpensesPage = ({expenses,setExpenses,trips=[],clients=[],vendors=[],staff
               style={{padding:"4px 8px",borderRadius:7,border:"none",fontSize:11,background:"#ffffff22",color:"#fff",cursor:"pointer",colorScheme:"dark"}}/>
           </>}
           {!addOnly&&<button className="btn" onClick={()=>sm(true)}
-            style={{background:"var(--am)",color:"#1B2A4A",border:"none",padding:"7px 14px",borderRadius:8,fontWeight:700,fontSize:12,cursor:"pointer"}}>
+            style={{background:"#FFB020",color:"#1B1300",border:"none",padding:"7px 14px",borderRadius:8,fontWeight:700,fontSize:12,cursor:"pointer"}}>
             ➕ New Entry
           </button>}
         </div>
@@ -2951,25 +2676,23 @@ const ExpensesPage = ({expenses,setExpenses,trips=[],clients=[],vendors=[],staff
         {[
           {l:"Total Inflow",v:pkr(totIn),c:"#166534",bg:"linear-gradient(135deg,#F0FDF4,#DCFCE7)",ic:"📥"},
           {l:"Total Outflow",v:pkr(totOut),c:"#DC2626",bg:"linear-gradient(135deg,#FEF2F2,#FECACA)",ic:"📤"},
-          {l:"Net Cash Flow",v:pkr(netFlow),c:netFlow>=0?"#1B2A4A":"#DC2626",bg:netFlow>=0?"linear-gradient(135deg,#EFF6FF,#DBEAFE)":"linear-gradient(135deg,#FEF2F2,#FECACA)",ic:netFlow>=0?"💰":"⚠️"},
+          {l:"Net Cash Flow",v:pkr(netFlow),c:netFlow>=0?"#1B2A4A":"#DC2626",bg:netFlow>=0?"linear-gradient(135deg,#EFF6FF,#DBEAFE)":"linear-gradient(135deg,#FEF2F2,#FECACA)",ic:netFlow>=0?"💰":"⚠"},
           {l:"Transactions",v:allEvents.length,c:"#B45309",bg:"linear-gradient(135deg,#FFFBEB,#FEF3C7)",ic:"📋"},
         ].map((k,i)=>(
-          <div key={i} style={{background:k.bg,borderRadius:12,padding:"14px 16px",borderLeft:`4px solid ${k.c}`,display:"flex",alignItems:"center",gap:12,boxShadow:"0 1px 4px #0001"}}>
-            <div style={{fontSize:22}}>{k.ic}</div>
+          <div key={i} className="stat">
+            <div className="stat-i" style={{color:k.c,background:k.c+"17"}}>{k.ic}</div>
             <div>
-              <div style={{fontFamily:"'Sora',sans-serif",fontWeight:800,fontSize:17,color:k.c,lineHeight:1}}>{typeof k.v==="number"?k.v:k.v}</div>
-              <div style={{fontSize:10,fontWeight:700,color:"#64748B",marginTop:4,textTransform:"uppercase",letterSpacing:".4px"}}>{k.l}</div>
+              <div style={{fontFamily:"'Sora',sans-serif",fontWeight:700,fontSize:18,letterSpacing:"-.4px",color:"var(--nv)",lineHeight:1.15}}>{typeof k.v==="number"?k.v:k.v}</div>
+              <div className="stat-l">{k.l}</div>
             </div>
           </div>
         ))}
       </div>
 
       {/* ── TABS ── */}
-      <div style={{display:"flex",gap:0,marginBottom:14,borderBottom:"2px solid var(--bd)"}}>
+      <div className="tabs">
         {[["cashflow","💵 Daily Cash Flow"],["directors","👤 Directors & Funds"],["breakdown","📊 Breakdown"],["register","📒 Expense Register"]].map(([id,lbl])=>(
-          <button key={id} onClick={()=>setTab(id)} style={{padding:"8px 18px",border:"none",background:"none",cursor:"pointer",
-            fontWeight:tab===id?700:500,fontSize:12,color:tab===id?"var(--nv)":"var(--mu)",
-            borderBottom:tab===id?"3px solid var(--nv)":"3px solid transparent",marginBottom:-2}}>
+          <button key={id} onClick={()=>setTab(id)} className={`tab ${tab===id?"on":""}`}>
             {lbl}
           </button>
         ))}
@@ -2978,12 +2701,12 @@ const ExpensesPage = ({expenses,setExpenses,trips=[],clients=[],vendors=[],staff
       {/* ── TAB: CASH FLOW ── */}
       {tab==="cashflow"&&(
         <div className="card">
-          <div className="ch" style={{background:"var(--nv)",borderRadius:"13px 13px 0 0",display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+          <div className="ch" style={{background:HERO,display:"flex",justifyContent:"space-between",alignItems:"center"}}>
             <div style={{color:"#fff"}}>
-              <div className="ct sf" style={{color:"#fff",fontSize:13}}>ALL CASH MOVEMENTS — {PERIOD_LABEL}</div>
+              <div className="ct sf" style={{color:"#fff",fontSize:13}}>Cash movements, {PERIOD_LABEL}</div>
               <div style={{fontSize:10,color:"#94A3B8",marginTop:2}}>Client receipts · Vendor payments · Office expenses · Payroll</div>
             </div>
-            <button className="btn b-o" style={{color:"#fff",borderColor:"#ffffff44",fontSize:11}} onClick={()=>{
+            <button className="btn b-o" style={{background:"#ffffff14",color:"#fff",borderColor:"#ffffff30",fontSize:12}} onClick={()=>{
               printHTML(`${buildLH(`CASH FLOW STATEMENT — ${PERIOD_LABEL}`,[{l:"Net Flow",v:pkr(netFlow)},{l:"Inflow",v:pkr(totIn)},{l:"Outflow",v:pkr(totOut)}])}
               <table><thead><tr><th>Date</th><th>Category</th><th>Description</th><th>Source</th><th class="r">Inflow</th><th class="r">Outflow</th><th class="r">Balance</th></tr></thead><tbody>
               ${eventsDisp.map(e=>`<tr><td>${e.date}</td><td>${e.category}</td><td>${e.description}</td><td style="font-size:9px;color:#64748B">${e.source}</td><td class="r gn">${e.type==="in"?pkr(e.amount):""}</td><td class="r rd">${e.type==="out"?pkr(e.amount):""}</td><td class="r" style="font-weight:700;color:${e.runBal>=0?"#1B2A4A":"#DC2626"}">${pkr(e.runBal)}</td></tr>`).join("")}
@@ -3020,7 +2743,7 @@ const ExpensesPage = ({expenses,setExpenses,trips=[],clients=[],vendors=[],staff
           <div style={{padding:"9px 16px",borderTop:"1px solid var(--bd)",display:"flex",gap:20,fontSize:12,flexWrap:"wrap",alignItems:"center"}}>
             <span>📥 Inflow: <strong style={{color:"var(--gn)"}}>{pkr(totIn)}</strong></span>
             <span>📤 Outflow: <strong style={{color:"var(--rd)"}}>{pkr(totOut)}</strong></span>
-            <span style={{fontSize:10,color:"var(--mu)",flexShrink:0}}>ℹ️ Period Balance = cumulative net within selected period only</span>
+            <span style={{fontSize:10,color:"var(--mu)",flexShrink:0}}>ℹ Period Balance = cumulative net within selected period only</span>
             <span style={{marginLeft:"auto"}}>Net: <strong style={{color:netFlow>=0?"var(--nv)":"var(--rd)",fontSize:14}}>{pkr(netFlow)}</strong></span>
           </div>
         </div>
@@ -3032,9 +2755,10 @@ const ExpensesPage = ({expenses,setExpenses,trips=[],clients=[],vendors=[],staff
           {/* Summary row */}
           <div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:12,marginBottom:18}} className="cf-kpi">
             {DIR_HEADS.map(h=>{
-              const entries=expenses.filter(e=>e.cat===headCategory[h.id]);
-              const total=entries.reduce((s,e)=>s+(e.amt||0),0);
-              const thisMonth=entries.filter(e=>e.date?.slice(0,7)===today().slice(0,7)).reduce((s,e)=>s+(e.amt||0),0);
+              const allEntries=expenses.filter(e=>e.cat===headCategory[h.id]);
+              const entries=allEntries.filter(e=>inPeriod(e.date));
+              const total=paidOut(entries);
+              const thisMonth=paidOut(allEntries.filter(e=>e.date?.slice(0,7)===today().slice(0,7)));
               return(
                 <div key={h.id} style={{background:h.bg,borderRadius:13,padding:"16px 18px",borderLeft:`4px solid ${h.color}`,boxShadow:"0 2px 8px #0001"}}>
                   <div style={{fontSize:22,marginBottom:6}}>{h.icon}</div>
@@ -3050,15 +2774,15 @@ const ExpensesPage = ({expenses,setExpenses,trips=[],clients=[],vendors=[],staff
           {/* Individual ledgers */}
           {DIR_HEADS.map(h=>{
             const cat = headCategory[h.id];
-            const entries = [...expenses.filter(e=>e.cat===cat)].sort((a,b)=>a.date.localeCompare(b.date));
+            const entries = [...expenses.filter(e=>e.cat===cat&&inPeriod(e.date))].sort((a,b)=>a.date.localeCompare(b.date));
             let run=0;
-            const rows=entries.map(e=>{run+=e.amt||0;return{...e,runBal:run};}).reverse();
-            const total=entries.reduce((s,e)=>s+(e.amt||0),0);
+            const rows=entries.map(e=>{run+=paidOut([e]);return{...e,runBal:run};}).reverse();
+            const total=paidOut(entries);
             const count=entries.length;
             return(
               <div key={h.id} className="card" style={{marginBottom:18}}>
                 {/* Card header */}
-                <div style={{background:`linear-gradient(135deg,#0f1c34,#1B2A4A)`,borderRadius:"13px 13px 0 0",padding:"14px 20px",display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:10}}>
+                <div style={{background:HERO,borderRadius:"18px 18px 0 0",padding:"14px 20px",display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:10}}>
                   <div style={{display:"flex",alignItems:"center",gap:12}}>
                     <div style={{width:44,height:44,borderRadius:11,background:h.color,display:"flex",alignItems:"center",justifyContent:"center",fontSize:20}}>{h.icon}</div>
                     <div>
@@ -3099,12 +2823,12 @@ const ExpensesPage = ({expenses,setExpenses,trips=[],clients=[],vendors=[],staff
                           <td style={{fontSize:10,color:"var(--mu)"}}>{rows.length-i}</td>
                           <td style={{fontSize:11,color:"var(--mu)",whiteSpace:"nowrap"}}>{e.date}</td>
                           <td style={{fontWeight:500}}>{e.desc||"—"}</td>
-                          <td style={{textAlign:"right",fontWeight:800,color:"#DC2626",fontSize:14}}>{pkr(e.amt)}</td>
+                          <td style={{textAlign:"right",fontWeight:800,color:e.type==="in"?"var(--gn)":"#DC2626",fontSize:14}}>{e.type==="in"?"Returned "+pkr(e.amt):pkr(e.amt)}</td>
                           <td><span style={{fontSize:10,background:"var(--bg)",padding:"2px 9px",borderRadius:5,fontWeight:600,color:"var(--mu)"}}>{e.bank||"Cash"}</span></td>
                           <td style={{textAlign:"right",fontWeight:800,fontFamily:"'Sora',sans-serif",color:h.color}}>{pkr(e.runBal)}</td>
                           <td>{!addOnly&&<button className="btn b-r b-xs" onClick={async()=>{
                             try{await API.deleteExpense(e.id);setExpenses(p=>p.filter(x=>x.id!==e.id));toast("Entry deleted");}catch(err){toast("Error: "+err.message);}
-                          }}>🗑</button>}</td>
+                          }} title="Delete" aria-label="Delete">🗑</button>}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -3113,7 +2837,7 @@ const ExpensesPage = ({expenses,setExpenses,trips=[],clients=[],vendors=[],staff
                 {/* Footer summary */}
                 {rows.length>0&&<div style={{padding:"10px 18px",borderTop:"1px solid var(--bd)",display:"flex",justifyContent:"space-between",fontSize:12,flexWrap:"wrap",gap:8}}>
                   <span style={{color:"var(--mu)"}}>Entries: <strong>{count}</strong></span>
-                  <span style={{color:"var(--mu)"}}>This Month: <strong style={{color:h.color}}>{pkr(entries.filter(e=>e.date?.slice(0,7)===today().slice(0,7)).reduce((s,e)=>s+(e.amt||0),0))}</strong></span>
+                  <span style={{color:"var(--mu)"}}>This Month: <strong style={{color:h.color}}>{pkr(paidOut(expenses.filter(e=>e.cat===cat&&e.date?.slice(0,7)===today().slice(0,7))))}</strong></span>
                   <span>Total Disbursed: <strong style={{color:"#DC2626",fontSize:14}}>{pkr(total)}</strong></span>
                 </div>}
               </div>
@@ -3178,7 +2902,7 @@ const ExpensesPage = ({expenses,setExpenses,trips=[],clients=[],vendors=[],staff
       {/* ── TAB: EXPENSE REGISTER ── */}
       {tab==="register"&&(
         <div className="card">
-          <div className="ch" style={{background:"var(--nv)",borderRadius:"13px 13px 0 0"}}>
+          <div className="ch" style={{background:HERO}}>
             <div className="ct sf" style={{color:"#fff",fontSize:13}}>OFFICE EXPENSE REGISTER — {PERIOD_LABEL}</div>
           </div>
           <div className="tw">
@@ -3196,7 +2920,7 @@ const ExpensesPage = ({expenses,setExpenses,trips=[],clients=[],vendors=[],staff
                     <td style={{textAlign:"right",color:"var(--gn)",fontWeight:700}}>{e.type==="in"?pkr(e.amt):"—"}</td>
                     <td style={{textAlign:"right",color:"var(--rd)",fontWeight:700}}>{e.type==="out"?pkr(e.amt):"—"}</td>
                     <td style={{textAlign:"right",fontWeight:800,color:e.runBal>=0?"var(--nv)":"var(--rd)"}}>{pkr(e.runBal)}</td>
-                    <td>{!addOnly&&<button className="btn b-r b-xs" onClick={async()=>{try{await API.deleteExpense(e.id);se(p=>p.filter(x=>x.id!==e.id));toast("Entry deleted");}catch(err){toast("Error: "+err.message);}}}>🗑</button>}</td>
+                    <td>{!addOnly&&<button className="btn b-r b-xs" onClick={async()=>{try{await API.deleteExpense(e.id);se(p=>p.filter(x=>x.id!==e.id));toast("Entry deleted");}catch(err){toast("Error: "+err.message);}}} title="Delete" aria-label="Delete">🗑</button>}</td>
                   </tr>
                 ))}
               </tbody>
@@ -3293,6 +3017,7 @@ const ExpensesPage = ({expenses,setExpenses,trips=[],clients=[],vendors=[],staff
                   <option>Travelling</option>
                   <option>Computer</option>
                   <option>Office Rent</option>
+                  <option>Cleaning</option>
                   <option>Salaries</option>
                   <option>Utilities</option>
                   <option>Fuel</option>
@@ -3369,7 +3094,7 @@ const StaffPage = ({staff,setStaff:ss,payroll,setPayroll,toast,addOnly=false,use
     // Emp ID is allocated by the server on create (max EMP### + 1) — never use length+1
     const[f,sf2]=useState(init||{id:"(auto)",name:"",pos:"",dept:"Operations",phone:"",salary:0,advance:0,deduction:0,status:"Active",joinDate:today(),bank:"",acc:""});
     return(<div className="mov"><div className="mod">
-      <div className="mh"><span className="mt">{isE?"✏️ Edit Staff Member":"👤 Add Staff Member"}</span><MX onClick={onClose}/></div>
+      <div className="mh"><span className="mt">{isE?"✏ Edit Staff Member":"👤 Add Staff Member"}</span><MX onClick={onClose}/></div>
       <div className="mb">
         <div className="fg fg3 mb14">
           <div className="fgp"><label className="flab">Employee ID</label>
@@ -3441,7 +3166,7 @@ const StaffPage = ({staff,setStaff:ss,payroll,setPayroll,toast,addOnly=false,use
         <div className="fgp"><label className="flab">Note / Description</label><input className="fc" value={f.note} onChange={e=>sf2(p=>({...p,note:e.target.value}))}/></div>
         {amt>0&&<div style={{marginTop:11,padding:"9px 13px",background:isRepay?"#F0FDF4":"#FFFBEB",border:`1px solid ${isRepay?"#86EFAC":"#FDE68A"}`,borderRadius:8,fontSize:13}}>
           {isRepay?"✅ Repayment — New balance: ":"💵 New advance total: "}<strong style={{color:isRepay?"#166534":"var(--am)"}}>{pkr(Math.max(0,emp.advance+(isRepay?-amt:amt)))}</strong>
-          {!isRepay&&emp.advance+amt>emp.salary&&<span style={{color:"var(--rd)",fontSize:11,marginLeft:8}}>⚠️ Exceeds monthly salary!</span>}
+          {!isRepay&&emp.advance+amt>emp.salary&&<span style={{color:"var(--rd)",fontSize:11,marginLeft:8}}>⚠ Exceeds monthly salary!</span>}
         </div>}
       </div>
       <div className="mft"><button className="btn b-o" onClick={onClose}>Cancel</button>
@@ -3452,6 +3177,8 @@ const StaffPage = ({staff,setStaff:ss,payroll,setPayroll,toast,addOnly=false,use
 
   const ProcessPayroll=({onClose})=>{
     const month=new Date().toLocaleString("en",{month:"long",year:"numeric"});
+    const [busy,setBusy]=useState(false);
+    const doneRun=payroll.find(r=>r.month===month);
     const rows=staff.filter(e=>e.status==="Active").map(e=>{
       const gross=e.salary||0;
       const other=e.deduction||0;
@@ -3466,7 +3193,7 @@ const StaffPage = ({staff,setStaff:ss,payroll,setPayroll,toast,addOnly=false,use
     const otherTot=rows.reduce((s,e)=>s+e.other,0);
     const net=rows.reduce((s,e)=>s+e.netPay,0);
     return(<div className="mov"><div className="mod mod-lg">
-      <div className="mh"><span className="mt">⚙️ Process Payroll — {month}</span><MX onClick={onClose}/></div>
+      <div className="mh"><span className="mt">⚙ Process Payroll — {month}</span><MX onClick={onClose}/></div>
       <div className="mb">
         <div className="ss mb14">
           {[["Staff",""+rows.length],["Gross Payroll",pkr(gross),"var(--nv)"],["Advance Ded.",pkr(advTot),"var(--am)"],["Net Payroll",pkr(net),"var(--gn)"]].map(([l,v,c],i)=>(
@@ -3474,7 +3201,7 @@ const StaffPage = ({staff,setStaff:ss,payroll,setPayroll,toast,addOnly=false,use
           ))}
         </div>
         <div style={{fontSize:11,color:"var(--mu)",marginBottom:10,background:"#FFFBEB",border:"1px solid #FDE68A",borderRadius:8,padding:"8px 11px"}}>
-          Advances are deducted from net pay and cleared on confirm. A Salaries expense is posted to Cash Flow automatically.
+          {doneRun?`Payroll for ${month} was already processed on ${doneRun.date} (${pkr(doneRun.paid||doneRun.net||0)}). It can run only once a month.`:"Advances are deducted from net pay and cleared on confirm. A Salaries expense is posted to Cash Flow automatically."}
         </div>
         <div className="tw">
           <table>
@@ -3515,7 +3242,9 @@ const StaffPage = ({staff,setStaff:ss,payroll,setPayroll,toast,addOnly=false,use
           downloadCSV([["Emp ID","Name","Position","Gross Salary","Advance Deduction","Other Deduction","Net Pay","Bank","Account"],...rows.map(e=>[e.id,e.name,e.pos,e.gross,e.advanceDeducted,e.other,e.netPay,e.bank||"",e.acc||""])],"PGT_Payroll_"+month.replace(/ /g,"_")+".csv");
           toast("Payroll exported to Excel!");
         }}>⬇ Export Excel</button>
-        <button className="btn b-g" onClick={async()=>{
+        <button className="btn b-g" disabled={busy||!!doneRun} onClick={async()=>{
+          if(busy||doneRun) return;
+          setBusy(true);
           try {
             const r = await API.processPayroll({month,date:today()});
             const run = r?.data || {id:uid(),month,date:today(),gross,advances:advTot,net,paid:net,status:"Paid"};
@@ -3528,11 +3257,12 @@ const StaffPage = ({staff,setStaff:ss,payroll,setPayroll,toast,addOnly=false,use
             }));
             toast("✅ Payroll processed: "+pkr(run.net ?? net)+" for "+month+" — advances cleared & cash posted");
           } catch(e) {
+            setBusy(false);
             toast("Error: "+e.message);
             return;
           }
           onClose();
-        }}>✓ Confirm & Process Payroll</button>
+        }}>{doneRun?"Already processed":busy?"Processing…":"✓ Confirm & Process Payroll"}</button>
       </div>
     </div></div>);
   };
@@ -3541,26 +3271,26 @@ const StaffPage = ({staff,setStaff:ss,payroll,setPayroll,toast,addOnly=false,use
     <div>
       <div className="kg">
         {[
-          {em:"👥",l:"Total Staff",v:staff.length,d:`${staff.filter(e=>e.status==="Active").length} active`,ib:"#BFDBFE",kb:"#EFF6FF"},
-          {em:"💵",l:"Total Advances",v:pkr(totalAdv),d:`${highAdv} exceed monthly salary`,ib:"#FED7AA",kb:"#FFF7ED"},
-          {em:"💰",l:"Monthly Payroll",v:pkr(totalSalary),d:`Net: ${pkr(totalSalary-totalDed)}`,ib:"#BBF7D0",kb:"#F0FDF4"},
-          {em:"⚠️",l:"High Advances",v:highAdv,d:"Above salary limit",ib:"#FECACA",kb:"#FEF2F2"},
+          {em:"👥",l:"Total Staff",v:staff.length,d:`${staff.filter(e=>e.status==="Active").length} active`,ib:"#1D4ED8"},
+          {em:"💵",l:"Total Advances",v:pkr(totalAdv),d:`${highAdv} exceed monthly salary`,ib:"#B45309"},
+          {em:"💰",l:"Monthly Payroll",v:pkr(totalSalary),d:`Net: ${pkr(totalSalary-totalDed)}`,ib:"#0B7F63"},
+          {em:"⚠",l:"High Advances",v:highAdv,d:"Above salary limit",ib:"#C8323C"},
         ].map((k,i)=>(
-          <div key={i} className="kc" style={{background:k.kb}}>
-            <div className="ki" style={{background:k.ib}}>{k.em}</div>
+          <div key={i} className="kc">
+            <div className="ki" style={{color:k.ib,background:k.ib+"17"}}>{k.em}</div>
             <div className="kv">{k.v}</div><div className="kl">{k.l}</div><div className="kd">{k.d}</div>
           </div>
         ))}
       </div>
 
-      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:14}}>
-        <div className="tabs" style={{marginBottom:0,borderBottom:"none"}}>
+      <div style={{display:"flex",flexWrap:"wrap",gap:10,justifyContent:"space-between",alignItems:"center",marginBottom:14}}>
+        <div className="tabs" style={{marginBottom:0}}>
           <button className={`tab ${tab==="staff"?"on":""}`} onClick={()=>st("staff")}>👥 Staff Management</button>
           <button className={`tab ${tab==="history"?"on":""}`} onClick={()=>st("history")}>📋 Payroll History</button>
         </div>
-        <div style={{display:"flex",gap:8}}>
+        <div style={{display:"flex",flexWrap:"wrap",gap:8}}>
           {tab==="staff"&&<><Srch v={q} oc={sq} ph="Search by name, ID, position…"/>{!addOnly&&<button className="btn b-o" onClick={()=>{sES(null);sm("staff");}}>➕ Add Staff</button>}</>}
-          {!addOnly&&<button className="btn b-am" onClick={()=>sPM(true)}>⚙️ Process Payroll</button>}
+          {!addOnly&&<button className="btn b-am" onClick={()=>sPM(true)}>⚙ Process Payroll</button>}
         </div>
       </div>
 
@@ -3575,7 +3305,7 @@ const StaffPage = ({staff,setStaff:ss,payroll,setPayroll,toast,addOnly=false,use
                   return(<tr key={e.id}>
                     <td>
                       <div style={{display:"flex",alignItems:"center",gap:9}}>
-                        {highA&&<span style={{fontSize:13}}>⚠️</span>}
+                        {highA&&<span style={{fontSize:13}}>⚠</span>}
                         <div>
                           <div style={{fontWeight:700,fontSize:13}}>{e.name}</div>
                           <div style={{fontSize:11,color:"var(--mu)",fontFamily:"monospace"}}>{e.id}</div>
@@ -3660,7 +3390,7 @@ const StaffPage = ({staff,setStaff:ss,payroll,setPayroll,toast,addOnly=false,use
       {del&&<ConfirmDel msg="Remove this staff member?" onYes={async()=>{try{await API.deleteStaff(del);ss(p=>p.filter(x=>x.id!==del));sd(null);toast("Staff removed");}catch(e){toast("Error: "+e.message);}}} onNo={()=>sd(null)}/>}
       {showAdvDetail&&advStaff&&(
         <div className="mov"><div className="mod mod-lg">
-          <div className="mh" style={{background:"linear-gradient(135deg,#D97706,#b45309)"}}>
+          <div className="mh" style={{background:HERO}}>
             <span className="mt" style={{color:"#fff"}}>📒 Advance Ledger — {advStaff.name}</span>
             <MX onClick={()=>{sAD(false);sAS(null);sAH([]);}}/>
           </div>
@@ -3719,7 +3449,7 @@ function buildLH(title, kpis=[]) {
   </div>`;
 }
 
-const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,payroll,toast}) => {
+const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,payroll,toast,userRole="Super Admin"}) => {
   const [trips, setReportTrips] = useState(recentTrips);
   useEffect(() => {
     let live = true;
@@ -3746,14 +3476,22 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,pa
     return true;
   });
   const hasFilter = !!(rMo||rYr||rFrom||rTo||rProv);
-  const PERIOD_LBL = (rProv?rProv+' · ':'') + (rFrom&&rTo ? `${rFrom} → ${rTo}`
+  const PERIOD_LBL = (rProv?rProv+' · ':'') + (rFrom||rTo ? `${rFrom||'Start'} → ${rTo||'Today'}`
     : rMo ? (()=>{const[y,m]=rMo.split('-');return ['','Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][+m]+' '+y;})()
     : rYr ? `Year ${rYr}` : 'All Time');
 
+  // Period filters only, for records that carry no province.
+  const inReportPeriod = d => (!rFrom||d>=rFrom)&&(!rTo||d<=rTo)&&(!rMo||d.slice(0,7)===rMo)&&(!rYr||d.slice(0,4)===rYr);
   const totRecv  = clients.reduce((s,c)=>s+(c.balance||0),0);
   const totPay   = vendors.reduce((s,v)=>s+(v.balance||0),0);
-  const totRev   = fTrips.reduce((s,t)=>s+(t.cFreight||0),0);
-  const totProf  = fTrips.reduce((s,t)=>s+(t.profit||0),0);
+  // Revenue and profit count completed trips only; the rest is shown as expected profit.
+  const bTrips   = fTrips.filter(isBilled);
+  const totRev   = bTrips.reduce((s,t)=>s+(t.cFreight||0),0);
+  const totProf  = bTrips.reduce((s,t)=>s+(t.profit||0),0);
+  const expProf  = expectedProfit(fTrips);
+  // The server sends payroll only to finance roles; do not show them a company profit without salaries.
+  const canSeeCosts = ['Super Admin','Manager Finance','Accounts Manager'].includes(userRole);
+  const coProfit = companyProfit({ tripProfit: totProf, payroll, expenses, inPeriod: inReportPeriod });
   const live     = fTrips.filter(t=>t.status==='In Transit').length;
 
   const doFullExcel = async () => {
@@ -3784,7 +3522,7 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,pa
         <div class="kpic" style="border-color:#DC2626"><div class="kpiv" style="color:#DC2626">${clients.filter(c=>c.creditDays>45).length}</div><div class="kpil">Long-Term Credit</div></div>
       </div>
       <div class="tw"><table><thead><tr><th>#</th><th>Client Name</th><th>Contact</th><th>Phone</th><th>Credit Days</th><th class="r">Opening Bal.</th><th class="r">Total Trips</th><th class="r">Total Billed</th><th class="r">Outstanding</th></tr></thead><tbody>
-      ${clients.map((c,i)=>{const ct=fTrips.filter(t=>t.client===c.name);const cb=ct.reduce((s,t)=>s+(t.cFreight||0),0);return`<tr><td>${i+1}</td><td class="nv">${c.name}</td><td>${c.contact||'—'}</td><td style="font-family:monospace;font-size:10px">${c.phone||'—'}</td><td style="text-align:center">${c.creditDays}</td><td class="r">${pkr(c.ob)}</td><td class="r">${ct.length}</td><td class="r nv">${pkr(cb)}</td><td class="r"><strong style="color:${c.balance>0?'#1B2A4A':c.balance<0?'#DC2626':'#64748B'};font-size:13px">${pkr(c.balance)}</strong></td></tr>`;}).join('')}
+      ${clients.map((c,i)=>{const ct=fTrips.filter(t=>t.client===c.name);const cb=ct.filter(isBilled).reduce((s,t)=>s+(t.cFreight||0),0);return`<tr><td>${i+1}</td><td class="nv">${c.name}</td><td>${c.contact||'—'}</td><td style="font-family:monospace;font-size:10px">${c.phone||'—'}</td><td style="text-align:center">${c.creditDays}</td><td class="r">${pkr(c.ob)}</td><td class="r">${ct.length}</td><td class="r nv">${pkr(cb)}</td><td class="r"><strong style="color:${c.balance>0?'#1B2A4A':c.balance<0?'#DC2626':'#64748B'};font-size:13px">${pkr(c.balance)}</strong></td></tr>`;}).join('')}
       <tr class="tot"><td colspan="8" class="r">TOTAL RECEIVABLE</td><td class="r am">${pkr(totRecv)}</td></tr></tbody></table></div>
       <div class="wm">${CO.name} · Confidential</div>`;
     printHTML(body,'Parties Balance Report','landscape');
@@ -3804,7 +3542,7 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,pa
         <div class="kpic"><div class="kpiv">${vendors.filter(v=>v.type==='transporter').length}</div><div class="kpil">Transporters</div></div>
       </div>
       <div class="tw"><table><thead><tr><th>#</th><th>Vendor / Broker</th><th>Type</th><th>Phone</th><th>Bank</th><th class="r">Trips Assigned</th><th class="r">Total Paid</th><th class="r">Outstanding Payable</th></tr></thead><tbody>
-      ${vendors.map((v,i)=>{const vt=fTrips.filter(t=>t.broker===v.name);const vf=vt.reduce((s,t)=>s+(t.vFreight||0),0);return`<tr><td>${i+1}</td><td class="nv">${v.name}</td><td>${v.type||'broker'}</td><td style="font-family:monospace;font-size:10px">${v.phone||'—'}</td><td>${v.bank||'—'}</td><td class="r">${vt.length}</td><td class="r">${pkr(vf)}</td><td class="r"><strong class="rd" style="font-size:13px">${pkr(v.balance)}</strong></td></tr>`;}).join('')}
+      ${vendors.map((v,i)=>{const vt=fTrips.filter(t=>t.broker===v.name);const vf=(v._payments||[]).filter(p=>p.date&&inReportPeriod(p.date)).reduce((s,p)=>s+(p.amount||0),0);return`<tr><td>${i+1}</td><td class="nv">${v.name}</td><td>${v.type||'broker'}</td><td style="font-family:monospace;font-size:10px">${v.phone||'—'}</td><td>${v.bank||'—'}</td><td class="r">${vt.length}</td><td class="r">${pkr(vf)}</td><td class="r"><strong class="rd" style="font-size:13px">${pkr(v.balance)}</strong></td></tr>`;}).join('')}
       <tr class="tot"><td colspan="7" class="r">TOTAL PAYABLE</td><td class="r am">${pkr(totPay)}</td></tr></tbody></table></div>
       <div class="wm">${CO.name} · Confidential</div>`;
     printHTML(body,'Brokers Payable Report','landscape');
@@ -3815,13 +3553,13 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,pa
     const body = `
       ${buildLH('LOG BOOK — COMPLETE TRIP REGISTER',[
         {l:'Total Revenue',v:pkr(totRev)},
-        {l:'Net Profit',v:pkr(totProf)},
+        {l:'Trip Profit',v:pkr(totProf)},
         {l:'Live Trips',v:live},
       ])}
       <div class="kpig">
         <div class="kpic"><div class="kpiv">${fTrips.length}</div><div class="kpil">Total Trips</div></div>
         <div class="kpic" style="border-color:#D97706"><div class="kpiv" style="color:#D97706">${pkr(totRev)}</div><div class="kpil">Total Revenue</div></div>
-        <div class="kpic" style="border-color:#166534"><div class="kpiv" style="color:#166534">${pkr(totProf)}</div><div class="kpil">Net Profit</div></div>
+        <div class="kpic" style="border-color:#166534"><div class="kpiv" style="color:#166534">${pkr(totProf)}</div><div class="kpil">Trip Profit, completed trips</div><div class="kpis">Expected from other trips: ${pkr(expProf)}</div></div>
         <div class="kpic"><div class="kpiv">${totRev>0?((totProf/totRev)*100).toFixed(1):0}%</div><div class="kpil">Profit Margin</div></div>
       </div>
       <div style="background:#FEF3C7;border:1px solid #FDE68A;border-radius:6px;padding:6px 12px;margin-bottom:10px;font-size:10px;color:#92400E">
@@ -3829,8 +3567,8 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,pa
         <strong>Profit Formula:</strong> Client Freight + Weight Station − Vendor Freight + Munshiyana  (Local/Shift &amp; Halting = pass-through)
       </div>
       <div class="tw"><table><thead><tr><th>#</th><th>Date</th><th>Vehicle</th><th>Client</th><th>Broker</th><th>Builty</th><th>Product</th><th>Route</th><th>Province</th><th class="r">Wt(T)</th><th class="r">Mode</th><th class="r">Co.Freight</th><th class="r">V.Freight</th><th class="r">Munsh.</th><th class="r">L/Shift</th><th class="r">Halting⚠</th><th class="r">Profit</th><th>Status</th></tr></thead><tbody>
-      ${trips.map((t,i)=>`<tr><td style="color:#94A3B8;font-size:10px">${i+1}</td><td style="color:#64748B;font-size:10px">${t.date}</td><td class="nv">${t.vehicle}</td><td style="max-width:100px;overflow:hidden;text-overflow:ellipsis">${t.client.split(',')[0]}</td><td style="font-size:10px;color:#64748B;max-width:70px;overflow:hidden;text-overflow:ellipsis">${(t.broker||'').split(' ').slice(0,2).join(' ')}</td><td style="font-family:monospace;font-size:10px">${t.builty||'—'}</td><td>${t.product}</td><td style="font-size:10px;color:#64748B;max-width:110px;overflow:hidden;text-overflow:ellipsis">${t.route}</td><td style="text-align:center"><span style="font-size:9.5px;font-weight:700;padding:2px 6px;border-radius:8px;background:${t.province==='Karachi'?'#FEF2F2':t.province==='Punjab'?'#EFF6FF':'#F3F4F6'};color:${t.province==='Karachi'?'#DC2626':t.province==='Punjab'?'#1D4ED8':'#6B7280'}">${t.province||'Punjab'}</span></td><td class="r">${t.weight||'—'}</td><td style="font-size:9px;color:#1D4ED8;text-align:center">${t.freightMode==='perTon'?'Per Ton':'Lump Sum'}</td><td class="r nv">${pkr(t.cFreight)}</td><td class="r" style="color:#64748B">${pkr(t.vFreight)}</td><td class="r" style="color:#166534">${pkr(t.munshiyana)}</td><td class="r" style="color:#64748B">${pkr(t.localShift)}</td><td class="r" style="color:#B45309;font-size:10px">${(t.haltingCharges||0)>0?pkr(t.haltingCharges):'—'}</td><td class="r ${(t.profit||0)>=0?'gn':'rd'}">${pkr(t.profit)}</td><td><span style="background:${(({Booked:'#EFF6FF',Paid:'#ECFDF5','In Transit':'#FFFBEB',Delivered:'#F0FDF4',Invoiced:'#F5F3FF'})[t.status]||'#F1F5F9')};color:${(({Booked:'#1D4ED8',Paid:'#065F46','In Transit':'#B45309',Delivered:'#15803D',Invoiced:'#6D28D9'})[t.status]||'#64748B')};padding:2px 7px;border-radius:20px;font-size:9.5px;font-weight:700">${t.status}</span></td></tr>`).join('')}
-      <tr class="tot"><td colspan="11" class="r">TOTALS</td><td class="r am">${pkr(totRev)}</td><td colspan="3"></td><td class="r" style="color:#FDE68A">${pkr(fTrips.reduce((s,t)=>s+(t.haltingCharges||0),0))}</td><td class="r gn">${pkr(totProf)}</td><td></td></tr></tbody></table></div>
+      ${fTrips.map((t,i)=>`<tr><td style="color:#94A3B8;font-size:10px">${i+1}</td><td style="color:#64748B;font-size:10px">${t.date}</td><td class="nv">${t.vehicle}</td><td style="max-width:100px;overflow:hidden;text-overflow:ellipsis">${t.client.split(',')[0]}</td><td style="font-size:10px;color:#64748B;max-width:70px;overflow:hidden;text-overflow:ellipsis">${(t.broker||'').split(' ').slice(0,2).join(' ')}</td><td style="font-family:monospace;font-size:10px">${t.builty||'—'}</td><td>${t.product}</td><td style="font-size:10px;color:#64748B;max-width:110px;overflow:hidden;text-overflow:ellipsis">${t.route}</td><td style="text-align:center"><span style="font-size:9.5px;font-weight:700;padding:2px 6px;border-radius:8px;background:${t.province==='Karachi'?'#FEF2F2':t.province==='Punjab'?'#EFF6FF':'#F3F4F6'};color:${t.province==='Karachi'?'#DC2626':t.province==='Punjab'?'#1D4ED8':'#6B7280'}">${t.province||'Punjab'}</span></td><td class="r">${t.weight||'—'}</td><td style="font-size:9px;color:#1D4ED8;text-align:center">${t.freightMode==='perTon'?'Per Ton':'Lump Sum'}</td><td class="r nv">${pkr(t.cFreight)}</td><td class="r" style="color:#64748B">${pkr(t.vFreight)}</td><td class="r" style="color:#166534">${pkr(t.munshiyana)}</td><td class="r" style="color:#64748B">${pkr(t.localShift)}</td><td class="r" style="color:#B45309;font-size:10px">${(t.haltingCharges||0)>0?pkr(t.haltingCharges):'—'}</td><td class="r ${(t.profit||0)>=0?'gn':'rd'}">${pkr(t.profit)}</td><td><span style="background:${(({Booked:'#EFF6FF',Paid:'#ECFDF5','In Transit':'#FFFBEB',Delivered:'#F0FDF4',Invoiced:'#F5F3FF'})[t.status]||'#F1F5F9')};color:${(({Booked:'#1D4ED8',Paid:'#065F46','In Transit':'#B45309',Delivered:'#15803D',Invoiced:'#6D28D9'})[t.status]||'#64748B')};padding:2px 7px;border-radius:20px;font-size:9.5px;font-weight:700">${t.status}</span></td></tr>`).join('')}
+      <tr class="tot"><td colspan="11" class="r">TOTALS, ALL TRIPS LISTED</td><td class="r am">${pkr(fTrips.reduce((s,t)=>s+(t.cFreight||0),0))}</td><td colspan="3"></td><td class="r" style="color:#FDE68A">${pkr(fTrips.reduce((s,t)=>s+(t.haltingCharges||0),0))}</td><td class="r gn">${pkr(fTrips.reduce((s,t)=>s+(t.profit||0),0))}</td><td></td></tr></tbody></table></div>
       <div class="wm">${CO.name} · Confidential</div>`;
     printHTML(body,'Log Book','landscape');
     toast('Log Book opened!');
@@ -3839,7 +3577,8 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,pa
   const printClientLedger = () => {
     const cl = clients.find(c=>c.name===selClient)||clients[0];
     if(!cl){toast('Select a client first');return;}
-    const clTrips = fTrips.filter(t=>t.client===cl.name);
+    // Use ALL trips, as the vendor ledger does: the running balance includes every payment.
+    const clTrips = trips.filter(t=>t.client===cl.name);
     const body = `
       ${buildLH(`ACCOUNT LEDGER — ${cl.name.toUpperCase()}`,[
         {l:'Outstanding',v:pkr(cl.balance)},
@@ -3864,7 +3603,7 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,pa
         // Build real ledger from trips + payments (no hardcoded data)
         let runBal = cl.ob||0;
         const rows = [];
-        if(cl.ob>0) rows.push({date:'',vno:'OB',desc:'Opening Balance',debit:cl.ob,credit:0,balance:runBal});
+        if(cl.ob) rows.push({date:'',vno:'OB',desc:'Opening Balance',debit:Math.max(cl.ob,0),credit:Math.max(-cl.ob,0),balance:runBal});
         // All billed trips sorted by date
         clTrips.filter(t=>['Delivered','Invoiced','Paid'].includes(t.status))
           .sort((a,b)=>a.date.localeCompare(b.date))
@@ -3873,7 +3612,7 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,pa
             const wsc   = t.weightStationCharges||0;
             const baseAmt = (t.cFreight||0) + halt + wsc;
             const isGST  = t.isGSTInvoice||false;
-            const totalDebit = isGST && t.invoiceTotal ? t.invoiceTotal : baseAmt;
+            const totalDebit = tripClientBilled(t);
             runBal += totalDebit;
             let descParts = [t.vehicle, t.product, t.route];
             if(wsc>0) descParts.push(`WSC: ${pkr(wsc)}`);
@@ -3893,7 +3632,7 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,pa
         // Manual payments
         (cl._payments||[]).sort((a,b)=>a.date.localeCompare(b.date))
           .forEach(p=>{runBal-=p.amount||0;rows.push({date:p.date,vno:'REC-'+p.id,desc:'Payment received · '+(p.method||'Bank Transfer')+(p.ref?' ('+p.ref+')':''),debit:0,credit:p.amount,balance:runBal});});
-        return rows;
+        return chronological(rows);
       })()
       .map(l=>`<tr><td>${l.date||'—'}</td><td style="font-family:monospace;font-size:10px">${l.vno}</td><td>${l.desc}</td><td class="r ${l.debit>0?'nv':''}">${l.debit>0?pkr(l.debit):'—'}${l.isGST&&l.invoiceTotal>0?`<div style="font-size:8px;margin-top:2px;padding:2px 4px;background:#EFF6FF;border-radius:3px"><span style="color:#64748B">Base: ${pkr(l.baseAmt)}</span> <span style="color:#166534">+GST: +${pkr(l.gstAmount)}</span> <span style="color:#DC2626">−Tax: −${pkr(l.incomeTax)}</span></div>`:(l.halting>0||l.wsc>0)?`<div style="font-size:8px;color:#64748B;margin-top:1px">Freight: ${pkr(l.freightOnly)}${l.wsc>0?' + WSC: '+pkr(l.wsc):''}${l.halting>0?' + Halt: '+pkr(l.halting):''}</div>`:''}</td><td class="r ${l.credit>0?'gn':''}">${l.credit>0?pkr(l.credit):'—'}</td><td class="r" style="font-family:'Sora',sans-serif;font-weight:700;color:#1B2A4A">${pkr(l.balance)}</td></tr>`).join('')}
       <tr class="tot"><td colspan="5" class="r">CLOSING BALANCE</td><td class="r am" style="font-size:14px">${pkr(cl.balance)}</td></tr></tbody></table></div>
@@ -4064,45 +3803,44 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,pa
   };
 
   const printPnL = () => {
-    const rev=totRev, vc=fTrips.reduce((s,t)=>s+(t.vFreight||0),0);
-    const mu=fTrips.reduce((s,t)=>s+(t.munshiyana||0),0);
-    const ls=fTrips.reduce((s,t)=>s+(t.localShift||0),0);
-    const halt=fTrips.reduce((s,t)=>s+(t.haltingCharges||0),0);
-    const wscTotal=fTrips.reduce((s,t)=>s+(t.weightStationCharges||0),0);
-    // Profit = Client Freight + Weight Station - Vendor Freight + Munshiyana
-    // Local/Shift and Halting are pass-through (client→PGT→vendor, net=0)
-    const gross=rev+wscTotal-vc+mu, sal=staff.reduce((s,e)=>s+(e.salary||0),0), net=gross-sal;
+    const rev=totRev, vc=bTrips.reduce((s,t)=>s+(t.vFreight||0),0);
+    const mu=bTrips.reduce((s,t)=>s+(t.munshiyana||0),0);
+    // Trip profit is the saved profit of each completed trip, the same figure every screen shows.
+    const gross=totProf, other=gross-(rev-vc+mu);
+    const {salaries,runs,manualSalaries,directorRows,costs,office,officeRows,heldRows,held,net}=coProfit;
+    const pct=v=>(rev>0?((v/rev)*100).toFixed(1):0)+'%';
+    const cost=v=>v<0?`+${pkr(-v)}`:`(${pkr(v)})`;
+    const salNote=!canSeeCosts?'not visible to your role':[runs?`${runs} payroll run${runs===1?'':'s'}`:'no payroll recorded',manualSalaries?'plus manual entries':''].filter(Boolean).join(', ');
     const body = `
-      ${buildLH('PROFIT & LOSS STATEMENT',[
-        {l:'Gross Revenue',v:pkr(rev)},
-        {l:'Net Profit',v:pkr(net)},
-        {l:'Margin',v:(rev>0?((net/rev)*100).toFixed(1):0)+'%'},
+      ${buildLH(`PROFIT & LOSS STATEMENT — ${PERIOD_LBL}`,[
+        {l:'Revenue',v:pkr(rev)},
+        {l:'Company Profit',v:pkr(net)},
+        {l:'Margin',v:pct(net)},
       ])}
       <div class="kpig">
-        <div class="kpic" style="border-color:#D97706"><div class="kpiv" style="color:#D97706">${pkr(rev)}</div><div class="kpil">Total Revenue</div></div>
-        <div class="kpic" style="border-color:#DC2626"><div class="kpiv" style="color:#DC2626">${pkr(vc-mu+ls)}</div><div class="kpil">Net Direct Costs</div></div>
-        <div class="kpic" style="border-color:#166534"><div class="kpiv" style="color:#166534">${pkr(gross)}</div><div class="kpil">Gross Profit</div></div>
-        <div class="kpic" style="border-color:#1B2A4A"><div class="kpiv">${pkr(net)}</div><div class="kpil">Net Profit</div></div>
+        <div class="kpic" style="border-color:#D97706"><div class="kpiv" style="color:#D97706">${pkr(rev)}</div><div class="kpil">Revenue</div></div>
+        <div class="kpic" style="border-color:#166534"><div class="kpiv" style="color:#166534">${pkr(gross)}</div><div class="kpil">Trip Profit</div></div>
+        <div class="kpic" style="border-color:#DC2626"><div class="kpiv" style="color:#DC2626">${pkr(costs)}</div><div class="kpil">Salaries and Office</div></div>
+        <div class="kpic" style="border-color:#1B2A4A"><div class="kpiv">${pkr(net)}</div><div class="kpil">Company Profit</div></div>
       </div>
-      <div style="background:#FEF3C7;border:1px solid #FDE68A;border-radius:6px;padding:6px 12px;margin-bottom:10px;font-size:10px;color:#92400E">
-        ⏱️ <strong>Halting Charges: ${pkr(halt)}</strong> — Paid by vehicle owners, NOT deducted from PGT profit &nbsp;|&nbsp;
-        📐 <strong>Formula:</strong> Client Freight + Weight Station − Vendor Freight + Munshiyana = Net Profit &nbsp;|&nbsp; Local/Shift &amp; Halting are pass-through (collected from client, paid to vendor)
-      </div>
-      <div class="sec-h">📥 INCOME</div>
-      <table><thead><tr><th>Description</th><th class="r">Amount (Rs)</th><th class="r">%</th></tr></thead><tbody>
-      <tr><td>Client Freight (${fTrips.length} trips)</td><td class="r nv">${pkr(rev)}</td><td class="r">100%</td></tr>
-      <tr class="tot"><td>TOTAL INCOME</td><td class="r am">${pkr(rev)}</td><td class="r">100%</td></tr></tbody></table>
-      <div class="sec-h">📤 DIRECT COSTS (Vendor Payments)</div>
+      ${rProv?`<div style="background:#FEF3C7;border:1px solid #FDE68A;border-radius:6px;padding:6px 12px;margin-bottom:10px;font-size:10px;color:#92400E">Trips are for ${rProv} only. Salaries and office expenses are for the whole company, because they are not recorded by province.</div>`:''}
+      <div class="sec-h">1. TRIP PROFIT (${bTrips.length} completed trips)</div>
       <table><thead><tr><th>Description</th><th class="r">Amount (Rs)</th><th class="r">% of Revenue</th></tr></thead><tbody>
-      <tr><td>Vendor / Broker Freight (gross)</td><td class="r rd">(${pkr(vc)})</td><td class="r">${rev>0?((vc/rev)*100).toFixed(1):0}%</td></tr>
-      <tr><td style="color:#166534">✅ Munshiyana recovered (deducted from vendor)</td><td class="r gn">+${pkr(mu)}</td><td class="r gn">+${rev>0?((mu/rev)*100).toFixed(1):0}%</td></tr>
-      <tr><td>Local & Shifting Charges</td><td class="r rd">(${pkr(ls)})</td><td class="r">${rev>0?((ls/rev)*100).toFixed(1):0}%</td></tr>
-      <tr style="background:#FEF3C7"><td style="color:#B45309">⏱️ Halting Charges (vehicle owner cost — not PGT)</td><td class="r" style="color:#B45309">${pkr(halt)}</td><td class="r" style="color:#B45309">excluded</td></tr>
-      <tr class="tot"><td>GROSS PROFIT</td><td class="r gn">${pkr(gross)}</td><td class="r gn">${rev>0?((gross/rev)*100).toFixed(1):0}%</td></tr></tbody></table>
-      <div class="sec-h">📤 INDIRECT COSTS</div>
+      <tr><td>Client Freight</td><td class="r nv">${pkr(rev)}</td><td class="r">100%</td></tr>
+      <tr><td>Vendor / Broker Freight</td><td class="r rd">(${pkr(vc)})</td><td class="r">${pct(vc)}</td></tr>
+      <tr><td>Munshiyana recovered from vendors</td><td class="r gn">+${pkr(mu)}</td><td class="r">${pct(mu)}</td></tr>
+      ${other?`<tr><td>Weigh station and halting, client less vendor</td><td class="r ${other>0?'gn':'rd'}">${other>0?'+'+pkr(other):'('+pkr(-other)+')'}</td><td class="r">${pct(other)}</td></tr>`:''}
+      <tr class="tot"><td>TRIP PROFIT</td><td class="r am">${pkr(gross)}</td><td class="r">${pct(gross)}</td></tr></tbody></table>
+      <div class="sec-h">2. COMPANY PROFIT</div>
       <table><thead><tr><th>Description</th><th class="r">Amount (Rs)</th></tr></thead><tbody>
-      <tr><td>Staff Salaries (${staff.length} employees)</td><td class="r rd">(${pkr(sal)})</td></tr>
-      <tr class="tot" style="background:#0f1c34"><td>NET PROFIT</td><td class="r" style="color:#F59E0B;font-size:15px">${pkr(net)} <span style="font-size:10px;opacity:.8">(${rev>0?((net/rev)*100).toFixed(1):0}% margin)</span></td></tr></tbody></table>
+      <tr><td>Staff Salaries (${salNote})</td><td class="r rd">(${pkr(salaries)})</td></tr>
+      ${directorRows.map(r=>`<tr><td>Director salary, ${r.cat.replace('Drawing - ','')}</td><td class="r rd">${cost(r.amount)}</td></tr>`).join('')}
+      ${officeRows.map(r=>`<tr><td>${r.cat}</td><td class="r rd">${cost(r.amount)}</td></tr>`).join('')}
+      <tr><td><strong>Total office expenses</strong></td><td class="r rd">(${pkr(office)})</td></tr>
+      <tr class="tot" style="background:#0f1c34"><td>COMPANY PROFIT</td><td class="r" style="color:#F59E0B;font-size:15px">${pkr(net)} <span style="font-size:10px;opacity:.8">(${pct(net)} margin)</span></td></tr></tbody></table>
+      ${heldRows.length?`<div class="sec-h">NOT SUBTRACTED YET, WAITING FOR A DECISION</div>
+      <table><tbody>${heldRows.map(r=>`<tr><td>${r.cat}</td><td class="r">${pkr(r.amount)}</td></tr>`).join('')}
+      <tr><td><strong>Total</strong></td><td class="r nv">${pkr(held)}</td></tr></tbody></table>`:''}
       <div class="wm">${CO.name} · Confidential</div>`;
     printHTML(body,'P&L Statement','landscape');
     toast('P&L statement opened!');
@@ -4154,7 +3892,8 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,pa
   };
 
   const printExpenses = () => {
-    const exp = expenses||[];
+    // Expenses carry no province, so this report follows the period filters only.
+    const exp = withRunningBalance((expenses||[]).filter(e=>e.date&&inReportPeriod(e.date)));
     const totIn=exp.filter(e=>e.type==='in').reduce((s,e)=>s+(e.amt||0),0);
     const totOut=exp.filter(e=>e.type==='out').reduce((s,e)=>s+(e.amt||0),0);
     const body = `
@@ -4212,11 +3951,12 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,pa
     const totalCH  = clTrips.reduce((s,t)=>s+((t.clientHalting||0)),0);
     const baseTotal = baseFrt + totalWSC + totalCH;   // subtotal before GST
 
-    // GST calculations on baseTotal
-    const gstRaw       = isGST ? Math.round(baseTotal * parseFloat(gstPct) / 100) : 0; // Step 2: full GST
-    const totalInvoice = isGST ? baseTotal + gstRaw : baseTotal;                        // Step 3: total incl GST
-    const incomeTx     = isGST ? Math.round(totalInvoice * 0.06) : 0;                  // Step 4: 6% on total
-    const gstDed20     = isGST && ded20 ? Math.round(gstRaw * 0.20) : 0;               // Step 5: 20% of GST separately
+    // Worked out trip by trip, exactly as the ledger does: GST on freight + halting of GST trips only.
+    const taxes = clTrips.filter(t=>t.isGSTInvoice).map(t=>computeGstInvoice(t));
+    const gstRaw       = taxes.reduce((s,x)=>s+x.gstAmount,0);
+    const totalInvoice = baseTotal + gstRaw;
+    const incomeTx     = taxes.reduce((s,x)=>s+x.incomeTax,0);
+    const gstDed20     = taxes.reduce((s,x)=>s+x.gstDeduction,0);
     const grandTotal   = totalInvoice - incomeTx - gstDed20;                            // Step 6: net receivable
 
     // Has any extra charges?
@@ -4328,9 +4068,9 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,pa
         {em:'📈',t:'P&L Statement',d:'Full profit & loss with cost breakdown, GST & pass-through',accent:'#D97706',iconBg:'#FFF7ED',
           action:printPnL,excel:()=>{downloadFullExcel({trips,clients,vendors,fleet,staff,expenses,payroll});toast('Full Excel downloaded!')}},
         {em:'👥',t:'Parties Balance',d:'All client outstanding balances & receivables',accent:'#1D4ED8',iconBg:'#EFF6FF',
-          action:printPartiesBalance,excel:()=>downloadClientsExcel(clients,trips)},
+          action:printPartiesBalance,excel:()=>downloadClientsExcel(clients,fTrips)},
         {em:'🏠',t:'Brokers Payable',d:'All vendor & broker outstanding payable accounts',accent:'#6D28D9',iconBg:'#F5F3FF',
-          action:printBrokersPayable,excel:()=>downloadVendorsExcel(vendors,trips)},
+          action:printBrokersPayable,excel:()=>downloadVendorsExcel(vendors,fTrips)},
         {em:'⏰',t:'Receivables Aging',d:'Overdue analysis by credit days — identify late payers',accent:'#B45309',iconBg:'#FFFBEB',
           action:()=>{printPartiesBalance();toast('Aging shown in Parties Balance report!')},excel:()=>downloadClientsExcel(clients,trips)},
       ]
@@ -4367,31 +4107,31 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,pa
           action:printLogBook,excel:()=>downloadTripsExcel(fTrips)},
         {em:'🚛',t:'Fleet Status',d:'Vehicle utilization, insurance expiry & on-trip status',accent:'#DC2626',iconBg:'#FEF2F2',
           action:printFleet,excel:()=>{downloadFullExcel({trips,clients,vendors,fleet,staff,expenses:expenses||[],payroll:payroll||[]});toast('Fleet in Full Excel!');}},
-        {em:'🗺️',t:'Route Profitability',d:'Best & worst routes by revenue, cost & margin %',accent:'#6D28D9',iconBg:'#F5F3FF',
+        {em:'🗺',t:'Route Profitability',d:'Best & worst routes by revenue, cost & margin %',accent:'#6D28D9',iconBg:'#F5F3FF',
           action:()=>{
-            const routes=Object.entries(fTrips.reduce((a,t)=>{const k=(t.province?`[${t.province}] `:'')+t.route;if(!a[k])a[k]={cnt:0,rev:0,vc:0,prof:0};a[k].cnt++;a[k].rev+=(t.cFreight||0);a[k].vc+=(t.vFreight||0);a[k].prof+=(t.profit||0);return a},{})).sort((a,b)=>b[1].prof-a[1].prof);
+            const routes=Object.entries(bTrips.reduce((a,t)=>{const k=(t.province?`[${t.province}] `:'')+t.route;if(!a[k])a[k]={cnt:0,rev:0,vc:0,prof:0};a[k].cnt++;a[k].rev+=(t.cFreight||0);a[k].vc+=(t.vFreight||0);a[k].prof+=(t.profit||0);return a},{})).sort((a,b)=>b[1].prof-a[1].prof);
             const body=`${buildLH('ROUTE PROFITABILITY ANALYSIS',[{l:'Routes',v:routes.length},{l:'Best Route Profit',v:pkr(routes[0]?.[1]?.prof||0)}])}
-            <div class="tw"><table><thead><tr><th>#</th><th>Route</th><th class="r">Trips</th><th class="r">Revenue</th><th class="r">Vendor Cost</th><th class="r">Net Profit</th><th class="r">Margin %</th></tr></thead><tbody>
+            <div class="tw"><table><thead><tr><th>#</th><th>Route</th><th class="r">Trips</th><th class="r">Revenue</th><th class="r">Vendor Cost</th><th class="r">Trip Profit</th><th class="r">Margin %</th></tr></thead><tbody>
             ${routes.map(([r,d],i)=>`<tr><td>${i+1}</td><td>${r}</td><td class="r">${d.cnt}</td><td class="r nv">${pkr(d.rev)}</td><td class="r" style="color:#64748B">${pkr(d.vc)}</td><td class="r gn">${pkr(d.prof)}</td><td class="r am">${d.rev?((d.prof/d.rev)*100).toFixed(1):0}%</td></tr>`).join('')}
-            <tr class="tot"><td colspan="2">TOTALS</td><td class="r">${fTrips.length}</td><td class="r am">${pkr(totRev)}</td><td></td><td class="r gn">${pkr(totProf)}</td><td class="r am">${totRev>0?((totProf/totRev)*100).toFixed(1):0}%</td></tr></tbody></table></div>`;
+            <tr class="tot"><td colspan="2">TOTALS</td><td class="r">${bTrips.length}</td><td class="r am">${pkr(totRev)}</td><td></td><td class="r gn">${pkr(totProf)}</td><td class="r am">${totRev>0?((totProf/totRev)*100).toFixed(1):0}%</td></tr></tbody></table></div>`;
             printHTML(body,'Route Profitability Analysis','landscape');toast('Route report opened!');},
           excel:()=>downloadTripsExcel(fTrips)},
         {em:'📊',t:'Client Wise Revenue',d:'Revenue, trips & outstanding per client ranked',accent:'#1D4ED8',iconBg:'#EFF6FF',
           action:()=>{
-            const cm={};fTrips.forEach(t=>{if(!cm[t.client])cm[t.client]={t:0,rev:0,prof:0};cm[t.client].t++;cm[t.client].rev+=(t.cFreight||0);cm[t.client].prof+=(t.profit||0);});
+            const cm={};bTrips.forEach(t=>{if(!cm[t.client])cm[t.client]={t:0,rev:0,prof:0};cm[t.client].t++;cm[t.client].rev+=(t.cFreight||0);cm[t.client].prof+=(t.profit||0);});
             const rows=Object.entries(cm).sort((a,b)=>b[1].rev-a[1].rev);
             const body=`${buildLH('CLIENT-WISE REVENUE ANALYSIS',[{l:'Clients',v:rows.length},{l:'Total Revenue',v:pkr(totRev)}])}
-            <div class="tw"><table><thead><tr><th>#</th><th>Client</th><th class="r">Trips</th><th class="r">Revenue</th><th class="r">Net Profit</th><th class="r">Margin%</th><th class="r">Outstanding</th></tr></thead><tbody>
+            <div class="tw"><table><thead><tr><th>#</th><th>Client</th><th class="r">Trips</th><th class="r">Revenue</th><th class="r">Trip Profit</th><th class="r">Margin%</th><th class="r">Outstanding</th></tr></thead><tbody>
             ${rows.map(([nm,d],i)=>{const cl=clients.find(c=>c.name===nm);return`<tr><td>${i+1}</td><td class="nv">${nm.split(',')[0]}</td><td class="r">${d.t}</td><td class="r nv">${pkr(d.rev)}</td><td class="r gn">${pkr(d.prof)}</td><td class="r am">${d.rev>0?((d.prof/d.rev)*100).toFixed(1):0}%</td><td class="r rd">${pkr(cl?.balance||0)}</td></tr>`;}).join('')}
             </tbody></table></div>`;
             printHTML(body,'Client Revenue Analysis','landscape');toast('Client revenue report opened!');},
           excel:()=>downloadClientsExcel(clients,trips)},
-        {em:'🗺️',t:'Province-wise Report',d:'Revenue, profit & trips breakdown by Punjab / Karachi / Sindh etc.',accent:'#0E7490',iconBg:'#ECFEFF',
+        {em:'🗺',t:'Province-wise Report',d:'Revenue, profit & trips breakdown by Punjab / Karachi / Sindh etc.',accent:'#0E7490',iconBg:'#ECFEFF',
           action:()=>{
             const PROVS = ['Punjab','Karachi','Sindh','KPK','Balochistan','AJK','Other'];
             const pm = {};
             PROVS.forEach(p=>{ pm[p]={trips:0,rev:0,vCost:0,profit:0,halting:0,wsc:0}; });
-            fTrips.forEach(t=>{
+            bTrips.forEach(t=>{
               const p = t.province||'Punjab';
               if(!pm[p]) pm[p]={trips:0,rev:0,vCost:0,profit:0,halting:0,wsc:0};
               pm[p].trips++;
@@ -4409,7 +4149,7 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,pa
             const body=`${buildLH('PROVINCE-WISE REVENUE & PROFIT REPORT',[
               {l:'Total Trips',v:grandTr},
               {l:'Total Revenue',v:pkr(grandRev)},
-              {l:'Net Profit',v:pkr(grandPrf)},
+              {l:'Trip Profit',v:pkr(grandPrf)},
               {l:'Period',v:PERIOD_LBL},
             ])}
             <div class="kpig">
@@ -4429,7 +4169,7 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,pa
                 <th class="r">Vendor Cost</th>
                 <th class="r">Halting (Client)</th>
                 <th class="r">Wt. Station</th>
-                <th class="r">Net Profit</th>
+                <th class="r">Trip Profit</th>
                 <th class="r">Margin %</th>
               </tr></thead>
               <tbody>
@@ -4465,10 +4205,10 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,pa
           excel:()=>downloadTripsExcel(fTrips)},
         {em:'🧭',t:'Province × Route Matrix',d:'Margin by province and route — where to push more loads',accent:'#0F766E',iconBg:'#CCFBF1',
           action:()=>{
-            const rows=buildProvinceRouteMatrix(fTrips);
-            const prov=buildProvinceSummary(fTrips);
+            const rows=buildProvinceRouteMatrix(bTrips);
+            const prov=buildProvinceSummary(bTrips);
             const body=`${buildLH('PROVINCE × ROUTE PROFITABILITY MATRIX',[
-              {l:'Routes',v:rows.length},{l:'Provinces',v:prov.length},{l:'Net Profit',v:pkr(totProf)},{l:'Period',v:PERIOD_LBL},
+              {l:'Routes',v:rows.length},{l:'Provinces',v:prov.length},{l:'Trip Profit',v:pkr(totProf)},{l:'Period',v:PERIOD_LBL},
             ])}
             <div class="sec-h">Province Summary</div>
             <div class="tw"><table><thead><tr><th>Province</th><th class="r">Trips</th><th class="r">Revenue</th><th class="r">Profit</th><th class="r">Margin %</th></tr></thead><tbody>
@@ -4484,7 +4224,7 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,pa
           excel:()=>downloadTripsExcel(fTrips)},
         {em:'🏅',t:'Vehicle Scorecard',d:'Trips, profit, margin & insurance days per vehicle',accent:'#B45309',iconBg:'#FFFBEB',
           action:()=>{
-            const rows=buildVehicleScorecard(fleet,fTrips);
+            const rows=buildVehicleScorecard(fleet,bTrips);
             const body=`${buildLH('VEHICLE SCORECARD',[
               {l:'Fleet',v:rows.length},{l:'Period',v:PERIOD_LBL},{l:'Top Profit',v:pkr(rows[0]?.prof||0)},
             ])}
@@ -4497,7 +4237,7 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,pa
           excel:()=>{downloadFullExcel({trips,clients,vendors,fleet,staff,expenses:expenses||[],payroll:payroll||[]});toast('Fleet included in Full Excel!');}},
         {em:'👷',t:'Driver Scorecard',d:'Trips, revenue & profit by assigned driver',accent:'#1D4ED8',iconBg:'#EFF6FF',
           action:()=>{
-            const rows=buildDriverScorecard(staff||[],fTrips);
+            const rows=buildDriverScorecard(staff||[],bTrips);
             const body=`${buildLH('DRIVER SCORECARD',[
               {l:'Drivers',v:rows.length},{l:'Period',v:PERIOD_LBL},{l:'Top Profit',v:pkr(rows[0]?.prof||0)},
             ])}
@@ -4547,26 +4287,26 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,pa
     },
   ];
 
-  const insightProv = buildProvinceSummary(fTrips).slice(0, 4);
-  const insightVeh = buildVehicleScorecard(fleet, fTrips).slice(0, 3);
+  const insightProv = buildProvinceSummary(bTrips).slice(0, 4);
+  const insightVeh = buildVehicleScorecard(fleet, bTrips).slice(0, 3);
   const insightLow = lowMarginActiveTrips(fTrips);
   const insightHeat = buildClientCreditHeat(clients, trips).filter(r => r.band === 'critical' || r.band === 'late').slice(0, 3);
 
   return (
     <div>
       {/* ── HERO HEADER ── */}
-      <div style={{background:'linear-gradient(135deg,#0f1c34 0%,#1B2A4A 60%,#243558 100%)',borderRadius:14,padding:'22px 26px',marginBottom:22,display:'flex',justifyContent:'space-between',alignItems:'center',gap:16,boxShadow:'0 4px 24px #1B2A4A33'}}>
+      <div style={{background:HERO,borderRadius:20,padding:'22px 26px',marginBottom:16,display:'flex',flexWrap:'wrap',justifyContent:'space-between',alignItems:'center',gap:16,boxShadow:'0 4px 24px #1B2A4A33'}}>
         <div>
           <div style={{fontFamily:"'Sora',sans-serif",fontWeight:800,color:'#fff',fontSize:18,marginBottom:5,display:'flex',alignItems:'center',gap:10}}>
-            <span style={{background:'linear-gradient(135deg,#D97706,#B45309)',borderRadius:9,padding:'5px 10px',fontSize:16}}>📊</span>
-            Reports & Documents Centre
+            <span style={{background:'#FFB020',color:'#1B1300',borderRadius:11,padding:'5px 9px',fontSize:16}}>📊</span>
+            Reports and documents
           </div>
           <div style={{fontSize:11,color:'#94A3B8'}}>{CO.name} · NTN: {CO.ntn}</div>
           <div style={{fontSize:10,color:'#64748B',marginTop:2}}>{CO.address} · {CO.phone}</div>
         </div>
         <div style={{display:'flex',flexDirection:'column',alignItems:'flex-end',gap:8}}>
           <button className="btn" onClick={doFullExcel} disabled={downloading}
-            style={{background:'linear-gradient(135deg,#D97706,#B45309)',color:'#fff',border:'none',padding:'12px 22px',borderRadius:10,fontWeight:700,fontSize:13,cursor:'pointer',boxShadow:'0 4px 14px #D9770650',display:'flex',alignItems:'center',gap:8,whiteSpace:'nowrap'}}>
+            style={{background:'#FFB020',color:'#1B1300',border:'none',padding:'12px 20px',borderRadius:12,fontWeight:700,fontSize:13,cursor:'pointer',display:'flex',alignItems:'center',gap:8,whiteSpace:'nowrap'}}>
             <span style={{fontSize:18}}>📥</span>{downloading?'Generating…':'Download Full Excel'}
           </button>
           <div style={{fontSize:10,color:'#64748B',textAlign:'right'}}>10 sheets · All modules · GST + Halting included</div>
@@ -4574,8 +4314,8 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,pa
       </div>
 
       {/* ── PERIOD FILTER BAR ── */}
-      <div style={{background:"#fff",border:"1.5px solid var(--bd)",borderRadius:12,padding:"12px 16px",marginBottom:16,display:"flex",flexWrap:"wrap",gap:10,alignItems:"center"}}>
-        <div style={{fontSize:11,fontWeight:700,color:"var(--nv)",letterSpacing:".5px",marginRight:4}}>📅 PERIOD FILTER:</div>
+      <div style={{background:"#fff",border:"1px solid var(--bd)",borderRadius:16,padding:"12px 16px",marginBottom:16,display:"flex",flexWrap:"wrap",gap:10,alignItems:"center"}}>
+        <div style={{fontSize:11,fontWeight:700,color:"var(--nv)",letterSpacing:".5px",marginRight:4}}>Period</div>
         {/* Month */}
         <select value={rMo} onChange={e=>{setRMo(e.target.value);setRYr('');setRFrom('');setRTo('');}}
           style={{padding:"6px 12px",borderRadius:8,border:"1.5px solid var(--bd)",fontSize:12,background:"var(--bg)",color:"var(--tx)",cursor:"pointer",fontFamily:"inherit",minWidth:130}}>
@@ -4601,7 +4341,7 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,pa
         {hasFilter&&<button onClick={()=>{setRMo('');setRYr('');setRFrom('');setRTo('');setRProv('');}}
           style={{padding:"6px 14px",borderRadius:8,border:"1.5px solid var(--rd)",background:"#FEF2F2",color:"var(--rd)",fontSize:11,cursor:"pointer",fontWeight:700}}>✕ Clear</button>}
         {/* Active filter badge */}
-        {hasFilter&&<div style={{marginLeft:"auto",background:"linear-gradient(135deg,#4F46E5,#06B6D4)",borderRadius:20,padding:"4px 14px",fontSize:11,fontWeight:700,color:"#fff"}}>
+        {hasFilter&&<div style={{marginLeft:"auto",background:"#0D1A33",borderRadius:20,padding:"4px 14px",fontSize:11,fontWeight:700,color:"#fff"}}>
           Showing: {PERIOD_LBL} · {fTrips.length} trips
         </div>}
         {/* Province filter */}
@@ -4614,19 +4354,22 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,pa
       </div>
 
       {/* ── KPI BAR ── */}
-      <div style={{display:'grid',gridTemplateColumns:'repeat(5,1fr)',gap:12,marginBottom:24}} className="resp-kpi5">
+      <div style={{display:'grid',gridTemplateColumns:'repeat(4,1fr)',gap:12,marginBottom:24}} className="resp-kpi5">
         {[
           {l:hasFilter?`Revenue (${PERIOD_LBL})`:'Total Revenue',v:pkr(totRev),c:'#D97706',ic:'💰',bg:'linear-gradient(135deg,#FFFBEB,#FEF3C7)'},
-          {l:hasFilter?`Profit (${PERIOD_LBL})`:'Net Profit',v:pkr(totProf),c:'#166534',ic:'📈',bg:'linear-gradient(135deg,#F0FDF4,#DCFCE7)'},
-          {l:'Receivable',v:pkr(totRecv),c:'#1B2A4A',ic:'👥',bg:'linear-gradient(135deg,#EFF6FF,#DBEAFE)'},
-          {l:'Payable',v:pkr(totPay),c:'#DC2626',ic:'🏠',bg:'linear-gradient(135deg,#FEF2F2,#FECACA)'},
+          {l:'Company Profit'+(!canSeeCosts?' (finance roles only)':rProv?' (all provinces only)':''),v:canSeeCosts&&!rProv?pkr(coProfit.net):'—',c:'#1D4ED8',ic:'🏦'},
+          {l:hasFilter?`Trip Profit (${PERIOD_LBL})`:'Trip Profit',v:pkr(totProf),c:'#166534',ic:'📈',bg:'linear-gradient(135deg,#F0FDF4,#DCFCE7)'},
+          {l:'Salaries and Office'+(canSeeCosts?'':' (finance roles only)'),v:canSeeCosts?pkr(coProfit.costs):'—',c:'#C8323C',ic:'👥'},
+          {l:'Expected Profit',v:pkr(expProf),c:'#B45309',ic:'⏱'},
+          {l:hasFilter?'Receivable (today)':'Receivable',v:pkr(totRecv),c:'#1B2A4A',ic:'👥',bg:'linear-gradient(135deg,#EFF6FF,#DBEAFE)'},
+          {l:hasFilter?'Payable (today)':'Payable',v:pkr(totPay),c:'#DC2626',ic:'🏠',bg:'linear-gradient(135deg,#FEF2F2,#FECACA)'},
           {l:'Live Trips',v:live,c:'#B45309',ic:'🚛',bg:'linear-gradient(135deg,#FFFBEB,#FED7AA)'},
         ].map((k,i)=>(
-          <div key={i} style={{background:k.bg,border:`1px solid ${k.c}22`,borderRadius:12,padding:'14px 16px',borderLeft:`4px solid ${k.c}`,display:'flex',alignItems:'center',gap:12}}>
-            <div style={{fontSize:22,opacity:.8}}>{k.ic}</div>
+          <div key={i} className="stat">
+            <div className="stat-i" style={{color:k.c,background:k.c+"17"}}>{k.ic}</div>
             <div>
-              <div style={{fontFamily:"'Sora',sans-serif",fontWeight:800,fontSize:17,color:k.c,lineHeight:1}}>{k.v}</div>
-              <div style={{fontSize:10,fontWeight:700,color:'#64748B',marginTop:4,textTransform:'uppercase',letterSpacing:'.4px'}}>{k.l}</div>
+              <div style={{fontFamily:"'Sora',sans-serif",fontWeight:700,fontSize:18,letterSpacing:"-.4px",color:"var(--nv)",lineHeight:1.15}}>{k.v}</div>
+              <div className="stat-l">{k.l}</div>
             </div>
           </div>
         ))}
@@ -4634,7 +4377,7 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,pa
 
       {/* ── LIVE OPS INSIGHTS ── */}
       <div style={{display:'grid',gridTemplateColumns:'repeat(3,1fr)',gap:12,marginBottom:22}} className="resp-3col">
-        <div style={{background:'#fff',border:'1px solid var(--bd)',borderRadius:12,overflow:'hidden'}}>
+        <div style={{background:'#fff',border:'1px solid var(--bd)',borderRadius:18,overflow:'hidden'}}>
           <div style={{padding:'10px 14px',borderBottom:'1px solid var(--bd)',display:'flex',justifyContent:'space-between',alignItems:'center'}}>
             <div style={{fontFamily:"'Sora',sans-serif",fontSize:12,fontWeight:700,color:'var(--nv)'}}>⚠ Margin Risk</div>
             <span style={{fontSize:10,fontWeight:800,color:insightLow.length?'#DC2626':'#166534'}}>{insightLow.length} trips</span>
@@ -4649,9 +4392,9 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,pa
             ))}
           </div>
         </div>
-        <div style={{background:'#fff',border:'1px solid var(--bd)',borderRadius:12,overflow:'hidden'}}>
+        <div style={{background:'#fff',border:'1px solid var(--bd)',borderRadius:18,overflow:'hidden'}}>
           <div style={{padding:'10px 14px',borderBottom:'1px solid var(--bd)'}}>
-            <div style={{fontFamily:"'Sora',sans-serif",fontSize:12,fontWeight:700,color:'var(--nv)'}}>🗺️ Top Provinces</div>
+            <div style={{fontFamily:"'Sora',sans-serif",fontSize:12,fontWeight:700,color:'var(--nv)'}}>🗺 Top Provinces</div>
           </div>
           <div style={{padding:12}}>
             {!insightProv.length && <div style={{fontSize:11,color:'var(--mu)'}}>No trip data in period.</div>}
@@ -4663,7 +4406,7 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,pa
             ))}
           </div>
         </div>
-        <div style={{background:'#fff',border:'1px solid var(--bd)',borderRadius:12,overflow:'hidden'}}>
+        <div style={{background:'#fff',border:'1px solid var(--bd)',borderRadius:18,overflow:'hidden'}}>
           <div style={{padding:'10px 14px',borderBottom:'1px solid var(--bd)',display:'flex',justifyContent:'space-between'}}>
             <div style={{fontFamily:"'Sora',sans-serif",fontSize:12,fontWeight:700,color:'var(--nv)'}}>🔥 Credit Pressure</div>
             <span style={{fontSize:10,color:'#B45309',fontWeight:700}}>late / critical</span>
@@ -4695,23 +4438,20 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,pa
         <div key={si} style={{marginBottom:26}}>
           {/* Section Header */}
           <div style={{display:'flex',alignItems:'center',gap:0,marginBottom:14}}>
-            <div style={{background:sec.color,color:'#fff',padding:'5px 16px 5px 12px',borderRadius:'8px 0 0 8px',fontFamily:"'Sora',sans-serif",fontWeight:700,fontSize:12,display:'flex',alignItems:'center',gap:7}}>
-              <span style={{fontSize:14}}>{sec.icon}</span>{sec.title}
+            <div style={{color:'var(--nv)',fontFamily:"'Sora',sans-serif",fontWeight:700,fontSize:15,display:'flex',alignItems:'center',gap:8}}>
+              <span style={{fontSize:17,color:sec.color}}>{sec.icon}</span>{sec.title}
             </div>
-            <div style={{flex:1,height:2,background:`linear-gradient(90deg,${sec.color}55,transparent)`}}/>
             <div style={{fontSize:10,color:'#94A3B8',marginLeft:10}}>{sec.reports.length} report{sec.reports.length!==1?'s':''}</div>
           </div>
           {/* Cards Grid */}
           <div style={{display:'grid',gridTemplateColumns:`repeat(${Math.min(sec.reports.length,4)},1fr)`,gap:12}} className="resp-report-grid">
             {sec.reports.map((r,i)=>(
-              <div key={i} style={{background:'#fff',borderRadius:12,border:'1px solid #E2E8F0',overflow:'hidden',transition:'box-shadow .15s',boxShadow:'0 1px 4px #0001'}}
+              <div key={i} style={{background:'#fff',borderRadius:18,border:'1px solid var(--bd)',overflow:'hidden',transition:'box-shadow .15s'}}
                 onMouseEnter={e=>e.currentTarget.style.boxShadow='0 4px 16px #1B2A4A18'}
-                onMouseLeave={e=>e.currentTarget.style.boxShadow='0 1px 4px #0001'}>
-                {/* Card top accent */}
-                <div style={{height:4,background:r.accent||sec.color}}/>
+                onMouseLeave={e=>e.currentTarget.style.boxShadow=''}>
                 <div style={{padding:'14px 16px'}}>
                   <div style={{display:'flex',alignItems:'center',gap:10,marginBottom:8}}>
-                    <div style={{width:38,height:38,borderRadius:9,background:r.iconBg||`${sec.color}15`,display:'flex',alignItems:'center',justifyContent:'center',fontSize:18,flexShrink:0}}>
+                    <div style={{width:38,height:38,borderRadius:12,color:r.accent||sec.color,background:(r.accent||sec.color)+'17',display:'flex',alignItems:'center',justifyContent:'center',fontSize:18,flexShrink:0}}>
                       {r.em}
                     </div>
                     <div>
@@ -4721,10 +4461,10 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,pa
                   </div>
                   {r.extra&&<div style={{marginBottom:10}}>{r.extra}</div>}
                   <div style={{display:'flex',gap:6}}>
-                    <button className="btn b-p b-xs" style={{flex:1,justifyContent:'center',background:sec.color,borderColor:sec.color}} onClick={r.action}>
+                    <button className="btn b-p b-xs" style={{flex:1,justifyContent:'center'}} onClick={r.action}>
                       🖨 Print PDF
                     </button>
-                    {r.excel&&<button className="btn b-g b-xs" style={{flex:1,justifyContent:'center'}} onClick={r.excel}>
+                    {r.excel&&<button className="btn b-o b-xs" style={{flex:1,justifyContent:'center'}} onClick={r.excel}>
                       📊 Excel
                     </button>}
                   </div>
@@ -4761,7 +4501,7 @@ const SettingsPage = ({company,setCompany,users,setUsers,currentUser,onFullReset
     const initials=uf.name.trim().split(" ").map(w=>w[0]||"").join("").toUpperCase().slice(0,2)||"??";
     return(
       <div className="mov"><div className="mod mod-sm">
-        <div className="mh"><span className="mt">{isE?"✏️ Edit User":"👤 Add New User"}</span><MX onClick={onClose}/></div>
+        <div className="mh"><span className="mt">{isE?"✏ Edit User":"👤 Add New User"}</span><MX onClick={onClose}/></div>
         <div className="mb">
           {/* Avatar preview */}
           <div style={{display:"flex",alignItems:"center",gap:13,padding:"11px 14px",background:"linear-gradient(135deg,#1B2A4A,#243558)",borderRadius:10,marginBottom:14}}>
@@ -4874,12 +4614,12 @@ const SettingsPage = ({company,setCompany,users,setUsers,currentUser,onFullReset
 
           {!isAdmin&&(
             <div style={{background:"#FFFBEB",border:"1px solid #FDE68A",borderRadius:9,padding:"10px 14px",marginBottom:14,fontSize:12,color:"#B45309",display:"flex",alignItems:"center",gap:8}}>
-              ⚠️ <strong>View only.</strong> Only Super Admins can add, edit, or remove users.
+              ⚠ <strong>View only.</strong> Only Super Admins can add, edit, or remove users.
             </div>
           )}
           {isAdmin&&(
             <div style={{background:"#F0FDF4",border:"1px solid #BBF7D0",borderRadius:9,padding:"9px 14px",marginBottom:10,fontSize:11,color:"#166534",display:"flex",alignItems:"center",gap:10}}>
-              ℹ️ Users listed here are loaded from the server. If a user cannot login, delete and re-create them.
+              ℹ Users listed here are loaded from the server. If a user cannot login, delete and re-create them.
               <button className="btn b-o b-xs" style={{marginLeft:"auto"}} onClick={async()=>{
                 try{const r=await API.fetchAll();if(r.users){setUsers(r.users);toast("✅ User list refreshed from server");}}
                 catch(e){toast("❌ Could not refresh: "+e.message);}
@@ -4888,7 +4628,7 @@ const SettingsPage = ({company,setCompany,users,setUsers,currentUser,onFullReset
           )}
 
           <div className="card">
-            <div className="ch" style={{background:"linear-gradient(135deg,#1B2A4A,#243558)",borderRadius:"13px 13px 0 0"}}>
+            <div className="ch" style={{background:HERO}}>
               <div><div className="ct sf" style={{color:"#fff",fontSize:13}}>👥 System Users & Access Control</div><div style={{fontSize:11,color:"#fff8"}}>{CO.name}</div></div>
               <div style={{fontSize:11,color:"#fff8"}}>{users.filter(u=>u.active).length} active · {users.filter(u=>!u.active).length} inactive</div>
             </div>
@@ -4918,7 +4658,7 @@ const SettingsPage = ({company,setCompany,users,setUsers,currentUser,onFullReset
                         </td>
                         {isAdmin&&(
                           <td><div style={{display:"flex",gap:4}}>
-                            <button className="btn b-o b-xs" onClick={()=>{sEU(u);sF(true);}}>✏️ Edit</button>
+                            <button className="btn b-o b-xs" onClick={()=>{sEU(u);sF(true);}}>✏ Edit</button>
                             <button className="btn b-o b-xs" onClick={()=>{
                               const updated={...u,active:!u.active};
                               API.updateUser(u.id,updated).then(()=>{
@@ -4926,7 +4666,7 @@ const SettingsPage = ({company,setCompany,users,setUsers,currentUser,onFullReset
                                 toast((u.active?"🔒 Deactivated: ":"🔓 Activated: ")+u.name);
                               }).catch(e=>toast("❌ Failed: "+e.message));
                             }}>{u.active?"🔒 Disable":"🔓 Enable"}</button>
-                            {!isSelf&&<button className="btn b-r b-xs" onClick={()=>sd(u.id)}>🗑</button>}
+                            {!isSelf&&<button className="btn b-r b-xs" onClick={()=>sd(u.id)} title="Delete" aria-label="Delete">🗑</button>}
                           </div></td>
                         )}
                       </tr>
@@ -4969,7 +4709,7 @@ const SettingsPage = ({company,setCompany,users,setUsers,currentUser,onFullReset
       {tab==="backup"&&currentUser?.role==="Super Admin"&&(
         <div>
           <div className="card" style={{maxWidth:680}}>
-            <div className="ch" style={{background:"linear-gradient(135deg,#064E3B,#065F46)"}}>
+            <div className="ch" style={{background:HERO}}>
               <div><div className="ct sf" style={{color:"#fff",fontSize:13}}>💾 Data Backup</div><div style={{fontSize:11,color:"#fff8"}}>Download a complete backup of all your ERP data</div></div>
             </div>
             <div className="cp">
@@ -5079,12 +4819,12 @@ const SettingsPage = ({company,setCompany,users,setUsers,currentUser,onFullReset
                 ))}
               </div>
               <div style={{background:"#FFFBEB",border:"1px solid #FDE68A",borderRadius:8,padding:"11px 14px",marginBottom:18,fontSize:12,color:"#92400E"}}>
-                ⚠️ <strong>Only Super Admin can perform this action.</strong> This deletes operational data. Company profile, user accounts, and the audit trail are kept. Ensure you have a backup before proceeding. On the live server this button does nothing unless <strong>ALLOW_DATA_RESET</strong> is set, and that variable should stay unset.
+                ⚠ <strong>Only Super Admin can perform this action.</strong> This deletes operational data. Company profile, user accounts, and the audit trail are kept. Ensure you have a backup before proceeding. On the live server this button does nothing unless <strong>ALLOW_DATA_RESET</strong> is set, and that variable should stay unset.
               </div>
               {!showReset?(
                 <button style={{background:"#DC2626",color:"#fff",border:"none",borderRadius:9,padding:"11px 22px",fontWeight:800,fontSize:13,cursor:"pointer",width:"100%",letterSpacing:".3px"}}
                   onClick={()=>{setShowReset(true);setResetStep(1);}}>
-                  ⚠️ I Understand — Show Reset Options
+                  ⚠ I Understand — Show Reset Options
                 </button>
               ):(
                 <div style={{background:"#fff",border:"1.5px solid #FECACA",borderRadius:10,padding:"18px"}}>
@@ -5108,7 +4848,7 @@ const SettingsPage = ({company,setCompany,users,setUsers,currentUser,onFullReset
                     <div>
                       <div style={{fontWeight:800,color:"#991B1B",marginBottom:10,fontSize:14}}>Step 2 of 2 — Final Confirmation</div>
                       <div style={{background:"#FEF2F2",border:"1px solid #FECACA",borderRadius:8,padding:"12px",marginBottom:14,fontSize:13,color:"#7F1D1D",fontWeight:700,textAlign:"center"}}>
-                        ⚠️ You are about to permanently delete ALL operational data.<br/>Type <strong>YES DELETE ALL DATA</strong> to confirm.
+                        ⚠ You are about to permanently delete ALL operational data.<br/>Type <strong>YES DELETE ALL DATA</strong> to confirm.
                       </div>
                       <input style={{width:"100%",padding:"10px 12px",border:"2px solid #DC2626",borderRadius:8,fontSize:14,marginBottom:12,boxSizing:"border-box",fontFamily:"monospace",letterSpacing:"2px",textTransform:"uppercase"}}
                         placeholder="Type: YES DELETE ALL DATA"
@@ -5199,7 +4939,7 @@ const LoginPage = ({onLogin}) => {
     <div className="lw">
       <div className="lc">
         <div style={{display:"flex",alignItems:"center",gap:12,marginBottom:28}}>
-          <div style={{width:48,height:48,borderRadius:13,background:"linear-gradient(135deg,#D97706,#b45309)",display:"flex",alignItems:"center",justifyContent:"center",fontSize:22}}>🚛</div>
+          <div style={{width:48,height:48,borderRadius:13,background:"#FFB020",color:"#1B1300",display:"flex",alignItems:"center",justifyContent:"center",fontSize:22}}>🚛</div>
           <div><div className="sf" style={{fontSize:20,fontWeight:800,color:"var(--nv)",lineHeight:1.15}}>PGT International</div><div style={{fontSize:11,color:"var(--mu)",marginTop:2}}>(Private) Limited — ERP System v3.0</div></div>
         </div>
         <div style={{background:"var(--bg)",borderRadius:9,padding:"10px 13px",marginBottom:20,fontSize:12,color:"var(--mu)"}}>
@@ -5231,8 +4971,9 @@ const NAV = [
   {id:"staff",l:"Staff & Payroll",em:"👤",g:"HR & ADMIN"},
   {id:"reports",l:"Reports & Docs",em:"📋",g:"MANAGEMENT"},
   {id:"fbr",l:"FBR invoices",em:"🧾",g:"ACCOUNTS"},
-  {id:"settings",l:"Settings",em:"⚙️",g:"SYSTEM"},
+  {id:"settings",l:"Settings",em:"⚙",g:"SYSTEM"},
 ];
+const NAV_GROUP={MAIN:"Overview",OPERATIONS:"Operations",ACCOUNTS:"Accounts","HR & ADMIN":"HR and admin",MANAGEMENT:"Management",SYSTEM:"System"};
 const PT={dashboard:"Operations Dashboard",trips:"Log Book & Trip Management",field:"Field desk",fleet:"Fleet Management",clients:"Client Receivables",vendors:"Vendor Payables",expenses:"Cash Flow Management",staff:"Staff & Payroll Management",reports:"Reports & Documents",fbr:"FBR Digital Invoicing",settings:"System Settings"};
 
 // ─── ROLE-BASED ACCESS CONTROL ─────────────────────────────
@@ -5378,17 +5119,17 @@ export default function App() {
         <div className={`sb ${sbOpen?"open":""}`}>
           <div className="sb-head">
             <div className="sb-logo">
-              <div className="sb-icon">🚛</div>
+              <div className="sb-icon"><NavIcon id="fleet"/></div>
               <div><div className="sb-name">PGT Int'l</div><div className="sb-sub">(Private) Limited</div></div>
             </div>
           </div>
           <div className="sb-nav">
             {groups.map(g=>(
               <div key={g}>
-                <div className="nb-grp">{g}</div>
+                <div className="nb-grp">{NAV_GROUP[g]||g}</div>
                 {visibleNav.filter(n=>n.g===g).map(n=>(
                   <div key={n.id} className={`ni ${page===n.id?"on":""}`} onClick={()=>{sp(n.id);closeSb();}}>
-                    <span style={{fontSize:15}}>{n.em}</span><span>{n.l}</span>
+                    <NavIcon id={n.id}/><span>{n.l}</span>
                     {n.id==="trips"&&live>0&&<span className="nbdg">{live}</span>}
                   </div>
                 ))}
@@ -5418,7 +5159,7 @@ export default function App() {
             </div>
             <div style={{display:"flex",alignItems:"center",gap:9}}>
               <div style={{fontSize:11,color:"var(--mu)",background:"var(--bg)",padding:"5px 11px",borderRadius:7,border:"1px solid var(--bd)"}}>
-                📅 {new Date().toLocaleDateString("en-PK",{day:"2-digit",month:"short",year:"numeric"})}
+                {new Date().toLocaleDateString("en-PK",{day:"2-digit",month:"short",year:"numeric"})}
               </div>
             </div>
           </div>
@@ -5436,7 +5177,7 @@ export default function App() {
                 </button>
               </div>
             ) : (<>
-            {page==="dashboard"&&<Dashboard trips={trips} clients={clients} vendors={vendors} fleet={fleet} expenses={expenses} go={sp} userRole={user.role}/>}
+            {page==="dashboard"&&<Dashboard trips={trips} clients={clients} vendors={vendors} fleet={fleet} expenses={expenses} payroll={payroll} go={sp} userRole={user.role}/>}
             {page==="trips"&&<TripsPage trips={trips} setTrips={st} clients={clients} setClients={sc} vendors={vendors} setVendors={sv} fleet={fleet} staff={staff} toast={toast} customVtypes={customVtypes} setCVT={sCVT} customProducts={customProducts} setCPR={sCPR} customDests={customDests} setCDST={sCDST} addOnly={isAddOnly(user.role)}/>}
             {page==="field"&&<FieldPage toast={toast}/>}
             {page==="fleet"&&<FleetPage fleet={fleet} setFleet={sf} trips={trips} toast={toast} addOnly={isAddOnly(user.role)}/>}
@@ -5444,7 +5185,7 @@ export default function App() {
             {page==="vendors"&&<VendorsPage vendors={vendors} setVendors={sv} trips={trips} toast={toast} addOnly={isPageAddOnly(user.role,"vendors")} customBanks={customBanks} setCustomBanks={setCustomBanks}/>}
             {page==="expenses"&&<ExpensesPage expenses={expenses} setExpenses={sExp} trips={trips} clients={clients} vendors={vendors} staff={staff} payroll={payroll} toast={toast} addOnly={isAddOnly(user.role)}/>}
             {page==="staff"&&<StaffPage staff={staff} setStaff={ss} payroll={payroll} setPayroll={sPay} toast={toast} addOnly={isAddOnly(user.role)} userRole={user.role}/>}
-            {page==="reports"&&<ReportsPage trips={trips} clients={clients} vendors={vendors} fleet={fleet} staff={staff} expenses={expenses} payroll={payroll} toast={toast}/>}
+            {page==="reports"&&<ReportsPage trips={trips} clients={clients} vendors={vendors} fleet={fleet} staff={staff} expenses={expenses} payroll={payroll} toast={toast} userRole={user.role}/>}
             {page==="fbr"&&<FbrDesk toast={toast} section="queue"/>}
             {page==="settings"&&<SettingsPage company={company} setCompany={sco} users={sysUsers} setUsers={setSysUsers} currentUser={user} onFullReset={handleFullReset} toast={toast} trips={trips} clients={clients} vendors={vendors} fleet={fleet} staff={staff} expenses={expenses} payroll={payroll}/>}
             </>)}
