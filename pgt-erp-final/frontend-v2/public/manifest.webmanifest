@@ -1,0 +1,12 @@
+{
+  "name": "PGT ERP Field",
+  "short_name": "PGT Field",
+  "description": "Offline-first trip capture for PGT ERP 3.0 Control Tower",
+  "start_url": "/field",
+  "display": "standalone",
+  "background_color": "#132236",
+  "theme_color": "#1A4480",
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

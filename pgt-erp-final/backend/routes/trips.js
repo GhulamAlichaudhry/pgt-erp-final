@@ -7,6 +7,7 @@ import { findTripAnomalies } from '../lib/insights.js';
 import { syncClientBalance, syncVendorBalance } from '../lib/syncBalances.js';
 import { writeAudit } from '../lib/audit.js';
 import { pageParams } from '../lib/page.js';
+import { emit } from '../lib/ecosystem/webhooks.js';
 
 const router = Router();
 router.use(authenticate);
@@ -190,6 +191,10 @@ router.post('/', requireRole('Operations'), async (req, res, next) => {
       table: 'trips', recordId: trip.id, action: 'create',
       newValues: flattenTrip(trip), userId: req.user?.id,
     });
+    emit(prisma, 'trip.created', {
+      tripId: trip.id, date: trip.date, route: trip.route, status: trip.status,
+      client: trip.client?.name, vehicle: trip.vehicle?.reg, cFreight: trip.cFreight,
+    }).catch(() => {});
     return res.status(201).json({
       data: flattenTrip(trip),
       warnings: anomalies.warnings,
@@ -306,6 +311,9 @@ router.patch('/:id/status', requireRole('Operations'), async (req, res, next) =>
       oldValues: { status: before?.status }, newValues: { status },
       userId: req.user?.id,
     });
+    emit(prisma, 'trip.status_changed', {
+      tripId: id, from: before?.status, to: status, route: trip.route,
+    }).catch(() => {});
     return res.json({ data: flattenTrip(trip) });
   } catch (e) { next(e); }
 });

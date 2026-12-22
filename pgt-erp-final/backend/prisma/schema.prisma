@@ -11,6 +11,8 @@ datasource db {
 }
 
 model User {
+  tenantId String @default("default")
+  tenant   Tenant  @relation(fields: [tenantId], references: [id])
   id           String   @id @default(cuid())
   name         String
   email        String   @unique
@@ -30,10 +32,16 @@ model User {
   agentQueryLogs AgentQueryLog[]
   agentApiKeys   AgentApiKey[]
 
+  @@index([tenantId])
   @@map("users")
+  apiKeys ApiKey[]
+  webhooks Webhook[]
+
 }
 
 model Client {
+  tenantId String @default("default")
+  tenant   Tenant  @relation(fields: [tenantId], references: [id])
   id            Int      @id @default(autoincrement())
   name          String   @unique
   contact       String?
@@ -60,10 +68,13 @@ model Client {
   ledgerEntries LedgerEntry[]
   payments      Payment[]
 
+  @@index([tenantId])
   @@map("clients")
 }
 
 model Vendor {
+  tenantId String @default("default")
+  tenant   Tenant  @relation(fields: [tenantId], references: [id])
   id        Int      @id @default(autoincrement())
   name      String   @unique
   phone     String?
@@ -79,10 +90,13 @@ model Vendor {
   ledgerEntries LedgerEntry[]
   payments      Payment[]
 
+  @@index([tenantId])
   @@map("vendors")
 }
 
 model Fleet {
+  tenantId String @default("default")
+  tenant   Tenant  @relation(fields: [tenantId], references: [id])
   id       Int      @id @default(autoincrement())
   reg      String   @unique
   type     String   @default("40 Ft Container")
@@ -97,10 +111,13 @@ model Fleet {
 
   trips Trip[]
 
+  @@index([tenantId])
   @@map("fleet")
 }
 
 model Trip {
+  tenantId String @default("default")
+  tenant   Tenant  @relation(fields: [tenantId], references: [id])
   id        Int      @id @default(autoincrement())
   date      String
   clientId  Int
@@ -149,10 +166,13 @@ model Trip {
 
   ledgerEntries LedgerEntry[]
 
+  @@index([tenantId])
   @@map("trips")
 }
 
 model LedgerEntry {
+  tenantId String @default("default")
+  tenant   Tenant  @relation(fields: [tenantId], references: [id])
   id             Int      @id @default(autoincrement())
   partyType      String
   clientId       Int?
@@ -169,10 +189,13 @@ model LedgerEntry {
   trip           Trip?    @relation(fields: [tripId], references: [id])
   createdAt      DateTime @default(now())
 
+  @@index([tenantId])
   @@map("ledger_entries")
 }
 
 model Expense {
+  tenantId String @default("default")
+  tenant   Tenant  @relation(fields: [tenantId], references: [id])
   id        Int      @id @default(autoincrement())
   date      String
   cat       String
@@ -185,10 +208,13 @@ model Expense {
   createdBy User?    @relation(fields: [createdById], references: [id])
   createdAt DateTime @default(now())
 
+  @@index([tenantId])
   @@map("expenses")
 }
 
 model Staff {
+  tenantId String @default("default")
+  tenant   Tenant  @relation(fields: [tenantId], references: [id])
   id        String   @id
   name      String
   pos       String?
@@ -203,10 +229,13 @@ model Staff {
   acc       String?
   createdAt DateTime @default(now())
 
+  @@index([tenantId])
   @@map("staff")
 }
 
 model PayrollRun {
+  tenantId String @default("default")
+  tenant   Tenant  @relation(fields: [tenantId], references: [id])
   id       Int      @id @default(autoincrement())
   month    String
   date     String
@@ -220,10 +249,13 @@ model PayrollRun {
   createdAt     DateTime @default(now())
   lines         PayrollLine[]
 
+  @@index([tenantId])
   @@map("payroll_runs")
 }
 
 model PayrollLine {
+  tenantId String @default("default")
+  tenant   Tenant  @relation(fields: [tenantId], references: [id])
   id              Int        @id @default(autoincrement())
   payrollRunId    Int
   payrollRun      PayrollRun @relation(fields: [payrollRunId], references: [id], onDelete: Cascade)
@@ -237,10 +269,13 @@ model PayrollLine {
   bank            String?
   acc             String?
 
+  @@index([tenantId])
   @@map("payroll_lines")
 }
 
 model AuditLog {
+  tenantId String @default("default")
+  tenant   Tenant  @relation(fields: [tenantId], references: [id])
   id        Int      @id @default(autoincrement())
   table     String
   recordId  String
@@ -252,11 +287,14 @@ model AuditLog {
   ip        String?
   createdAt DateTime @default(now())
 
+  @@index([tenantId])
   @@map("audit_log")
 }
 
 // Recycle bin — stores full JSON snapshot of deleted trips
 model DeletedTrip {
+  tenantId String @default("default")
+  tenant   Tenant  @relation(fields: [tenantId], references: [id])
   id          Int      @id @default(autoincrement())
   tripId      Int
   snapshot    String   // full JSON of the trip at time of deletion
@@ -265,11 +303,14 @@ model DeletedTrip {
   restoredAt  DateTime?
   isRestored  Boolean  @default(false)
 
+  @@index([tenantId])
   @@map("deleted_trips")
 }
 
 // Client and Vendor manual payment records — persisted properly
 model Payment {
+  tenantId String @default("default")
+  tenant   Tenant  @relation(fields: [tenantId], references: [id])
   id          String   @id @default(cuid())
   partyType   String   // "client" | "vendor"
   clientId    Int?
@@ -288,11 +329,14 @@ model Payment {
   createdById String?
   createdAt   DateTime @default(now())
 
+  @@index([tenantId])
   @@map("payments")
 }
 
 
 model StaffAdvance {
+  tenantId String @default("default")
+  tenant   Tenant  @relation(fields: [tenantId], references: [id])
   id        Int      @id @default(autoincrement())
   staffId   String
   date      String
@@ -302,17 +346,21 @@ model StaffAdvance {
   createdBy String?
   createdAt DateTime @default(now())
 
+  @@index([tenantId])
   @@map("staff_advances")
 }
 
 // User-defined custom options: vehicle types, products, destinations
 model CustomOption {
+  tenantId String @default("default")
+  tenant   Tenant  @relation(fields: [tenantId], references: [id])
   id        Int      @id @default(autoincrement())
   category  String   // "vtype" | "product" | "destination"
   value     String
   createdAt DateTime @default(now())
 
   @@unique([category, value])
+  @@index([tenantId])
   @@map("custom_options")
 }
 
@@ -320,6 +368,8 @@ model CustomOption {
 // New columns are nullable (or defaulted) so prisma db push does not rewrite
 // existing rows, local numbers, or payloads.
 model TaxInvoice {
+  tenantId String @default("default")
+  tenant   Tenant  @relation(fields: [tenantId], references: [id])
   id             Int       @id @default(autoincrement())
   tripId         Int?
   clientId       Int?
@@ -340,6 +390,7 @@ model TaxInvoice {
 
   @@index([tripId])
   @@index([status])
+  @@index([tenantId])
   @@map("tax_invoices")
 }
 
@@ -381,6 +432,8 @@ model ServiceCode {
 }
 
 model TripDocument {
+  tenantId String @default("default")
+  tenant   Tenant  @relation(fields: [tenantId], references: [id])
   id          Int      @id @default(autoincrement())
   tripId      Int
   kind        String   @default("builty")
@@ -391,10 +444,13 @@ model TripDocument {
   createdAt   DateTime @default(now())
 
   @@index([tripId])
+  @@index([tenantId])
   @@map("trip_documents")
 }
 
 model ReminderLog {
+  tenantId String @default("default")
+  tenant   Tenant  @relation(fields: [tenantId], references: [id])
   id          Int      @id @default(autoincrement())
   clientId    Int?
   phone       String?
@@ -404,6 +460,7 @@ model ReminderLog {
   createdAt   DateTime @default(now())
 
   @@index([clientId])
+  @@index([tenantId])
   @@map("reminder_logs")
 }
 
@@ -418,6 +475,8 @@ model InvoiceCounter {
 
 // Ask PGT audit trail. New table only — db push does not rewrite existing rows.
 model AgentQueryLog {
+  tenantId String @default("default")
+  tenant   Tenant  @relation(fields: [tenantId], references: [id])
   id            Int         @id @default(autoincrement())
   userId        String?
   user          User?       @relation(fields: [userId], references: [id], onDelete: SetNull)
@@ -431,11 +490,14 @@ model AgentQueryLog {
   createdAt     DateTime    @default(now())
 
   @@index([userId, createdAt])
+  @@index([tenantId])
   @@map("agent_query_logs")
 }
 
 // Named read-only keys for the owner's external assistant. The secret is stored hashed.
 model AgentApiKey {
+  tenantId String @default("default")
+  tenant   Tenant  @relation(fields: [tenantId], references: [id])
   id          Int       @id @default(autoincrement())
   name        String
   keyHash     String    @unique
@@ -448,6 +510,7 @@ model AgentApiKey {
   createdAt   DateTime  @default(now())
   logs        AgentQueryLog[]
 
+  @@index([tenantId])
   @@map("agent_api_keys")
 }
 
@@ -471,4 +534,101 @@ model AlertRule {
   updatedAt DateTime @updatedAt
 
   @@map("alert_rules")
+}
+
+// Multi-tenancy: every business record belongs to one tenant.
+model Tenant {
+  id        String   @id @default(cuid())
+  name      String
+  slug      String   @unique
+  isActive  Boolean  @default(true)
+  plan      String   @default("standard")
+  createdAt DateTime @default(now())
+
+  users User[]
+  clients Client[]
+  vendors Vendor[]
+  fleet Fleet[]
+  trips Trip[]
+  ledgerEntries LedgerEntry[]
+  expenses Expense[]
+  staff Staff[]
+  payrollRuns PayrollRun[]
+  payrollLines PayrollLine[]
+  auditLogs AuditLog[]
+  deletedTrips DeletedTrip[]
+  payments Payment[]
+  staffAdvances StaffAdvance[]
+  customOptions CustomOption[]
+  taxInvoices TaxInvoice[]
+  tripDocuments TripDocument[]
+  reminderLogs ReminderLog[]
+  agentQueryLogs AgentQueryLog[]
+  agentApiKeys AgentApiKey[]
+
+  @@map("tenants")
+  apiKeys ApiKey[]
+  webhooks Webhook[]
+  webhookDeliveries WebhookDelivery[]
+
+}
+
+// ── Phase 4 — Ecosystem: public API keys, webhooks, delivery ledger ──
+model ApiKey {
+  tenantId    String    @default("default")
+  tenant      Tenant    @relation(fields: [tenantId], references: [id])
+  id          Int       @id @default(autoincrement())
+  name        String
+  keyHash     String    @unique
+  keyPrefix   String
+  scopes      String    @default("[]")
+  isActive    Boolean   @default(true)
+  expiresAt   DateTime?
+  lastUsedAt  DateTime?
+  createdById String?
+  createdBy   User?     @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt   DateTime  @default(now())
+
+  @@index([tenantId])
+  @@map("api_keys")
+}
+
+model Webhook {
+  tenantId     String   @default("default")
+  tenant       Tenant   @relation(fields: [tenantId], references: [id])
+  id           Int      @id @default(autoincrement())
+  name         String
+  url          String
+  events       String   @default("[]")
+  secret       String
+  secretPrefix String
+  isActive     Boolean  @default(true)
+  createdById  String?
+  createdBy    User?    @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt    DateTime @default(now())
+  deliveries   WebhookDelivery[]
+
+  @@index([tenantId])
+  @@map("webhooks")
+}
+
+model WebhookDelivery {
+  tenantId       String    @default("default")
+  tenant         Tenant    @relation(fields: [tenantId], references: [id])
+  id             Int       @id @default(autoincrement())
+  webhookId      Int
+  webhook        Webhook   @relation(fields: [webhookId], references: [id], onDelete: Cascade)
+  event          String
+  payload        String
+  status         String    @default("pending")
+  attempts       Int       @default(0)
+  responseStatus Int?
+  error          String?
+  nextRetryAt    DateTime?
+  deliveredAt    DateTime?
+  createdAt      DateTime  @default(now())
+
+  @@index([tenantId])
+  @@index([status])
+  @@map("webhook_deliveries")
 }

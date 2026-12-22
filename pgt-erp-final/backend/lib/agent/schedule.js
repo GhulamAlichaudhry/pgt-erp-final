@@ -3,6 +3,7 @@ import { loadBriefingSnapshot } from './data.js';
 import { buildBriefing } from './briefing.js';
 import { resolveRules } from './alerts.js';
 import { sendBriefingEmail, briefingRecipients } from './mail.js';
+import { runAsSystem } from '../tenant.js';
 
 export function briefingConfig(env = process.env) {
   const enabled = ['1', 'true', 'yes', 'on'].includes(String(env.BRIEFING_ENABLED || '').trim().toLowerCase());
@@ -93,7 +94,8 @@ export function startBriefingJob(prisma, env = process.env) {
     if (running) return;
     running = true;
     try {
-      const result = await runScheduledBriefing(prisma, env);
+      // Background jobs have no HTTP tenant context; they operate system-wide.
+      const result = await runAsSystem(() => runScheduledBriefing(prisma, env));
       if (result.summary) console.log('[briefing] stored', result.summary.date);
     } catch (err) {
       console.error('[briefing]', err.message);

@@ -7,8 +7,8 @@ import { authenticate } from '../middleware/auth.js';
 
 const router = Router();
 
-const signAccess  = (id) => jwt.sign({ userId: id }, process.env.JWT_SECRET,         { expiresIn: '8h' });
-const signRefresh = (id) => jwt.sign({ userId: id }, process.env.JWT_REFRESH_SECRET, { expiresIn: '30d' });
+const signAccess  = (id, tenantId) => jwt.sign({ userId: id, tenantId }, process.env.JWT_SECRET,         { expiresIn: '8h' });
+const signRefresh = (id, tenantId) => jwt.sign({ userId: id, tenantId }, process.env.JWT_REFRESH_SECRET, { expiresIn: '30d' });
 
 // POST /v1/auth/login
 router.post('/login', async (req, res, next) => {
@@ -25,13 +25,14 @@ router.post('/login', async (req, res, next) => {
     await prisma.user.update({ where: { id: user.id }, data: { lastLogin: new Date() } });
 
     return res.json({
-      access_token:  signAccess(user.id),
-      refresh_token: signRefresh(user.id),
+      access_token:  signAccess(user.id, user.tenantId),
+      refresh_token: signRefresh(user.id, user.tenantId),
       user: {
         id:       user.id,
         name:     user.name,
         email:    user.email,
         role:     user.role,
+        tenantId: user.tenantId,
         branch:   user.branch,
         phone:    user.phone,
         initials: user.initials,
@@ -44,7 +45,7 @@ router.post('/login', async (req, res, next) => {
 router.post('/refresh', async (req, res) => {
   try {
     const payload = jwt.verify(req.body.refresh_token, process.env.JWT_REFRESH_SECRET);
-    return res.json({ access_token: signAccess(payload.userId) });
+    return res.json({ access_token: signAccess(payload.userId, payload.tenantId) });
   } catch {
     return res.status(401).json({ error: 'Invalid or expired refresh token' });
   }

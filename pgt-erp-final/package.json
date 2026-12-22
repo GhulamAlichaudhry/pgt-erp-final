@@ -4,6 +4,9 @@
   "description": "PGT International ERP",
   "scripts": {
     "build": "cd frontend && npm install && npm run build && cd ../backend && npm install && npx prisma generate",
+    "build:v2": "cd frontend-v2 && npm install && npm run build",
+    "dev:v2": "cd frontend-v2 && npm install && npm run dev",
+    "test:v2": "cd frontend-v2 && npm test",
     "start": "cd backend && node server.js",
     "setup": "cd backend && node prisma/prepare.js && npx prisma db push && node prisma/seed.js"
   },
