@@ -24,12 +24,6 @@ function passwordFromEnv(name) {
 }
 
 async function main() {
-  await prisma.tenant.upsert({
-    where: { id: 'default' },
-    update: {},
-    create: { id: 'default', name: 'PGT International', slug: 'pgt', plan: 'standard' },
-  });
-
   const userCount = await prisma.user.count();
   if (userCount > 0) {
     console.log(`Seed skipped: ${userCount} user(s) already exist. No passwords were changed.`);
@@ -53,7 +47,6 @@ async function main() {
         email: account.email,
         passwordHash,
         role: account.role,
-        tenantId: 'default',
         branch: account.branch,
         phone: null,
         initials: account.initials,

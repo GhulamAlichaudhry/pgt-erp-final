@@ -6,7 +6,6 @@ import { resolveApiKey } from '../lib/agent/keys.js';
 import { limitFromEnv, rateLimitHit } from '../lib/agent/rateLimit.js';
 import { logAgentQuery } from '../lib/agent/log.js';
 import { collectLiveAlerts } from '../lib/agent/live.js';
-import { runWithTenant } from '../lib/tenant.js';
 
 const router = Router();
 
@@ -24,8 +23,7 @@ async function authenticateApiKey(req, res, next) {
     if (!hit.ok) return res.status(429).json({ error: 'Rate limit exceeded', retryAfterMs: hit.retryAfterMs });
     prisma.agentApiKey.update({ where: { id: key.id }, data: { lastUsedAt: new Date() } }).catch(() => {});
     req.agentKey = key;
-    // A key can only see data belonging to its own tenant.
-    return runWithTenant(key.tenantId, () => next());
+    return next();
   } catch (err) {
     return next(err);
   }

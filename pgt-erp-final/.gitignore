@@ -1,10 +1,7 @@
 node_modules/
 frontend/node_modules/
-frontend-v2/node_modules/
 backend/node_modules/
 frontend/dist/
-frontend-v2/dist/
-frontend-v2/tsconfig.tsbuildinfo
 backend/prisma/dev.db
 backend/prisma/dev.db-journal
 backend/.env

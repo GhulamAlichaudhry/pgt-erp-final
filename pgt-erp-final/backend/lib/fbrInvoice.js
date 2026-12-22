@@ -15,7 +15,6 @@ import {
 } from './fbr.js';
 import { invoiceQrDataUrl } from './fbrQr.js';
 import { writeAudit } from './audit.js';
-import { emit } from './ecosystem/webhooks.js';
 
 const AUTO_RETRY_LIMIT = 3;
 
@@ -203,9 +202,6 @@ export async function submitExistingInvoice(prisma, row, { userId, env, fetchImp
     },
     userId: userId || null,
   });
-  emit(prisma, 'invoice.submitted', {
-    invoiceId: saved.id, status: saved.status, fbrInvoiceNo: saved.fbrInvoiceNo || null,
-  }).catch(() => {});
   return { data: saved, result };
 }
 

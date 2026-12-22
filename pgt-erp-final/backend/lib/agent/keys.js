@@ -30,7 +30,7 @@ export async function resolveApiKey(prisma, token) {
   if (!secret.startsWith(PREFIX) || secret.length < 20) return null;
   const row = await prisma.agentApiKey.findUnique({ where: { keyHash: hashApiKey(secret) } });
   if (!row || row.revokedAt) return null;
-  return { id: row.id, name: row.name, role: API_KEY_ROLE, keyPrefix: row.keyPrefix, tenantId: row.tenantId || 'default' };
+  return { id: row.id, name: row.name, role: API_KEY_ROLE, keyPrefix: row.keyPrefix };
 }
 
 export function cleanKeyName(name) {

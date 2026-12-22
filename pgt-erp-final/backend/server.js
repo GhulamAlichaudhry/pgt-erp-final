@@ -56,17 +56,8 @@ import invoicesRouter from './routes/invoices.js';
 import fbrRouter      from './routes/fbr.js';
 import agentRouter    from './routes/agent.js';
 import agentApiRouter from './routes/agentApi.js';
-import intelligenceRouter from './routes/intelligence.js';
-import tenantsRouter  from './routes/tenants.js';
-import currentTenantRouter from './routes/currentTenant.js';
-import publicApiRouter from './routes/publicApi.js';
-import integrationsRouter from './routes/integrations.js';
 
-import { tenantExtension, runAsSystem } from './lib/tenant.js';
-import { retryDue } from './lib/ecosystem/webhooks.js';
-
-// Every tenant-owned model is scoped automatically by the request context.
-export const prisma = new PrismaClient({ log: ['warn', 'error'] }).$extends(tenantExtension);
+export const prisma = new PrismaClient({ log: ['warn', 'error'] });
 
 const app = express();
 
@@ -104,8 +95,6 @@ app.use('/v1/auth/login', rateLimit({
 }));
 
 // ── API ROUTES ────────────────────────────────────────────────
-app.use('/v1/tenant',   currentTenantRouter);
-app.use('/v1/admin/tenants', tenantsRouter);
 app.use('/v1/auth',     authRouter);
 app.use('/v1/trips',    tripsRouter);
 app.use('/v1/clients',  clientsRouter);
@@ -119,10 +108,7 @@ app.use('/v1/payments', paymentsRouter);
 app.use('/v1/invoices', invoicesRouter);
 app.use('/v1/fbr',      fbrRouter);
 app.use('/v1/agent',    agentRouter);
-app.use('/v1/intelligence', intelligenceRouter);
 app.use('/api/agent',   agentApiRouter);
-app.use('/v1/integrations', integrationsRouter);
-app.use('/api/v1',      publicApiRouter);
 
 // ── HEALTH CHECK ──────────────────────────────────────────────
 app.get('/health', (req, res) => {
@@ -158,10 +144,6 @@ if (isDirectRun) {
   import('./lib/agent/schedule.js')
     .then(({ startBriefingJob }) => startBriefingJob(prisma))
     .catch((error) => console.error('[briefing] not started', error.message));
-  // Retry failed webhook deliveries in system context (deliveries carry their tenant).
-  setInterval(() => {
-    runAsSystem(() => retryDue(prisma).catch(() => {})).catch(() => {});
-  }, 60_000).unref();
   app.listen(PORT, '0.0.0.0', () => {
     console.log('');
     console.log('  ╔══════════════════════════════════════════════╗');

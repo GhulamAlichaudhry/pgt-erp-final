@@ -4,7 +4,6 @@ import { prisma }  from '../server.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
 import { syncClientBalance, syncVendorBalance } from '../lib/syncBalances.js';
 import { writeAudit } from '../lib/audit.js';
-import { emit } from '../lib/ecosystem/webhooks.js';
 
 const router = Router();
 router.use(authenticate);
@@ -85,10 +84,6 @@ router.post('/', requireRole('Operations'), async (req, res, next) => {
       table: 'payments', recordId: payment.id, action: 'create',
       newValues: payment, userId: req.user?.id,
     });
-    emit(prisma, 'payment.recorded', {
-      paymentId: payment.id, partyType: payment.partyType, amount: payment.amount,
-      date: payment.date, method: payment.method,
-    }).catch(() => {});
 
     return res.status(201).json({ data: payment });
   } catch(e) { next(e); }

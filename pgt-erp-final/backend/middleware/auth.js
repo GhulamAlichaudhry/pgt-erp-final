@@ -1,7 +1,6 @@
 // middleware/auth.js
 import jwt from 'jsonwebtoken';
 import { prisma } from '../server.js';
-import { runWithTenant, runAsSystem, DEFAULT_TENANT_ID } from '../lib/tenant.js';
 
 export const authenticate = async (req, res, next) => {
   const header = req.headers.authorization;
@@ -15,21 +14,8 @@ export const authenticate = async (req, res, next) => {
     if (!user || !user.isActive) {
       return res.status(401).json({ error: 'User not found or inactive' });
     }
-    // Super Admins may explicitly act on another active tenant via X-Tenant-Id.
-    const requested = req.headers['x-tenant-id'];
-    let tenantId = user.tenantId || DEFAULT_TENANT_ID;
-    if (user.role === 'Super Admin' && requested) {
-      const target = await runAsSystem(() => prisma.tenant.findUnique({ where: { id: String(requested) } }));
-      if (!target || !target.isActive) {
-        return res.status(400).json({ error: 'Unknown or inactive tenant' });
-      }
-      tenantId = target.id;
-    }
-
     req.user = user;
-    req.tenantId = tenantId;
-    // The rest of the request (including async database calls) inherits this context.
-    return runWithTenant(tenantId, () => next());
+    next();
   } catch (e) {
     const msg = e.name === 'TokenExpiredError' ? 'Token expired' : 'Invalid token';
     return res.status(401).json({ error: msg });

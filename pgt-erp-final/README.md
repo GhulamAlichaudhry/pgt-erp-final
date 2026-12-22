@@ -1,16 +1,8 @@
 # 🚛 PGT International ERP — Production System
 
-**Node.js + Express + PostgreSQL + React**
+**Node.js + Express + SQLite/PostgreSQL + React**
 
 > Full-stack ERP with persistent database, JWT authentication, and real-time multi-user support.
-
-> **ERP 2.0 (new):** a typed React + TypeScript frontend with a token-based design system, command palette, dark mode and rebuilt dashboard/log book/ledgers lives in [`frontend-v2/`](frontend-v2/). See [`docs/PHASE0-1.md`](docs/PHASE0-1.md). Run it with `npm run dev:v2` (port 5174) against the same backend. The original `frontend/` is still available on port 5173.
->
-> **Multi-tenancy:** business data is isolated by tenant with automatic Prisma scoping; Super Admins can switch tenants from the top bar and manage them at `/tenants`. See [`docs/PHASE2-TENANCY.md`](docs/PHASE2-TENANCY.md).
->
-> **Intelligence:** 30/60/90-day cash forecasting, anomaly detection and a deterministic natural-language analytics engine (no AI key required) at `/intelligence` and `/ask`. See [`docs/PHASE3-INTELLIGENCE.md`](docs/PHASE3-INTELLIGENCE.md).
->
-> **Ecosystem:** scoped public REST API at `/api/v1`, HMAC-signed webhooks with retries, an offline-first mobile field app at `/field`, and an integrations console at `/integrations`. See [`docs/PHASE4-ECOSYSTEM.md`](docs/PHASE4-ECOSYSTEM.md).
 
 ---
 
