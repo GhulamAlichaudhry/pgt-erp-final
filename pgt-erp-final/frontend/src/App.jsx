@@ -5286,6 +5286,16 @@ export default function App() {
       const clients = d.clients || [];
       const vendors = d.vendors || [];
       st(trips); sc(clients); sv(vendors); sf(d.fleet);
+      // The first load brings only the newest 50 trips so the app opens fast.
+      // Bring the rest in the background so every page's filters and totals see all months.
+      if ((d.tripTotal || 0) > trips.length) {
+        API.fetchTrips({ all: '1' }).then(r => {
+          const full = r.data || [];
+          if (!full.length) return;
+          const ids = new Set(full.map(t => t.id));
+          st(prev => [...prev.filter(t => !ids.has(t.id)), ...full]);
+        }).catch(() => {});
+      }
       if(d.customBanks) setCustomBanks(d.customBanks);
       sExp(d.expenses); ss(d.staff); sPay(d.payroll); setSysUsers(d.users);
       // Load custom options (vehicle types + products) — non-blocking
