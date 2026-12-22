@@ -21,6 +21,12 @@
  *   agent tables
  * No existing column is dropped, renamed, or retyped.
  *
+ * Default tenant: multi-tenancy adds tenantId DEFAULT 'default' to existing
+ * tables, then a foreign key to tenants. db push creates the tenants table
+ * empty, so that foreign key fails unless the 'default' row exists first.
+ * The table is created here with the shape db push expects, and the row is
+ * inserted only if it is missing. No existing row is updated or deleted.
+ *
  * A database that does not have tax_invoices yet (a brand-new empty
  * database) is left alone. db push creates the full schema, and a unique
  * index on a new table is not a data-loss warning.
@@ -33,6 +39,35 @@ export const TAX_INVOICE_UNIQUE_SQL = [
   'ALTER TABLE "tax_invoices" ADD COLUMN IF NOT EXISTS "idempotencyKey" TEXT',
   'CREATE UNIQUE INDEX IF NOT EXISTS "tax_invoices_idempotencyKey_key" ON "tax_invoices"("idempotencyKey")',
 ];
+
+export const DEFAULT_TENANT_SQL = [
+  `CREATE TABLE IF NOT EXISTS "tenants" (
+    "id" TEXT NOT NULL,
+    "name" TEXT NOT NULL,
+    "slug" TEXT NOT NULL,
+    "isActive" BOOLEAN NOT NULL DEFAULT true,
+    "plan" TEXT NOT NULL DEFAULT 'standard',
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "tenants_pkey" PRIMARY KEY ("id")
+  )`,
+  'CREATE UNIQUE INDEX IF NOT EXISTS "tenants_slug_key" ON "tenants"("slug")',
+  `INSERT INTO "tenants" ("id", "name", "slug") VALUES ('default', 'PGT International', 'pgt') ON CONFLICT DO NOTHING`,
+];
+
+// An empty database is left alone: db push creates it and seed.js adds the tenant.
+export async function ensureDefaultTenant(prisma) {
+  const found = await prisma.$queryRaw`
+    SELECT 1 AS ok
+    FROM information_schema.tables
+    WHERE table_schema = 'public' AND table_name = 'users'
+  `;
+  if (!found.length) return { applied: false };
+  for (const sql of DEFAULT_TENANT_SQL) {
+    await prisma.$executeRawUnsafe(sql);
+  }
+  console.log('prepare: default tenant is in place');
+  return { applied: true };
+}
 
 export async function prepareSchema(prisma) {
   const found = await prisma.$queryRaw`
@@ -65,6 +100,7 @@ function runningAsMain() {
 if (runningAsMain()) {
   const prisma = new PrismaClient();
   prepareSchema(prisma)
+    .then(() => ensureDefaultTenant(prisma))
     .catch((error) => {
       console.error('prepare: schema step failed:', error.message);
       process.exitCode = 1;
