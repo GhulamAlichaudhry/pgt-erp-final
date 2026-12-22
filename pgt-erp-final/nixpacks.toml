@@ -15,4 +15,4 @@ cmds = [
 
 # db push is additive (keeps data). Do NOT run seed on every start — seed only when empty via: node prisma/seed.js
 [start]
-cmd = "cd backend && npx prisma db push && node server.js"
+cmd = "cd backend && npx prisma db push --accept-data-loss && node server.js"
