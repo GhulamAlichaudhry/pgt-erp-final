@@ -473,3 +473,17 @@ model AlertRule {
 
   @@map("alert_rules")
 }
+
+// Daily copies of the business tables (lib/backup.js). `data` is a compressed JSON file.
+model Backup {
+  id        Int      @id @default(autoincrement())
+  slot      String   @unique // the day, or the day with -manual
+  day       String
+  kind      String   @default("daily")
+  size      Int
+  counts    String
+  data      Bytes
+  createdAt DateTime @default(now())
+
+  @@map("backups")
+}
