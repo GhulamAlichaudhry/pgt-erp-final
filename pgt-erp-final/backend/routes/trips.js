@@ -7,6 +7,7 @@ import { findTripAnomalies } from '../lib/insights.js';
 import { syncClientBalance, syncVendorBalance } from '../lib/syncBalances.js';
 import { parsePayment, recordPayment } from '../lib/recordPayment.js';
 import { roleSatisfies } from '../lib/agent/permissions.js';
+import { builtyKey, builtyMessage, tripsWithBuilty } from '../../frontend/src/lib/tripShortcuts.js';
 import { writeAudit } from '../lib/audit.js';
 import { pageParams } from '../lib/page.js';
 import { computeGstInvoice } from '../lib/tax.js';
@@ -87,6 +88,16 @@ function parseHaltingFields(b) {
     vwsc: nonNegInt(b.vendorWeightStation, 'vendorWeightStation'),
     halt: nonNegInt(b.haltingCharges, 'haltingCharges'),
   };
+}
+
+/** Adds "this builty is already used" to the checks that need a second confirmation. */
+async function checkBuilty(anomalies, b, before = null) {
+  if (b.confirmDuplicate) return;
+  const key = builtyKey(b.builty);
+  if (b.confirmBuilty || !key || (before && builtyKey(before.builty) === key)) return;
+  const near = await prisma.trip.findMany({ where: { builty: { contains: key, mode: 'insensitive' } }, include: INCLUDE, orderBy: { date: 'desc' }, take: 200 });
+  const message = builtyMessage(b.builty, tripsWithBuilty(near, b.builty, before?.id ?? null));
+  if (message) anomalies.blockers.push(message);
 }
 
 // GET /v1/trips
@@ -178,6 +189,7 @@ router.post('/', requireRole('Data Entry'), async (req, res, next) => {
       { date: b.date, clientName: client.name, vehicleReg: b.vehicle, cFreight: cFr, vFreight: vFr, profit },
       sameDay
     );
+    await checkBuilty(anomalies, b);
     if (anomalies.blockers.length && !b.confirmDuplicate) {
       return res.status(409).json({
         error: anomalies.blockers[0],
@@ -274,6 +286,7 @@ router.put('/:id', requireRole('Operations'), async (req, res, next) => {
       sameDay,
       id
     );
+    await checkBuilty(anomalies, b, before);
     if (anomalies.blockers.length && !b.confirmDuplicate) {
       return res.status(409).json({
         error: anomalies.blockers[0],

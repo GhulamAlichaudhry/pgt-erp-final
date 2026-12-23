@@ -1,4 +1,5 @@
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useRef, useMemo } from "react";
+import { builtyKey, builtyMessage, copyTrip, tripsWithBuilty, usualJobs } from './lib/tripShortcuts.js';
 import PaidDialog from './pages/PaidDialog.jsx';
 import BackupPanel from './pages/BackupPanel.jsx';
 import * as API from "./api.js";
@@ -540,6 +541,8 @@ const TripModal = ({init,clients,vendors,fleet,staff=[],trips=[],customVtypes,se
     profit:"", status:"Booked"
   };
   const drivers = (staff||[]).filter(e => e.status === "Active");
+  const [saving,setSaving] = useState(false);
+  const [usedJob,setUsedJob] = useState(null);
   const [f,sf] = useState(init ? {
     ...blank, ...init,
     weight: init.weight||"",
@@ -565,11 +568,20 @@ const TripModal = ({init,clients,vendors,fleet,staff=[],trips=[],customVtypes,se
     sADR(false);
   };
 
+  // upd("field", value), or upd({several: values})
   const upd = (k,v) => {
-    const n = {...f,[k]:v};
+    const n = typeof k==='object' ? {...f,...k} : {...f,[k]:v};
+    // A filled-in rate belongs to that client, so it is cleared when another client is chosen.
+    if(k==='client' && v!==f.client && !isEdit && (usedJob||init)) {
+      if(n.freightMode==="perTon"){ n.cRate=""; n.cFreight=""; }
+      if(n.vFreightMode==="perTon"){ n.vRate=""; n.vFreight=""; }
+      setUsedJob(null);
+    }
     // Auto-apply client GST settings when client is selected
     if(k==='client' && v) {
       const cl = clients.find(c=>c.name===v);
+      // Moving from a GST client to one without GST must not leave the tax switched on.
+      if(!cl?.isGSTClient && clients.find(c=>c.name===f.client)?.isGSTClient) { n.isGSTInvoice=false; n.gstDeduct20=false; }
       if(cl?.isGSTClient && !n.isGSTInvoice) {
         n.isGSTInvoice = true;
         n.gstPct       = cl.gstPct||'16';
@@ -623,6 +635,9 @@ const TripModal = ({init,clients,vendors,fleet,staff=[],trips=[],customVtypes,se
   const pv   = parseFloat(f.profit)||0;
   const cf   = parseFloat(f.cFreight)||0;
   const margin = cf>0 ? ((pv/cf)*100).toFixed(1) : "0";
+  const jobs = useMemo(()=>isEdit||init?[]:usualJobs(trips,f.client,vendors),[isEdit,init,trips,f.client,vendors]);
+  // An old number is not questioned again when the trip is only edited.
+  const builtyNote = isEdit&&builtyKey(init.builty)===builtyKey(f.builty) ? "" : builtyMessage(f.builty,tripsWithBuilty(trips,f.builty,isEdit?f.id:null));
   // Freight mode toggle helper
   const ModeBtn = ({mode, current, onChange, labels}) => (
     <div style={{display:"flex",gap:0,marginBottom:10,borderRadius:7,overflow:"hidden",border:"1.5px solid #E2E8F0"}}>
@@ -641,7 +656,7 @@ const TripModal = ({init,clients,vendors,fleet,staff=[],trips=[],customVtypes,se
   return (
     <div className="mov"><div className="mod" style={{maxWidth:680}}>
       <div className="mh" style={{background:HERO}}>
-        <span className="mt" style={{color:"#fff"}}>{isEdit?"✏ Edit Trip":"➕ New Trip Entry"}</span>
+        <span className="mt" style={{color:"#fff"}}>{isEdit?"✏ Edit Trip":init?"New Trip (copied)":"➕ New Trip Entry"}</span>
         <MX onClick={onClose}/>
       </div>
 
@@ -659,12 +674,16 @@ const TripModal = ({init,clients,vendors,fleet,staff=[],trips=[],customVtypes,se
       )}
 
       <div className="mb" style={{paddingTop:10}}>
+        {!isEdit&&init&&<div style={{background:"#EFF6FF",border:"1px solid #BFDBFE",color:"#1E3A8A",borderRadius:10,padding:"9px 12px",fontSize:12.5,lineHeight:1.5,marginBottom:12}}>
+          Copied: client, vendor, route, product and vehicle type{(init.cRate||init.vRate)?", and the rate per ton. Check that the rate is still correct.":"."} Now enter the builty, vehicle, weight and freight.
+        </div>}
         {/* Trip Details */}
         <div className="sec">
           <div className="sec-t">📋 Trip Details</div>
           <div className="fg fg3 mb14">
             <div className="fgp"><label className="flab">Date *</label><input className="fc" type="date" value={f.date} onChange={e=>upd("date",e.target.value)}/></div>
-            <div className="fgp"><label className="flab">Builty No.</label><input className="fc" type="number" placeholder="12688" value={f.builty} onChange={e=>upd("builty",e.target.value)}/></div>
+            <div className="fgp"><label className="flab">Builty No.</label><input className="fc" type="number" placeholder="12688" value={f.builty} aria-describedby="builty-note" onChange={e=>upd("builty",e.target.value)}/>
+              {builtyNote&&<div id="builty-note" role="status" style={{fontSize:11.5,color:"#B45309",fontWeight:600,marginTop:4,lineHeight:1.4}}>{builtyNote}</div>}</div>
             <div className="fgp"><label className="flab">BL# (Bill of Lading)</label><input className="fc" placeholder="MERA33836900" value={f.bl} onChange={e=>upd("bl",e.target.value)}/></div>
           </div>
           <div className="fg fg2 mb14">
@@ -711,6 +730,21 @@ const TripModal = ({init,clients,vendors,fleet,staff=[],trips=[],customVtypes,se
               )}
             </div>
           </div>
+          {jobs.length>0&&<div style={{background:"var(--bg)",borderRadius:10,padding:"10px 12px",marginBottom:14}}>
+            <div style={{fontSize:12,fontWeight:700,color:"var(--nv)",marginBottom:7}}>Usual trips for this client. Press one to fill in the details.</div>
+            <div style={{display:"flex",flexDirection:"column",gap:6}}>
+              {jobs.map(({trip:t,details})=>{
+                const on=usedJob===t.id;
+                return <button key={t.id} type="button" aria-pressed={on} onClick={()=>{setUsedJob(t.id);upd({...details,
+                    // Freight worked out from the old rate must not stay behind.
+                    ...(f.freightMode==="perTon"?{cFreight:""}:{}),...(f.vFreightMode==="perTon"?{vFreight:""}:{})});}}
+                  style={{textAlign:"start",padding:"8px 11px",minHeight:42,borderRadius:9,cursor:"pointer",background:"var(--wh)",border:on?"1.5px solid var(--am)":"1.5px solid var(--bd)",fontFamily:"inherit",fontSize:12.5,color:"var(--nv)",lineHeight:1.45}}>
+                  <strong>{t.route}</strong>{t.product?` · ${t.product}`:""}{t.broker?` · ${t.broker}`:""}
+                  <span style={{display:"block",fontSize:11.5,color:"var(--mu)"}}>Last on {fmtDate(t.date)}: {t.freightMode==="perTon"&&t.cRate?`Rs ${Number(t.cRate).toLocaleString()} per ton`:`freight ${pkr(t.cFreight)} (not filled in)`}</span>
+                </button>;
+              })}
+            </div>
+          </div>}
           <div className="fg fg3 mb14">
             <div className="fgp"><label className="flab">Vehicle # *</label>
               <input className="fc" list="vlist" placeholder="JW-6444" value={f.vehicle} onChange={e=>upd("vehicle",e.target.value)}/>
@@ -775,7 +809,7 @@ const TripModal = ({init,clients,vendors,fleet,staff=[],trips=[],customVtypes,se
             <div className="fgp"><label className="flab">Vehicle Type</label>
               <div style={{display:"flex",gap:5}}>
                 <select className="fc" style={{flex:1}} value={f.vtype} onChange={e=>upd("vtype",e.target.value)}>
-                  {VTYPES.map(v=><option key={v}>{v}</option>)}
+                  {[...new Set([...VTYPES,f.vtype])].filter(Boolean).map(v=><option key={v}>{v}</option>)}
                 </select>
                 <button type="button" title="Add custom type" onClick={()=>sAVT(v=>!v)}
                   style={{padding:"0 9px",background:"var(--am)",color:"#fff",border:"none",borderRadius:7,cursor:"pointer",fontSize:14,fontWeight:800}}>+</button>
@@ -791,7 +825,7 @@ const TripModal = ({init,clients,vendors,fleet,staff=[],trips=[],customVtypes,se
             <div className="fgp"><label className="flab">Product / Cargo</label>
               <div style={{display:"flex",gap:5}}>
                 <select className="fc" style={{flex:1}} value={f.product} onChange={e=>upd("product",e.target.value)}>
-                  <option value="">Select…</option>{PRODUCTS.map(p=><option key={p}>{p}</option>)}
+                  <option value="">Select…</option>{[...new Set([...PRODUCTS,f.product])].filter(Boolean).map(p=><option key={p}>{p}</option>)}
                 </select>
                 <button type="button" title="Add custom product" onClick={()=>sAPR(v=>!v)}
                   style={{padding:"0 9px",background:"var(--am)",color:"#fff",border:"none",borderRadius:7,cursor:"pointer",fontSize:14,fontWeight:800}}>+</button>
@@ -1052,8 +1086,8 @@ const TripModal = ({init,clients,vendors,fleet,staff=[],trips=[],customVtypes,se
       </div>
 
       <div className="mft">
-        <button className="btn b-o" onClick={onClose}>Cancel</button>
-        <button className="btn b-p" onClick={()=>{
+        <button className="btn b-o" disabled={saving} onClick={onClose}>Cancel</button>
+        <button className="btn b-p" disabled={saving} onClick={async()=>{
           if(!f.client||!f.vehicle||!f.broker){alert("Fill: Client, Vehicle, Broker");return;}
           const cFr  = parseFloat(f.cFreight)||0;
           const vFr  = parseFloat(f.vFreight)||0;
@@ -1108,9 +1142,14 @@ const TripModal = ({init,clients,vendors,fleet,staff=[],trips=[],customVtypes,se
             const ok=window.confirm(warnings.join("\n")+"\n\nContinue saving this trip?");
             if(!ok) return;
           }
-          onSave(payload);
-          onClose();
-        }}>✓ {isEdit?"Update Trip":"Save Trip"}</button>
+          if(builtyNote){
+            if(!window.confirm(builtyNote+"\n\nSave with this builty number anyway?")) return;
+            payload.confirmBuilty=true;
+          }
+          // The form closes only after the trip is saved, so nothing typed is lost if saving fails.
+          setSaving(true);
+          if(await onSave(payload)) onClose(); else setSaving(false);
+        }}>{saving?"Saving…":isEdit?"✓ Update Trip":"✓ Save Trip"}</button>
       </div>
     </div></div>
   );
@@ -1615,6 +1654,7 @@ const Dashboard = ({trips: recentTrips,clients,vendors,fleet,expenses=[],payroll
 
 const TripsPage = ({trips,setTrips,clients,setClients,vendors,setVendors,fleet,staff=[],toast,customVtypes,setCVT,customProducts,setCPR,customDests,setCDST,addOnly=false,canRecordPayments=false,customBanks=[]}) => {
   const [paying,setPaying]=useState(null);
+  const [copied,setCopied]=useState(null);
   const [q,sq]=useState(""); const [fCl,sCl]=useState(""); const [fSt,sSt]=useState(""); const [fMo,sFMo]=useState(""); const [fYr,sFYr]=useState(""); const [fFrom,sFFrom]=useState(""); const [fTo,sFTo]=useState("");
   const [fProv,sFProv]=useState("");
   const [modal,sm]=useState(null); const [edit,se]=useState(null); const [del,sd]=useState(null);
@@ -1809,6 +1849,7 @@ const TripsPage = ({trips,setTrips,clients,setClients,vendors,setVendors,fleet,s
                     </select>
                   </td>
                   <td><div style={{display:"flex",gap:4}}>
+                    <button className="btn b-o b-xs" onClick={()=>{se(null);setCopied(copyTrip(t,clients,vendors));sm("form");}} title="Make a new trip like this one">Copy</button>
                     {!addOnly&&<button className="btn b-o b-xs" onClick={()=>{se(t);sm("form");}} title="Edit" aria-label="Edit">✏</button>}
                     {!addOnly&&<button className="btn b-r b-xs" onClick={()=>sd(t.id)} title="Delete" aria-label="Delete">🗑</button>}
                   </div></td>
@@ -1822,7 +1863,7 @@ const TripsPage = ({trips,setTrips,clients,setClients,vendors,setVendors,fleet,s
           <span>Profit: <strong className="c-gn">{pkr(totP)}</strong></span>
         </div>}
       </div>
-      {modal==="form"&&<TripModal init={edit} clients={clients} vendors={vendors} fleet={fleet} staff={staff} trips={trips} customVtypes={customVtypes} setCVT={setCVT} customProducts={customProducts} setCPR={setCPR} customDests={customDests} setCDST={setCDST} onClose={()=>{sm(null);se(null);}} onSave={async t=>{
+      {modal==="form"&&<TripModal init={edit||copied} clients={clients} vendors={vendors} fleet={fleet} staff={staff} trips={trips} customVtypes={customVtypes} setCVT={setCVT} customProducts={customProducts} setCPR={setCPR} customDests={customDests} setCDST={setCDST} onClose={()=>{sm(null);se(null);setCopied(null);}} onSave={async t=>{
         // Paid is set in the next step, together with the money received.
         const askPayment=canRecordPayments&&t.status==="Paid"&&edit?.status!=="Paid";
         if(askPayment) t={...t,status:edit?.status||"Invoiced"};
@@ -1855,11 +1896,12 @@ const TripsPage = ({trips,setTrips,clients,setClients,vendors,setVendors,fleet,s
           if(r.warnings?.length) toast("⚠ "+r.warnings[0]);
           setReloadKey(k => k + 1);
           await refreshParties();
-          if(askPayment){setPaying(r.data||t);return;}
+          if(askPayment){setPaying(r.data||t);return true;}
           if(BILLED_STATUSES.includes(t.status)){
             toast(`💰 Auto-posted: ${t.vehicle} → ${t.client.split(',')[0]} +${pkr(t.cFreight)} receivable, ${(t.broker||'').split(' ')[0]} +${pkr(t.vFreight)} payable`);
           }
-        }catch(e){toast("Error: "+e.message);}
+          return true;
+        }catch(e){toast("Error: "+e.message);return false;}
       }}/>}
       {paying&&<PaidDialog trip={paying} client={clients.find(c=>c.name===paying.client)} banks={[...new Set([...DEFAULT_BANKS,...customBanks])]} onClose={()=>setPaying(null)} onDone={async amount=>{
         const paid=x=>x.id===paying.id?{...x,status:"Paid"}:x;
