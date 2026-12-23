@@ -163,7 +163,9 @@ npx vercel --prod
 | GET | /v1/fleet | List fleet |
 | GET | /v1/expenses | Office cash register |
 | GET | /v1/staff | Staff list |
-| POST | /v1/payroll/process | Run monthly payroll |
+| GET | /v1/payroll/preview?month=2026-09 | What running a month would pay (nothing is saved) |
+| POST | /v1/payroll/process | Run payroll for this month or a past month, once per month |
+| DELETE | /v1/payroll/:id | Take a wrong payroll back (Super Admin) |
 | GET | /v1/reports/pnl | Profit & Loss |
 
 ---

@@ -5,6 +5,7 @@ import { isBilled, expectedProfit, tripClientBilled } from './lib/balances.js';
 import { chronological } from './lib/statement.js';
 import { companyProfit } from './lib/companyProfit.js';
 import { withRunningBalance } from './lib/payrollCash.js';
+import { missingPayrollMonths, monthsText } from './lib/payrollMonth.js';
 import XLSXStyle from 'xlsx-js-style';
 
 const CO = {
@@ -462,7 +463,7 @@ function sheetStaff(staff,payroll) {
 
   for(let c=0;c<NC;c++) wc(ws,r,c,'',S.blank); mg(ws,r,0,r,NC-1); r++;
   r=sec(ws,r,'📅  PAYROLL RUN HISTORY',NC);
-  ['Month','Run Date','Gross Total','Advances','Net Paid','Staff Count','Status','','','','','',''].forEach((h,c)=>wc(ws,r,c,h,c>=2&&c<=4?S.colHR:S.colH));
+  ['Month','Paid On','Gross Total','Advances','Net Paid','Staff Count','Status','','','','','',''].forEach((h,c)=>wc(ws,r,c,h,c>=2&&c<=4?S.colHR:S.colH));
   mg(ws,r,6,r,NC-1); r++;
 
   (payroll||[]).forEach((p,i)=>{
@@ -472,7 +473,7 @@ function sheetStaff(staff,payroll) {
     wc(ws,r,2,n(p.gross),S.mNavy(a));
     wc(ws,r,3,n(p.advances),S.dR(a));
     wc(ws,r,4,n(p.net),S.mGreen(a));
-    wc(ws,r,5,p.paid,S.dR(a));
+    wc(ws,r,5,p.staffCount??'',S.dR(a));
     wc(ws,r,6,p.status,{...S.dL(a),font:{name:'Calibri',bold:true,sz:10,color:{rgb:C.green}}});
     for(let c=7;c<NC;c++) wc(ws,r,c,'',S.dL(a)); r++;
   });
@@ -601,6 +602,12 @@ function sheetPnL(trips,payroll,expenses) {
   }
   r=sec(ws,r,'📤  INDIRECT COSTS',NC);
   row(`Staff Salaries (${salRuns ? `${salRuns} payroll run${salRuns===1?'':'s'}` : 'no payroll recorded'})`,sal,false,S.mRed(false));
+  const missingPay = salRuns ? monthsText(missingPayrollMonths({ payroll, expenses, trips, today: new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Karachi'}) })) : '';
+  if(missingPay){
+    const noteS={font:{name:'Calibri',sz:9,italic:true,color:{rgb:'92400E'}},fill:{fgColor:{rgb:'FEF3C7'}},alignment:{horizontal:'left',vertical:'center',indent:1},border:allBorder()};
+    wc(ws,r,0,`  Payroll was not run for ${missingPay}, so those salaries are not subtracted.`,noteS);
+    for(let c=1;c<NC;c++) wc(ws,r,c,'',noteS); mg(ws,r,0,r,NC-1); r++;
+  }
   directorRows.forEach(o=>row(`Director salary, ${o.cat.replace('Drawing - ','')}`,o.amount,false,S.mRed(false)));
   officeRows.forEach((o,i)=>row(o.cat,o.amount,i%2===0,S.mRed(i%2===0)));
   wc(ws,r,0,'TOTAL INDIRECT COSTS',S.totLbl); mg(ws,r,0,r,2); wc(ws,r,3,n(costs),S.totRed); r++;

@@ -302,7 +302,7 @@ async function runSummary(args, ctx) {
     screenLabel: SCREENS[report.page] || SCREENS.reports,
     summary: sentence(report, { lang: 'en', preset: 'custom' }),
     table: best ? table(`${args.topic} ${args.label}`, best.columns, best.rows.map(r => r.map(cell))) : null,
-    data: { period: args.label, cards: report.cards, tables: report.tables.map(t => ({ ...t, rows: t.rows.slice(0, 15) })), warning: report.warning },
+    data: { period: args.label, cards: report.cards, tables: report.tables.map(t => ({ ...t, rows: t.rows.slice(0, 15) })), warning: report.warning, missingPayroll: report.missingPayroll },
   };
 }
 

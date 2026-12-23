@@ -297,7 +297,8 @@ export default function DashboardView({
               <span className={`dv-chip ${profit.neg ? 'b' : 'g'}`}>{profit.margin}% trip margin</span>
               <span className="dv-chip">{billedCount} of {filter.count} trips completed</span>
             </div>
-            {profit.noPayroll && <div className="dv-note">No payroll recorded in this period, so no salaries are subtracted.</div>}
+            {profit.missing ? <div className="dv-note">Payroll was not run for {profit.missing}, so those salaries are not subtracted.</div>
+              : profit.noPayroll && <div className="dv-note">No payroll recorded in this period, so no salaries are subtracted.</div>}
             <div className="dv-duo">
               <div><span>Revenue</span><b>{pkr(rev)}</b></div>
               <div><span>Trip profit</span><b>{profit.trip}</b></div>

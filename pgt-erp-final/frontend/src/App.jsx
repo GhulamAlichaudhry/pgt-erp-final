@@ -2,6 +2,8 @@ import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { builtyKey, builtyMessage, copyTrip, tripsWithBuilty, usualJobs } from './lib/tripShortcuts.js';
 import PaidDialog from './pages/PaidDialog.jsx';
 import BackupPanel from './pages/BackupPanel.jsx';
+import PayrollDialog, { karachiToday, PayrollRecord } from './pages/PayrollDialog.jsx';
+import { missingPayrollMonths, monthDays, monthLabel, monthsText, shiftMonth } from './lib/payrollMonth.js';
 import * as API from "./api.js";
 import { downloadFullExcel, downloadTripsExcel, downloadClientsExcel, downloadVendorsExcel } from './excel.js';
 import {
@@ -1600,6 +1602,8 @@ const Dashboard = ({trips: recentTrips,clients,vendors,fleet,expenses=[],payroll
   const stripMonths = dHasFilter ? periodMonths.slice(-3) : monthData;
   const coProfit = companyProfit({ tripProfit: prof, payroll, expenses, inPeriod: d =>
     (!dFrom||d>=dFrom)&&(!dTo||d<=dTo)&&(!dMo||d.slice(0,7)===dMo)&&(!dYr||d.slice(0,4)===dYr) });
+  const missingPay = missingPayrollMonths({ payroll, expenses, trips, today: karachiToday(),
+    from: dFrom||(dMo?dMo+'-01':dYr?dYr+'-01-01':''), to: dTo||(dMo?monthDays(dMo).to:dYr?dYr+'-12-31':'9999-12-31') });
   const MN_LONG = ["","Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
   const lowMarginN = overview ? overview.lowMarginCount : lowMarginActiveTrips(fdTrips).length;
   const tripTotal = overview?.tripCount ?? trips.length;
@@ -1621,7 +1625,7 @@ const Dashboard = ({trips: recentTrips,clients,vendors,fleet,expenses=[],payroll
         clear:()=>{setDMo('');setDYr('');setDFrom('');setDTo('');},
       }}
       kpis={{
-        profit:{value:pkr(coProfit.net),neg:coProfit.net<0,trip:pkr(prof),costs:pkr(coProfit.costs),noPayroll:!coProfit.runs&&!coProfit.manualSalaries,margin:rev?((prof/rev)*100).toFixed(1):0},
+        profit:{value:pkr(coProfit.net),neg:coProfit.net<0,trip:pkr(prof),costs:pkr(coProfit.costs),noPayroll:!coProfit.runs&&!coProfit.manualSalaries,missing:monthsText(missingPay),margin:rev?((prof/rev)*100).toFixed(1):0},
         receivable:{label:"Total receivable",value:pkr(recv),sub:clients.filter(c=>c.balance>0).length+" clients outstanding"+(dHasFilter?", as of today":""),pg:"clients"},
         payable:{label:"Total payable",value:pkr(pay),sub:vendors.filter(v=>v.balance>0).length+" vendors pending"+(dHasFilter?", as of today":""),pg:"vendors"},
         fleet:{value:onTrip+" of "+fleet.length},
@@ -2641,7 +2645,7 @@ const ExpensesPage = ({expenses,setExpenses,trips=[],clients=[],vendors=[],staff
     allEvents.push({
       date:r.date, id:'pr-'+r.id,
       category:"Salaries",
-      description:`Payroll — ${r.month} · ${staff.length} staff · Net Rs ${(r.net||0).toLocaleString()}`,
+      description:`Payroll — ${r.month} · ${r.staffCount??staff.length} staff · Net Rs ${(r.net||0).toLocaleString()}`,
       type:"out",
       amount:r.paid||r.net||0,
       source:"Payroll",
@@ -3121,7 +3125,7 @@ const ExpensesPage = ({expenses,setExpenses,trips=[],clients=[],vendors=[],staff
 };
 
 // ─── STAFF & PAYROLL PAGE ──────────────────────────────────
-const StaffPage = ({staff,setStaff:ss,payroll,setPayroll,toast,addOnly=false,userRole="Super Admin"}) => {
+const StaffPage = ({staff,setStaff:ss,payroll,setPayroll,expenses=[],setExpenses,trips=[],toast,addOnly=false,userRole="Super Admin"}) => {
   const [history,sh]=[payroll,setPayroll];
   const [tab,st]=useState("staff");
   const [q,sq]=useState("");
@@ -3129,7 +3133,12 @@ const StaffPage = ({staff,setStaff:ss,payroll,setPayroll,toast,addOnly=false,use
   const [editS,sES]=useState(null);
   const [del,sd]=useState(null);
   const [advModal,sAM]=useState(null);
-  const [payrollModal,sPM]=useState(false);
+  const [payrollMonth,sPM]=useState(null);  // null = closed, "" = this month, or a past month
+  const [record,setRecord]=useState(null);
+  const canRunPayroll=['Super Admin','Manager Finance'].includes(userRole);
+  const byDate=(a,b)=>String(b.date).localeCompare(String(a.date))||b.id-a.id;
+  const pkDay=karachiToday();
+  const missing=missingPayrollMonths({payroll,expenses,trips,from:shiftMonth(pkDay.slice(0,7),-12)+'-01',today:pkDay});
   const [advHistory,sAH]=useState([]);  // individual advance records
   const [advStaff,sAS]=useState(null);  // staff member whose advances to view
   const [showAdvDetail,sAD]=useState(false);
@@ -3227,98 +3236,6 @@ const StaffPage = ({staff,setStaff:ss,payroll,setPayroll,toast,addOnly=false,use
     </div></div>);
   };
 
-  const ProcessPayroll=({onClose})=>{
-    const month=new Date().toLocaleString("en",{month:"long",year:"numeric"});
-    const [busy,setBusy]=useState(false);
-    const doneRun=payroll.find(r=>r.month===month);
-    const rows=staff.filter(e=>e.status==="Active").map(e=>{
-      const gross=e.salary||0;
-      const other=e.deduction||0;
-      const advBal=e.advance||0;
-      const maxAdv=Math.max(0,gross-other);
-      const advanceDeducted=Math.min(advBal,maxAdv);
-      const netPay=Math.max(0,gross-other-advanceDeducted);
-      return {...e,gross,other,advanceDeducted,netPay};
-    });
-    const gross=rows.reduce((s,e)=>s+e.gross,0);
-    const advTot=rows.reduce((s,e)=>s+e.advanceDeducted,0);
-    const otherTot=rows.reduce((s,e)=>s+e.other,0);
-    const net=rows.reduce((s,e)=>s+e.netPay,0);
-    return(<div className="mov"><div className="mod mod-lg">
-      <div className="mh"><span className="mt">⚙ Process Payroll — {month}</span><MX onClick={onClose}/></div>
-      <div className="mb">
-        <div className="ss mb14">
-          {[["Staff",""+rows.length],["Gross Payroll",pkr(gross),"var(--nv)"],["Advance Ded.",pkr(advTot),"var(--am)"],["Net Payroll",pkr(net),"var(--gn)"]].map(([l,v,c],i)=>(
-            <div key={i} className="sp"><div className="spl">{l}</div><div className="spv" style={{color:c||"var(--nv)"}}>{v}</div></div>
-          ))}
-        </div>
-        <div style={{fontSize:11,color:"var(--mu)",marginBottom:10,background:"#FFFBEB",border:"1px solid #FDE68A",borderRadius:8,padding:"8px 11px"}}>
-          {doneRun?`Payroll for ${month} was already processed on ${doneRun.date} (${pkr(doneRun.paid||doneRun.net||0)}). It can run only once a month.`:"Advances are deducted from net pay and cleared on confirm. A Salaries expense is posted to Cash Flow automatically."}
-        </div>
-        <div className="tw">
-          <table>
-            <thead><tr><th>Emp ID</th><th>Name</th><th>Position</th><th style={{textAlign:"right"}}>Gross Salary</th><th style={{textAlign:"right"}}>Advance Ded.</th><th style={{textAlign:"right"}}>Other Ded.</th><th style={{textAlign:"right"}}>Net Pay</th><th>Bank</th></tr></thead>
-            <tbody>
-              {rows.map(e=>(
-                <tr key={e.id}>
-                  <td style={{fontFamily:"monospace",fontSize:11,color:"var(--mu)"}}>{e.id}</td>
-                  <td className="fw7">{e.name}</td><td className="c-mu">{e.pos}</td>
-                  <td className="c-nv fw7" style={{textAlign:"right"}}>{pkr(e.gross)}</td>
-                  <td style={{textAlign:"right",color:"var(--am)",fontWeight:700}}>{e.advanceDeducted?pkr(e.advanceDeducted):"—"}</td>
-                  <td style={{textAlign:"right",color:"var(--mu)"}}>{e.other?pkr(e.other):"—"}</td>
-                  <td style={{textAlign:"right",fontWeight:800,color:"var(--gn)"}}>{pkr(e.netPay)}</td>
-                  <td className="c-mu" style={{fontSize:11}}>{e.bank||"Cash"}</td>
-                </tr>
-              ))}
-              <tr style={{background:"var(--nv)",color:"#fff"}}>
-                <td colSpan={3} style={{padding:"10px 13px",fontWeight:700,color:"#fff"}}>TOTAL</td>
-                <td style={{textAlign:"right",fontWeight:800,color:"#F59E0B",padding:"10px 13px"}}>{pkr(gross)}</td>
-                <td style={{textAlign:"right",color:"#FCA5A5",fontWeight:700,padding:"10px 13px"}}>{pkr(advTot)}</td>
-                <td style={{textAlign:"right",color:"#FCA5A5",padding:"10px 13px"}}>{pkr(otherTot)}</td>
-                <td style={{textAlign:"right",fontWeight:800,color:"#86EFAC",padding:"10px 13px"}}>{pkr(net)}</td>
-                <td style={{padding:"10px 13px"}}/>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-      <div className="mft">
-        <button className="btn b-o b-sm" onClick={()=>{
-          printHTML(`<table><thead><tr><th>Emp ID</th><th>Name</th><th>Position</th><th class="r">Gross</th><th class="r">Advance Ded.</th><th class="r">Other Ded.</th><th class="r">Net Pay</th><th>Bank</th></tr></thead><tbody>
-          ${rows.map(e=>`<tr><td>${e.id}</td><td><strong>${e.name}</strong></td><td>${e.pos||""}</td><td class="r">${pkr(e.gross)}</td><td class="r am">${e.advanceDeducted?pkr(e.advanceDeducted):"—"}</td><td class="r">${e.other?pkr(e.other):"—"}</td><td class="r gn"><strong>${pkr(e.netPay)}</strong></td><td>${e.bank||"Cash"}</td></tr>`).join("")}
-          <tr class="tot"><td colspan="3">TOTAL</td><td class="r">${pkr(gross)}</td><td class="r">${pkr(advTot)}</td><td class="r">${pkr(otherTot)}</td><td class="r">${pkr(net)}</td><td/></tr></tbody></table>`,
-          `Payroll Sheet — ${month}`,'landscape');
-          toast("Payroll sheet opened for printing!");
-        }}>🖨 Print Payroll Sheet</button>
-        <button className="btn b-o b-sm" onClick={()=>{
-          downloadCSV([["Emp ID","Name","Position","Gross Salary","Advance Deduction","Other Deduction","Net Pay","Bank","Account"],...rows.map(e=>[e.id,e.name,e.pos,e.gross,e.advanceDeducted,e.other,e.netPay,e.bank||"",e.acc||""])],"PGT_Payroll_"+month.replace(/ /g,"_")+".csv");
-          toast("Payroll exported to Excel!");
-        }}>⬇ Export Excel</button>
-        <button className="btn b-g" disabled={busy||!!doneRun} onClick={async()=>{
-          if(busy||doneRun) return;
-          setBusy(true);
-          try {
-            const r = await API.processPayroll({month,date:today()});
-            const run = r?.data || {id:uid(),month,date:today(),gross,advances:advTot,net,paid:net,status:"Paid"};
-            sh(p=>[run,...p]);
-            // Refresh staff so advance balances reflect payroll deductions
-            ss(prev => prev.map(e => {
-              const row = rows.find(r => r.id === e.id);
-              if (!row || !row.advanceDeducted) return e;
-              return {...e, advance: Math.max(0, (e.advance||0) - row.advanceDeducted)};
-            }));
-            toast("✅ Payroll processed: "+pkr(run.net ?? net)+" for "+month+" — advances cleared & cash posted");
-          } catch(e) {
-            setBusy(false);
-            toast("Error: "+e.message);
-            return;
-          }
-          onClose();
-        }}>{doneRun?"Already processed":busy?"Processing…":"✓ Confirm & Process Payroll"}</button>
-      </div>
-    </div></div>);
-  };
-
   return (
     <div>
       <div className="kg">
@@ -3342,9 +3259,16 @@ const StaffPage = ({staff,setStaff:ss,payroll,setPayroll,toast,addOnly=false,use
         </div>
         <div style={{display:"flex",flexWrap:"wrap",gap:8}}>
           {tab==="staff"&&<><Srch v={q} oc={sq} ph="Search by name, ID, position…"/>{!addOnly&&<button className="btn b-o" onClick={()=>{sES(null);sm("staff");}}>➕ Add Staff</button>}</>}
-          {!addOnly&&<button className="btn b-am" onClick={()=>sPM(true)}>⚙ Process Payroll</button>}
+          {!addOnly&&<button className="btn b-am" onClick={()=>sPM("")}>⚙ Process Payroll</button>}
         </div>
       </div>
+
+      {missing.length>0&&canRunPayroll&&(
+        <div role="status" style={{background:"#FFFBEB",border:"1px solid #FDE68A",color:"#92400E",borderRadius:12,padding:"12px 14px",marginBottom:14,fontSize:13,lineHeight:1.55}}>
+          <strong>Payroll was not run for {monthsText(missing)}.</strong> Those salaries are not subtracted from profit.{missing.length>1&&" Start with the oldest month."}
+          <div style={{display:"flex",flexWrap:"wrap",gap:8,marginTop:9}}>{missing.map(m=><button key={m} className="btn b-am b-sm" onClick={()=>sPM(m)}>Run {monthLabel(m)}</button>)}</div>
+        </div>
+      )}
 
       {tab==="staff"&&(
         <div className="card">
@@ -3394,34 +3318,23 @@ const StaffPage = ({staff,setStaff:ss,payroll,setPayroll,toast,addOnly=false,use
       {tab==="history"&&(
         <div className="card">
           <div className="ch"><div className="ct">Payroll History</div><button className="btn b-o b-sm" onClick={()=>{
-            downloadCSV([["Month","Date Processed","Gross","Deductions","Net","Staff Paid","Status"],...history.map(h=>[h.month,h.date,h.gross,h.advances,h.net,h.paid,h.status])],"PGT_Payroll_History.csv");
+            downloadCSV([["Month","Paid On","Gross","Deductions","Net","Staff Paid","Status"],...history.map(h=>[h.month,h.date,h.gross,h.gross-h.net,h.net,h.staffCount??"",h.status])],"PGT_Payroll_History.csv");
             toast("Payroll history exported!");
           }}>⬇ Export CSV</button></div>
           <div className="tw">
             <table>
-              <thead><tr><th>Month</th><th>Date Processed</th><th style={{textAlign:"right"}}>Gross Payroll</th><th style={{textAlign:"right"}}>Deductions</th><th style={{textAlign:"right"}}>Net Paid</th><th style={{textAlign:"right"}}>Staff</th><th>Status</th><th>Actions</th></tr></thead>
+              <thead><tr><th>Month</th><th>Paid On</th><th style={{textAlign:"right"}}>Gross Payroll</th><th style={{textAlign:"right"}}>Deductions</th><th style={{textAlign:"right"}}>Net Paid</th><th style={{textAlign:"right"}}>Staff</th><th>Status</th><th>Actions</th></tr></thead>
               <tbody>
                 {history.map(h=>(
                   <tr key={h.id}>
                     <td className="fw7" style={{color:"var(--nv)"}}>{h.month}</td>
-                    <td className="c-mu">{h.date}</td>
+                    <td className="c-mu">{fmtDate(h.date)}</td>
                     <td className="c-nv fw7" style={{textAlign:"right"}}>{pkr(h.gross)}</td>
-                    <td style={{textAlign:"right",color:"var(--rd)"}}>{pkr(h.advances)}</td>
+                    <td style={{textAlign:"right",color:"var(--rd)"}}>{pkr(h.gross-h.net)}</td>
                     <td style={{textAlign:"right",fontWeight:800,color:"var(--gn)"}}>{pkr(h.net)}</td>
-                    <td style={{textAlign:"right"}}>{h.paid}</td>
+                    <td style={{textAlign:"right"}}>{h.staffCount||"—"}</td>
                     <td><span style={{fontSize:11,background:"#F0FDF4",color:"var(--gn)",padding:"3px 9px",borderRadius:20,fontWeight:700}}>{h.status}</span></td>
-                    <td><button className="btn b-o b-xs" onClick={()=>{
-                      printHTML(`<p style="font-size:13px;margin-bottom:12px">Month: <strong>${h.month}</strong> · Date: ${h.date} · Staff Paid: ${h.paid}</p>
-                      <table><thead><tr><th>Description</th><th class="r">Amount</th></tr></thead><tbody>
-                      <tr><td>Gross Payroll</td><td class="r">${pkr(h.gross)}</td></tr>
-                      <tr><td>Advance Deductions / Deductions</td><td class="r rd">(${pkr(h.advances)})</td></tr>
-                      <tr class="tot"><td>NET PAYROLL PAID</td><td class="r gn">${pkr(h.net)}</td></tr></tbody></table>
-                      <h3 style="color:#1B2A4A;margin:18px 0 8px;font-size:13px">Staff Advance Balances at Time of Payroll</h3>
-                      <table><thead><tr><th>ID</th><th>Name</th><th class="r">Gross</th><th class="r">Advance Bal.</th><th class="r">Deduction</th><th class="r">Net Pay</th></tr></thead><tbody>
-                      ${staff.filter(e=>e.status==='Active').map(e=>`<tr><td style="font-family:monospace;font-size:10px">${e.id}</td><td>${e.name}</td><td class="r">${pkr(e.salary)}</td><td class="r" style="color:${(e.advance||0)>0?'#D97706':'#64748B'}">${pkr(e.advance||0)}</td><td class="r" style="color:#DC2626">${e.deduction?'('+pkr(e.deduction)+')':'—'}</td><td class="r" style="color:#166534;font-weight:700">${pkr((e.salary||0)-(e.deduction||0))}</td></tr>`).join('')}
-                      </tbody></table>`,
-                      `Payroll Summary — ${h.month}`);
-                    }}>🖨 Print</button></td>
+                    <td><button className="btn b-o b-xs" onClick={()=>setRecord(h)}>View</button></td>
                   </tr>
                 ))}
                 {!history.length&&<tr><td colSpan={8} style={{textAlign:"center",padding:30,color:"var(--mu)"}}>No payroll history</td></tr>}
@@ -3438,7 +3351,17 @@ const StaffPage = ({staff,setStaff:ss,payroll,setPayroll,toast,addOnly=false,use
   ss(p=>p.map(e=>e.id===advModal.id?{...e,advance:Math.max(0,e.advance+delta)}:e));
   toast(rec.type==="repayment"?`↩ Repayment of ${pkr(parseFloat(rec.amount))} recorded for ${advModal.name}`:`💵 ${pkr(parseFloat(rec.amount))} advance recorded for ${advModal.name}`);
 }catch(e){toast("Error: "+e.message);}}}/>}
-      {payrollModal&&<ProcessPayroll onClose={()=>sPM(false)}/>}
+      {payrollMonth!==null&&<PayrollDialog payroll={payroll} startMonth={payrollMonth} missing={missing} canRun={canRunPayroll} toast={toast} printHTML={printHTML} downloadCSV={downloadCSV} onClose={()=>sPM(null)} onDone={run=>{
+        sh(p=>[run,...p].sort(byDate));
+        const taken=new Map((run.lines||[]).map(l=>[l.staffId,l.advanceDeducted||0]));
+        ss(p=>p.map(e=>taken.get(e.id)?{...e,advance:Math.max(0,(e.advance||0)-taken.get(e.id))}:e));
+      }}/>}
+      {record&&<PayrollRecord run={record} canUndo={userRole==="Super Admin"} toast={toast} printHTML={printHTML} onClose={()=>setRecord(null)} onUndone={r=>{
+        sh(p=>p.filter(x=>x.id!==r.id));
+        const back=new Map(r.restored.map(x=>[x.staffId,x.amount]));
+        ss(p=>p.map(e=>back.get(e.id)?{...e,advance:(e.advance||0)+back.get(e.id)}:e));
+        if(r.expenseId) setExpenses?.(p=>p.filter(x=>x.id!==r.expenseId));
+      }}/>}
       {del&&<ConfirmDel msg="Remove this staff member?" onYes={async()=>{try{await API.deleteStaff(del);ss(p=>p.filter(x=>x.id!==del));sd(null);toast("Staff removed");}catch(e){toast("Error: "+e.message);}}} onNo={()=>sd(null)}/>}
       {showAdvDetail&&advStaff&&(
         <div className="mov"><div className="mod mod-lg">
@@ -3544,6 +3467,8 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,pa
   // The server sends payroll only to finance roles; do not show them a company profit without salaries.
   const canSeeCosts = ['Super Admin','Manager Finance','Accounts Manager'].includes(userRole);
   const coProfit = companyProfit({ tripProfit: totProf, payroll, expenses, inPeriod: inReportPeriod });
+  const missingPay = monthsText(missingPayrollMonths({ payroll, expenses, trips, today: karachiToday(),
+    from: rFrom||(rMo?rMo+'-01':rYr?rYr+'-01-01':''), to: rTo||(rMo?monthDays(rMo).to:rYr?rYr+'-12-31':'9999-12-31') }));
   const live     = fTrips.filter(t=>t.status==='In Transit').length;
 
   const doFullExcel = async () => {
@@ -3890,6 +3815,7 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,pa
       ${officeRows.map(r=>`<tr><td>${r.cat}</td><td class="r rd">${cost(r.amount)}</td></tr>`).join('')}
       <tr><td><strong>Total office expenses</strong></td><td class="r rd">(${pkr(office)})</td></tr>
       <tr class="tot" style="background:#0f1c34"><td>COMPANY PROFIT</td><td class="r" style="color:#F59E0B;font-size:15px">${pkr(net)} <span style="font-size:10px;opacity:.8">(${pct(net)} margin)</span></td></tr></tbody></table>
+      ${canSeeCosts&&missingPay?`<div style="background:#FEF3C7;border:1px solid #FDE68A;border-radius:6px;padding:7px 12px;margin-top:10px;font-size:10.5px;color:#92400E"><strong>Payroll was not run for ${missingPay}.</strong> Those salaries are not subtracted, so the company profit above is higher than it really is.</div>`:''}
       ${heldRows.length?`<div class="sec-h">NOT SUBTRACTED YET, WAITING FOR A DECISION</div>
       <table><tbody>${heldRows.map(r=>`<tr><td>${r.cat}</td><td class="r">${pkr(r.amount)}</td></tr>`).join('')}
       <tr><td><strong>Total</strong></td><td class="r nv">${pkr(held)}</td></tr></tbody></table>`:''}
@@ -5104,7 +5030,7 @@ export default function App() {
             {page==="clients"&&<ClientsPage clients={clients} setClients={sc} trips={trips} toast={toast} addOnly={isPageAddOnly(user.role,"clients")} customBanks={customBanks} setCustomBanks={setCustomBanks}/>}
             {page==="vendors"&&<VendorsPage vendors={vendors} setVendors={sv} trips={trips} toast={toast} addOnly={isPageAddOnly(user.role,"vendors")} customBanks={customBanks} setCustomBanks={setCustomBanks}/>}
             {page==="expenses"&&<ExpensesPage expenses={expenses} setExpenses={sExp} trips={trips} clients={clients} vendors={vendors} staff={staff} payroll={payroll} toast={toast} addOnly={isAddOnly(user.role)}/>}
-            {page==="staff"&&<StaffPage staff={staff} setStaff={ss} payroll={payroll} setPayroll={sPay} toast={toast} addOnly={isAddOnly(user.role)} userRole={user.role}/>}
+            {page==="staff"&&<StaffPage staff={staff} setStaff={ss} payroll={payroll} setPayroll={sPay} expenses={expenses} setExpenses={sExp} trips={trips} toast={toast} addOnly={isAddOnly(user.role)} userRole={user.role}/>}
             {page==="reports"&&<ReportsPage trips={trips} clients={clients} vendors={vendors} fleet={fleet} staff={staff} expenses={expenses} payroll={payroll} toast={toast} userRole={user.role}/>}
             {page==="fbr"&&<FbrDesk toast={toast} section="queue"/>}
             {page==="settings"&&<SettingsPage company={company} setCompany={sco} users={sysUsers} setUsers={setSysUsers} currentUser={user} toast={toast} trips={trips} clients={clients} vendors={vendors} fleet={fleet} staff={staff} expenses={expenses} payroll={payroll}/>}
