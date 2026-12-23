@@ -188,8 +188,8 @@ NODE_ENV=development
 # Allowed frontend URL(s). * is ignored. The app's own host is allowed automatically.
 CORS_ORIGIN=http://localhost:5173
 
-# Leave unset on the live server. true arms the Super Admin data wipe.
-# ALLOW_DATA_RESET=
+# A backup is saved in the database every night (Settings > Backup).
+# BACKUP_RECIPIENTS=owner@example.com   # also email each daily backup (needs SMTP_*)
 ```
 
 ---

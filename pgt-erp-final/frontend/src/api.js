@@ -168,12 +168,13 @@ export const fetchAll = async () => {
 // ── TRIPS ────────────────────────────────────────────────────────
 export const createTrip    = (data)    => request('/trips',        { method:'POST',   body:JSON.stringify(data) });
 export const updateTrip    = (id,data) => request(`/trips/${id}`,  { method:'PUT',    body:JSON.stringify(data) });
-export const updateTripStatus = (id,status) => request(`/trips/${id}/status`, { method:'PATCH', body:JSON.stringify({status}) });
+export const updateTripStatus = (id,status,payment) => request(`/trips/${id}/status`, { method:'PATCH', body:JSON.stringify({status,payment}) });
 export const deleteTrip    = (id)      => request(`/trips/${id}`,  { method:'DELETE' });
 
 // ── CLIENTS ──────────────────────────────────────────────────────
 export const fetchClients  = ()        => request('/clients');
 export const fetchVendors  = ()        => request('/vendors');
+export const fetchClientPayments = (clientId) => request(`/payments?partyType=client&clientId=${clientId}`);
 export const fetchPayments = ()        => request('/payments');
 export const fetchParties  = async () => {
   const [clients, vendors, payments] = await Promise.all([
@@ -227,7 +228,17 @@ export const fetchPayrollLines = (id)  => request(`/payroll/${id}/lines`);
 
 // ── ADMIN ────────────────────────────────────────────────────────
 export const recomputeProfits = ()     => request('/admin/recompute-profits', { method:'POST', body:'{}' });
-export const resetAllData     = ()     => request('/admin/reset-all', { method:'POST', body: JSON.stringify({ confirm: 'RESET PGT ERP', finalConfirm: 'YES DELETE ALL DATA' }) });
+export const fetchBackups     = ()     => request('/admin/backups');
+export async function downloadBackup({ id, filename }) {
+  await fetchBackups(); // renews an expired sign-in first
+  const res = await fetch(`${BASE}/admin/backups/${id}/download`, { headers: { Authorization: `Bearer ${_accessToken}` } });
+  if (!res.ok) throw new Error('The backup could not be downloaded');
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement('a');
+  a.href = url; a.download = filename; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+export const makeBackup       = ()     => request('/admin/backups', { method:'POST' });
 export const fetchAudit       = (params = {}) => {
   const qs = new URLSearchParams(params).toString();
   return request('/admin/audit' + (qs ? `?${qs}` : ''));

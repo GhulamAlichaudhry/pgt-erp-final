@@ -144,6 +144,9 @@ if (isDirectRun) {
   import('./lib/agent/schedule.js')
     .then(({ startBriefingJob }) => startBriefingJob(prisma))
     .catch((error) => console.error('[briefing] not started', error.message));
+  import('./lib/backup.js')
+    .then(({ startBackupJob }) => startBackupJob(prisma))
+    .catch((error) => console.error('[backup] not started', error.message));
   app.listen(PORT, '0.0.0.0', () => {
     console.log('');
     console.log('  ╔══════════════════════════════════════════════╗');

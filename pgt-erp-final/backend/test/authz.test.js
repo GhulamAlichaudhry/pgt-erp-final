@@ -11,7 +11,6 @@ import {
 } from '../middleware/auth.js';
 import reportsRouter from '../routes/reports.js';
 import adminRouter from '../routes/admin.js';
-import { resetAllDecision, RESET_PHRASE, RESET_FINAL_PHRASE } from '../lib/resetPolicy.js';
 import {
   productionSecretProblems,
   redactDatabaseUrl,
@@ -49,40 +48,20 @@ test('report router installs the financial role gate', () => {
   assert.ok(gates.includes(financialReportsOnly));
 });
 
-test('full wipe is Super Admin only and ignores the Manager Finance bypass', async () => {
+test('no route can wipe the data, and backups are Super Admin only', async () => {
   assert.equal((await run(superAdminOnly, 'Super Admin')).status, 200);
   assert.equal((await run(superAdminOnly, 'Manager Finance')).status, 403);
   assert.equal((await run(requireAnyRole('Super Admin'), 'Accounts Manager')).status, 403);
 
-  const layer = adminRouter.stack.find(entry => entry.route?.path === '/reset-all' && entry.route.methods.post);
-  const handles = layer.route.stack.map(entry => entry.handle);
-  assert.ok(handles.includes(superAdminOnly));
+  const routes = adminRouter.stack.filter(entry => entry.route);
+  assert.equal(routes.some(entry => /reset|wipe/.test(entry.route.path)), false);
+  const backups = routes.filter(entry => entry.route.path.startsWith('/backups'));
+  assert.equal(backups.length, 3);
+  for (const entry of backups) assert.ok(entry.route.stack.map(x => x.handle).includes(superAdminOnly));
 
   // The older helper still lets Manager Finance through operational routes.
   assert.equal((await run(requireRole('Super Admin'), 'Manager Finance')).status, 200);
   assert.equal((await run(requireRole('Accounts Manager'), 'Operations')).status, 403);
-});
-
-test('wipe needs both phrases and stays disarmed in production', () => {
-  const phrases = { confirm: RESET_PHRASE, finalConfirm: RESET_FINAL_PHRASE };
-  assert.equal(resetAllDecision({ role: 'Manager Finance', body: phrases, env: {} }).status, 403);
-  assert.equal(resetAllDecision({ role: 'Super Admin', body: { confirm: RESET_PHRASE }, env: {} }).status, 400);
-  assert.equal(resetAllDecision({
-    role: 'Super Admin',
-    body: phrases,
-    env: { NODE_ENV: 'production' },
-  }).status, 403);
-  assert.equal(resetAllDecision({
-    role: 'Super Admin',
-    body: phrases,
-    env: { RAILWAY_ENVIRONMENT: 'production' },
-  }).status, 403);
-  assert.equal(resetAllDecision({
-    role: 'Super Admin',
-    body: phrases,
-    env: { NODE_ENV: 'production', ALLOW_DATA_RESET: 'true' },
-  }).ok, true);
-  assert.equal(resetAllDecision({ role: 'Super Admin', body: phrases, env: { NODE_ENV: 'development' } }).ok, true);
 });
 
 test('production refuses missing, default, and short JWT secrets', () => {

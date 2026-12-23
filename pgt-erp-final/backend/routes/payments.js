@@ -3,6 +3,7 @@ import { Router } from 'express';
 import { prisma }  from '../server.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
 import { syncClientBalance, syncVendorBalance } from '../lib/syncBalances.js';
+import { parsePayment, recordPayment } from '../lib/recordPayment.js';
 import { writeAudit } from '../lib/audit.js';
 
 const router = Router();
@@ -35,52 +36,8 @@ router.get('/banks', async (req, res, next) => {
 // POST /v1/payments — record a new payment + ledger entry + sync stored balance
 router.post('/', requireRole('Accounts Manager'), async (req, res, next) => {
   try {
-    const b = req.body;
-    const amount = parseInt(b.amount);
-    if (!amount || amount <= 0) return res.status(400).json({ error: 'amount must be a positive number' });
-    if (!b.partyType || !['client', 'vendor'].includes(b.partyType)) {
-      return res.status(400).json({ error: 'partyType must be client or vendor' });
-    }
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(b.date || ''))) return res.status(400).json({ error: 'date is required' });
-    // Only the party named by partyType, so one payment can never count for both sides.
-    const clientId = b.partyType === 'client' && b.clientId ? parseInt(b.clientId) : null;
-    const vendorId = b.partyType === 'vendor' && b.vendorId ? parseInt(b.vendorId) : null;
-    if (b.partyType === 'client' && !clientId) return res.status(400).json({ error: 'clientId required' });
-    if (b.partyType === 'vendor' && !vendorId) return res.status(400).json({ error: 'vendorId required' });
-
-    const payment = await prisma.$transaction(async (tx) => {
-      const p = await tx.payment.create({
-        data: {
-          partyType:   b.partyType,
-          clientId,
-          vendorId,
-          date:        b.date,
-          amount,
-          bank:        b.bank   || '',
-          method:      b.method || 'Online Transfer',
-          ref:         b.ref    || null,
-          createdById: req.user?.id || null,
-        }
-      });
-
-      await tx.ledgerEntry.create({
-        data: {
-          partyType: b.partyType,
-          clientId,
-          vendorId,
-          entryDate: b.date || new Date().toISOString().slice(0, 10),
-          voucherNo: b.ref || `PAY-${p.id.slice(-6)}`,
-          description: `Payment ${b.method || 'Online Transfer'}${b.bank ? ' · ' + b.bank : ''}`,
-          debit: 0,
-          credit: amount,
-          runningBalance: 0,
-        }
-      });
-
-      if (clientId) await syncClientBalance(tx, clientId);
-      if (vendorId) await syncVendorBalance(tx, vendorId);
-      return p;
-    });
+    const data = parsePayment(req.body);
+    const payment = await prisma.$transaction(tx => recordPayment(tx, data, req.user?.id));
 
     await writeAudit(prisma, {
       table: 'payments', recordId: payment.id, action: 'create',

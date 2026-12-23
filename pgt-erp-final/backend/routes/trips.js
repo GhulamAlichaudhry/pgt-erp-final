@@ -5,6 +5,8 @@ import { authenticate, requireRole } from '../middleware/auth.js';
 import { computeTripProfit, BILLED_STATUSES } from '../lib/balances.js';
 import { findTripAnomalies } from '../lib/insights.js';
 import { syncClientBalance, syncVendorBalance } from '../lib/syncBalances.js';
+import { parsePayment, recordPayment } from '../lib/recordPayment.js';
+import { roleSatisfies } from '../lib/agent/permissions.js';
 import { writeAudit } from '../lib/audit.js';
 import { pageParams } from '../lib/page.js';
 import { computeGstInvoice } from '../lib/tax.js';
@@ -323,12 +325,26 @@ router.patch('/:id/status', requireRole('Operations'), async (req, res, next) =>
     if (!TRIP_STATUSES.includes(status)) return res.status(400).json({ error: 'Unknown trip status' });
     const before = await prisma.trip.findUnique({ where: { id } });
     if (!before) return res.status(404).json({ error: 'Trip not found' });
+    // Marking a trip Paid can record the money received in the same step: both are saved, or neither.
+    let payment = null;
+    if (req.body.payment) {
+      if (status !== 'Paid') return res.status(400).json({ error: 'A payment can be recorded only when the trip is marked Paid' });
+      if (!roleSatisfies(req.user?.role, 'accounts')) return res.status(403).json({ error: 'Only the Accounts Manager or a higher role can record payments' });
+      payment = parsePayment({ ...req.body.payment, partyType: 'client', clientId: before.clientId });
+    }
+    let saved = null;
     const trip = await prisma.$transaction(async (tx) => {
+      if (payment) {
+        // Only the first of two clicks finds the trip still unpaid.
+        const { count } = await tx.trip.updateMany({ where: { id, status: { not: 'Paid' } }, data: { status } });
+        if (!count) throw badRequest('This trip is already marked Paid. The payment was not recorded again.', 409);
+      }
       const updated = await tx.trip.update({ where:{id}, data:{status}, include:INCLUDE });
       await syncFleet(tx, updated.vehicleId);
       if (BILLED_STATUSES.includes(status) || BILLED_STATUSES.includes(before.status)) {
         await syncPartiesForTrip(tx, updated);
       }
+      if (payment) saved = await recordPayment(tx, payment, req.user?.id);
       return updated;
     });
     await writeAudit(prisma, {
@@ -336,7 +352,8 @@ router.patch('/:id/status', requireRole('Operations'), async (req, res, next) =>
       oldValues: { status: before?.status }, newValues: { status },
       userId: req.user?.id,
     });
-    return res.json({ data: flattenTrip(trip) });
+    if (saved) await writeAudit(prisma, { table: 'payments', recordId: saved.id, action: 'create', newValues: saved, userId: req.user?.id });
+    return res.json({ data: flattenTrip(trip), payment: saved });
   } catch (e) { next(e); }
 });
 

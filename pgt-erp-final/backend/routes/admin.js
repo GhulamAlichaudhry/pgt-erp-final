@@ -1,8 +1,9 @@
-// routes/admin.js — Danger zone + maintenance (Super Admin only)
+// routes/admin.js — Backups + maintenance (Super Admin only)
 import { Router } from 'express';
 import { prisma }  from '../server.js';
 import { authenticate, requireRole, superAdminOnly } from '../middleware/auth.js';
-import { resetAllDecision } from '../lib/resetPolicy.js';
+import { backupFilename, backupRecipients, createBackup } from '../lib/backup.js';
+import { smtpConfig } from '../lib/agent/mail.js';
 import { computeTripProfit } from '../lib/balances.js';
 import { syncClientBalance, syncVendorBalance } from '../lib/syncBalances.js';
 import { writeAudit } from '../lib/audit.js';
@@ -10,7 +11,6 @@ import { writeAudit } from '../lib/audit.js';
 const router = Router();
 router.use(authenticate);
 
-// POST /v1/admin/reset-all  (Super Admin only — deletes all operational data)
 router.get('/audit', requireRole('Accounts Manager'), async (req, res, next) => {
   try {
     const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 40));
@@ -35,33 +35,33 @@ router.get('/audit', requireRole('Accounts Manager'), async (req, res, next) => 
   } catch (e) { next(e); }
 });
 
-router.post('/reset-all', superAdminOnly, async (req, res, next) => {
+const BACKUP_FIELDS = { id: true, day: true, kind: true, size: true, counts: true, createdAt: true };
+const backupRow = r => ({ ...r, counts: JSON.parse(r.counts), filename: backupFilename(r) });
+
+router.get('/backups', superAdminOnly, async (req, res, next) => {
   try {
-    const decision = resetAllDecision({ role: req.user?.role, body: req.body });
-    if (!decision.ok) return res.status(decision.status).json({ error: decision.error });
-    await prisma.$transaction(async (tx) => {
-      await tx.tripDocument.deleteMany({});
-      await tx.taxInvoice.deleteMany({});
-      await tx.reminderLog.deleteMany({});
-      await tx.ledgerEntry.deleteMany({});
-      await tx.payment.deleteMany({});
-      await tx.deletedTrip.deleteMany({});
-      await tx.trip.deleteMany({});
-      await tx.expense.deleteMany({});
-      await tx.payrollLine.deleteMany({});
-      await tx.payrollRun.deleteMany({});
-      await tx.staffAdvance.deleteMany({});
-      await tx.staff.deleteMany({});
-      await tx.fleet.deleteMany({});
-      await tx.client.deleteMany({});
-      await tx.vendor.deleteMany({});
-      await tx.customOption.deleteMany({});
-    });
-    await writeAudit(prisma, {
-      table: 'system', recordId: 'reset-all', action: 'reset',
-      newValues: { at: new Date().toISOString() }, userId: req.user?.id,
-    });
-    return res.json({ message: 'Full reset complete. All operational data deleted.' });
+    const rows = await prisma.backup.findMany({ select: BACKUP_FIELDS, orderBy: { createdAt: 'desc' } });
+    return res.json({ data: rows.map(backupRow), emailing: smtpConfig().configured && backupRecipients().length > 0 });
+  } catch (e) { next(e); }
+});
+
+router.post('/backups', superAdminOnly, async (req, res, next) => {
+  try {
+    const made = await createBackup(prisma, { kind: 'manual' });
+    await writeAudit(prisma, { table: 'backups', recordId: made.id, action: 'create', newValues: { size: made.size }, userId: req.user?.id });
+    return res.status(201).json({ data: { id: made.id, filename: backupFilename(made), size: made.size } });
+  } catch (e) { next(e); }
+});
+
+router.get('/backups/:id/download', superAdminOnly, async (req, res, next) => {
+  try {
+    const row = await prisma.backup.findUnique({ where: { id: parseInt(req.params.id) || 0 } });
+    if (!row) return res.status(404).json({ error: 'Backup not found' });
+    await writeAudit(prisma, { table: 'backups', recordId: row.id, action: 'download', userId: req.user?.id });
+    res.setHeader('Content-Type', 'application/gzip');
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Content-Disposition', `attachment; filename="${backupFilename(row)}"`);
+    return res.send(Buffer.from(row.data));
   } catch (e) { next(e); }
 });
 

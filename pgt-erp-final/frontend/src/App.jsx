@@ -1,4 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from "react";
+import PaidDialog from './pages/PaidDialog.jsx';
+import BackupPanel from './pages/BackupPanel.jsx';
 import * as API from "./api.js";
 import { downloadFullExcel, downloadTripsExcel, downloadClientsExcel, downloadVendorsExcel } from './excel.js';
 import {
@@ -1154,14 +1156,7 @@ const PaymentModal = ({party,type,onClose,onSave,initPayment=null,customBanks:pr
                 style={{flex:1}} value={f.bank} onChange={e=>sf(p=>({...p,bank:e.target.value}))}/>
               {f.bank&&f.bank.trim()&&!allBanks.includes(f.bank.trim())&&(
                 <button type="button" title="Save this bank to your list"
-                  onClick={async()=>{
-                    try{
-                      await API.createOption({category:'bank',value:f.bank.trim()});
-                      setCustomBanks(p=>[...p,f.bank.trim()]);
-                      toast('Bank saved to list: '+f.bank.trim());
-                    }catch(e){toast('Saved locally');}
-                    saveBankLocal(f.bank.trim());
-                  }}
+                  onClick={()=>saveBankLocal(f.bank.trim())}
                   style={{padding:"0 9px",background:"var(--am)",color:"#fff",border:"none",borderRadius:7,cursor:"pointer",fontSize:11,fontWeight:700,flexShrink:0,whiteSpace:"nowrap"}}>
                   + Save
                 </button>
@@ -1618,7 +1613,8 @@ const Dashboard = ({trips: recentTrips,clients,vendors,fleet,expenses=[],payroll
 };
 
 
-const TripsPage = ({trips,setTrips,clients,setClients,vendors,setVendors,fleet,staff=[],toast,customVtypes,setCVT,customProducts,setCPR,customDests,setCDST,addOnly=false}) => {
+const TripsPage = ({trips,setTrips,clients,setClients,vendors,setVendors,fleet,staff=[],toast,customVtypes,setCVT,customProducts,setCPR,customDests,setCDST,addOnly=false,canRecordPayments=false,customBanks=[]}) => {
+  const [paying,setPaying]=useState(null);
   const [q,sq]=useState(""); const [fCl,sCl]=useState(""); const [fSt,sSt]=useState(""); const [fMo,sFMo]=useState(""); const [fYr,sFYr]=useState(""); const [fFrom,sFFrom]=useState(""); const [fTo,sFTo]=useState("");
   const [fProv,sFProv]=useState("");
   const [modal,sm]=useState(null); const [edit,se]=useState(null); const [del,sd]=useState(null);
@@ -1788,6 +1784,7 @@ const TripsPage = ({trips,setTrips,clients,setClients,vendors,setVendors,fleet,s
                   <td>
                     <select value={t.status} onChange={async e=>{
                       const newStatus=e.target.value;
+                      if(newStatus==="Paid"&&canRecordPayments){setPaying(t);return;}
                       const wasActive=BILLED_STATUSES.includes(t.status);
                       const nowActive=BILLED_STATUSES.includes(newStatus);
                       try{
@@ -1796,7 +1793,9 @@ const TripsPage = ({trips,setTrips,clients,setClients,vendors,setVendors,fleet,s
                         setTrips(prev => prev.map(x=>x.id===t.id?{...x,status:newStatus}:x));
                         await refreshParties();
                         // Show informative toast
-                        if(!wasActive&&nowActive){
+                        if(newStatus==="Paid"){
+                          toast(`${t.vehicle} marked Paid. Ask Accounts to record the money received.`);
+                        } else if(!wasActive&&nowActive){
                           toast(`✅ ${t.vehicle}: Rs ${(t.cFreight||0).toLocaleString()} added to ${t.client.split(',')[0]} receivable · Rs ${(t.vFreight||0).toLocaleString()} added to ${(t.broker||'').split(' ').slice(0,2).join(' ')} payable`);
                         } else if(wasActive&&!nowActive){
                           toast(`↩ ${t.vehicle}: Status reversed — balances adjusted`);
@@ -1824,6 +1823,9 @@ const TripsPage = ({trips,setTrips,clients,setClients,vendors,setVendors,fleet,s
         </div>}
       </div>
       {modal==="form"&&<TripModal init={edit} clients={clients} vendors={vendors} fleet={fleet} staff={staff} trips={trips} customVtypes={customVtypes} setCVT={setCVT} customProducts={customProducts} setCPR={setCPR} customDests={customDests} setCDST={setCDST} onClose={()=>{sm(null);se(null);}} onSave={async t=>{
+        // Paid is set in the next step, together with the money received.
+        const askPayment=canRecordPayments&&t.status==="Paid"&&edit?.status!=="Paid";
+        if(askPayment) t={...t,status:edit?.status||"Invoiced"};
         const saveOnce=async(payload)=>{
           if(edit) return API.updateTrip(payload.id,payload);
           return API.createTrip(payload);
@@ -1853,10 +1855,18 @@ const TripsPage = ({trips,setTrips,clients,setClients,vendors,setVendors,fleet,s
           if(r.warnings?.length) toast("⚠ "+r.warnings[0]);
           setReloadKey(k => k + 1);
           await refreshParties();
+          if(askPayment){setPaying(r.data||t);return;}
           if(BILLED_STATUSES.includes(t.status)){
             toast(`💰 Auto-posted: ${t.vehicle} → ${t.client.split(',')[0]} +${pkr(t.cFreight)} receivable, ${(t.broker||'').split(' ')[0]} +${pkr(t.vFreight)} payable`);
           }
         }catch(e){toast("Error: "+e.message);}
+      }}/>}
+      {paying&&<PaidDialog trip={paying} client={clients.find(c=>c.name===paying.client)} banks={[...new Set([...DEFAULT_BANKS,...customBanks])]} onClose={()=>setPaying(null)} onDone={async amount=>{
+        const paid=x=>x.id===paying.id?{...x,status:"Paid"}:x;
+        setRemoteTrips(prev=>prev?prev.map(paid):prev);
+        setTrips(prev=>prev.map(paid));
+        await refreshParties();
+        toast(amount?`✅ ${pkr(amount)} received from ${paying.client}. ${paying.vehicle} is marked Paid.`:`${paying.vehicle} marked Paid`);
       }}/>}
       {del&&<ConfirmDel msg="Move this trip to Recycle Bin? You can restore it later." onYes={async()=>{try{await API.deleteTrip(del);setTrips(p=>p.filter(x=>x.id!==del));setRemoteTrips(p=>p?p.filter(x=>x.id!==del):p);setReloadKey(k=>k+1);await refreshParties();sd(null);toast("Trip moved to Recycle Bin ♻");sBin(prev=>[...prev,{id:Date.now()}]);loadBin();}catch(e){toast("Error: "+e.message);}}} onNo={()=>sd(null)}/>}
       {showBin&&(
@@ -4478,17 +4488,12 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,pa
   );
 };
 
-const SettingsPage = ({company,setCompany,users,setUsers,currentUser,onFullReset,toast,trips=[],clients=[],vendors=[],fleet=[],staff=[],expenses=[],payroll=[]}) => {
+const SettingsPage = ({company,setCompany,users,setUsers,currentUser,toast,trips=[],clients=[],vendors=[],fleet=[],staff=[],expenses=[],payroll=[]}) => {
   const [tab,st]=useState("company");
   const [f,sf]=useState(company);
   const [showForm,sF]=useState(false);
   const [editU,sEU]=useState(null);
   const [del,sd]=useState(null);
-  const [showReset,setShowReset]=useState(false);
-  const [resetStep,setResetStep]=useState(0);
-  const [resetCode,setResetCode]=useState("");
-  const [resetConfirm,setResetConfirm]=useState("");
-  const RESET_PHRASE="RESET PGT ERP";
   const ROLES=["Super Admin","Manager Finance","Accounts Manager","Operations","Data Entry","Report Viewer"];
   const BRANCHES=["SWL","KHI","LHR"];
   const isAdmin=currentUser?.role==="Super Admin";
@@ -4562,7 +4567,7 @@ const SettingsPage = ({company,setCompany,users,setUsers,currentUser,onFullReset
         {["Super Admin","Manager Finance","Accounts Manager"].includes(currentUser?.role)&&<button className={"tab"+(tab==="audit"?" on":"")} onClick={()=>st("audit")}>Audit</button>}
         {currentUser?.role==="Super Admin"&&<button className={"tab"+(tab==="agent"?" on":"")} onClick={()=>st("agent")}>Ask PGT</button>}
         {currentUser?.role==="Super Admin"&&<button className={"tab"+(tab==="backup"?" on":"")} onClick={()=>st("backup")}>💾 Backup</button>}
-        {currentUser?.role==="Super Admin"&&<button className={"tab"+(tab==="danger"?" on":"")} onClick={()=>st("danger")} style={{marginLeft:"auto",color:"#DC2626",borderColor:"#FECACA"}}>🔴 Danger Zone</button>}
+        {currentUser?.role==="Super Admin"&&<button className={"tab"+(tab==="maintenance"?" on":"")} onClick={()=>st("maintenance")}>Maintenance</button>}
       </div>
 
       {tab==="audit"&&<AuditPanel toast={toast}/>}
@@ -4708,46 +4713,18 @@ const SettingsPage = ({company,setCompany,users,setUsers,currentUser,onFullReset
       {/* ── BACKUP TAB ── */}
       {tab==="backup"&&currentUser?.role==="Super Admin"&&(
         <div>
+          <BackupPanel toast={toast}/>
           <div className="card" style={{maxWidth:680}}>
             <div className="ch" style={{background:HERO}}>
-              <div><div className="ct sf" style={{color:"#fff",fontSize:13}}>💾 Data Backup</div><div style={{fontSize:11,color:"#fff8"}}>Download a complete backup of all your ERP data</div></div>
+              <div><div className="ct sf" style={{color:"#fff",fontSize:13}}>Excel copy</div><div style={{fontSize:11,color:"#fff8"}}>Open your records in Excel</div></div>
             </div>
             <div className="cp">
-              {/* JSON Backup */}
-              <div style={{background:"#F0FDF4",border:"1.5px solid #BBF7D0",borderRadius:12,padding:"18px 20px",marginBottom:14}}>
-                <div style={{display:"flex",alignItems:"center",gap:12,marginBottom:10}}>
-                  <div style={{width:38,height:38,background:"#166534",borderRadius:9,display:"flex",alignItems:"center",justifyContent:"center",fontSize:18,flexShrink:0}}>📦</div>
-                  <div>
-                    <div style={{fontWeight:800,fontSize:14,color:"#166534"}}>Full JSON Backup</div>
-                    <div style={{fontSize:11,color:"#166534",marginTop:2}}>All trips, clients, vendors, fleet, staff, expenses, payroll — machine-readable format</div>
-                  </div>
-                  <button className="btn b-p" style={{marginLeft:"auto",background:"#166534",borderColor:"#166534"}} onClick={()=>{
-                    const data = {
-                      exportedAt: new Date().toISOString(),
-                      version: "PGT ERP v13",
-                      trips, clients, vendors, fleet, staff, expenses, payroll
-                    };
-                    const blob = new Blob([JSON.stringify(data,null,2)], {type:"application/json"});
-                    const url  = URL.createObjectURL(blob);
-                    const a    = document.createElement("a");
-                    a.href = url;
-                    a.download = "PGT_ERP_Backup_"+new Date().toISOString().slice(0,10)+".json";
-                    a.click();
-                    URL.revokeObjectURL(url);
-                    toast("✅ JSON backup downloaded!");
-                  }}>⬇ Download JSON</button>
-                </div>
-                <div style={{fontSize:11,color:"#166534",background:"#DCFCE7",borderRadius:7,padding:"7px 11px"}}>
-                  💡 JSON backup can be used to restore data or migrate to a new server. Keep it safe.
-                </div>
-              </div>
-
               {/* Excel Backup */}
               <div style={{background:"#EFF6FF",border:"1.5px solid #BFDBFE",borderRadius:12,padding:"18px 20px",marginBottom:14}}>
                 <div style={{display:"flex",alignItems:"center",gap:12,marginBottom:10}}>
                   <div style={{width:38,height:38,background:"#1D4ED8",borderRadius:9,display:"flex",alignItems:"center",justifyContent:"center",fontSize:18,flexShrink:0}}>📊</div>
                   <div>
-                    <div style={{fontWeight:800,fontSize:14,color:"#1D4ED8"}}>Full Excel Backup</div>
+                    <div style={{fontWeight:800,fontSize:14,color:"#1D4ED8"}}>Full Excel file</div>
                     <div style={{fontSize:11,color:"#1D4ED8",marginTop:2}}>All sheets: Trips, Clients, Vendors, Fleet, Staff, Expenses, Payroll</div>
                   </div>
                   <button className="btn b-p" style={{marginLeft:"auto"}} onClick={()=>{
@@ -4760,33 +4737,13 @@ const SettingsPage = ({company,setCompany,users,setUsers,currentUser,onFullReset
                 </div>
               </div>
 
-              {/* Backup Info */}
-              <div style={{background:"var(--bg)",border:"1px solid var(--bd)",borderRadius:9,padding:"13px 16px"}}>
-                <div style={{fontWeight:700,fontSize:12,color:"var(--nv)",marginBottom:8}}>📋 What is included in JSON backup:</div>
-                <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:6}}>
-                  {[
-                    ["📦 Trips",fTrips.length+" records"],
-                    ["👥 Clients",clients.length+" records"],
-                    ["🏠 Vendors",vendors.length+" records"],
-                    ["🚛 Fleet",fleet.length+" vehicles"],
-                    ["👤 Staff",staff.length+" employees"],
-                    ["💳 Expenses",expenses.length+" entries"],
-                    ["💰 Payroll History",payroll.length+" runs"],
-                  ].map(([l,v],i)=>(
-                    <div key={i} style={{display:"flex",justifyContent:"space-between",padding:"5px 9px",background:"var(--wh)",borderRadius:6,border:"1px solid var(--bd)"}}>
-                      <span style={{fontSize:11,color:"var(--nv)"}}>{l}</span>
-                      <span style={{fontSize:11,fontWeight:700,color:"var(--am)"}}>{v}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
             </div>
           </div>
         </div>
       )}
 
-      {/* ── DANGER ZONE TAB ── */}
-      {tab==="danger"&&currentUser?.role==="Super Admin"&&(
+      {/* ── MAINTENANCE TAB ── */}
+      {tab==="maintenance"&&currentUser?.role==="Super Admin"&&(
         <div>
           <div style={{background:"#EFF6FF",border:"1.5px solid #BFDBFE",borderRadius:14,padding:"18px 20px",marginBottom:16,maxWidth:680}}>
             <div style={{fontWeight:800,fontSize:14,color:"#1D4ED8",marginBottom:6}}>🔧 Maintenance — Recompute Trip Profits</div>
@@ -4799,79 +4756,6 @@ const SettingsPage = ({company,setCompany,users,setUsers,currentUser,onFullReset
                 toast(r.message||"Profits recomputed");
               }catch(e){toast("Error: "+e.message);}
             }}>↻ Recompute All Profits & Balances</button>
-          </div>
-          <div style={{background:"#FEF2F2",border:"2px solid #DC2626",borderRadius:14,overflow:"hidden",maxWidth:680}}>
-            <div style={{background:"linear-gradient(135deg,#7F1D1D,#991B1B)",padding:"18px 22px",display:"flex",alignItems:"center",gap:13}}>
-              <div style={{fontSize:28}}>🔴</div>
-              <div>
-                <div style={{fontSize:16,fontWeight:800,color:"#fff",letterSpacing:".3px"}}>DANGER ZONE — Full Application Reset</div>
-                <div style={{fontSize:11,color:"#fca5a5",marginTop:3}}>This action is permanent and cannot be undone. All data will be erased.</div>
-              </div>
-            </div>
-            <div style={{padding:"20px 22px"}}>
-              {/* Warning list */}
-              <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8,marginBottom:18}}>
-                {["All trips / log book","All client records & balances","All vendor records & balances","All fleet vehicles","All staff & payroll history","All expenses & cash register","All ledger entries","Builty photos and invoice drafts"].map((item,i)=>(
-                  <div key={i} style={{display:"flex",alignItems:"center",gap:7,padding:"6px 10px",background:"#FEF2F2",borderRadius:7,border:"1px solid #FECACA"}}>
-                    <span style={{color:"#DC2626",fontWeight:900,fontSize:13}}>✕</span>
-                    <span style={{fontSize:12,color:"#7F1D1D",fontWeight:600}}>{item}</span>
-                  </div>
-                ))}
-              </div>
-              <div style={{background:"#FFFBEB",border:"1px solid #FDE68A",borderRadius:8,padding:"11px 14px",marginBottom:18,fontSize:12,color:"#92400E"}}>
-                ⚠ <strong>Only Super Admin can perform this action.</strong> This deletes operational data. Company profile, user accounts, and the audit trail are kept. Ensure you have a backup before proceeding. On the live server this button does nothing unless <strong>ALLOW_DATA_RESET</strong> is set, and that variable should stay unset.
-              </div>
-              {!showReset?(
-                <button style={{background:"#DC2626",color:"#fff",border:"none",borderRadius:9,padding:"11px 22px",fontWeight:800,fontSize:13,cursor:"pointer",width:"100%",letterSpacing:".3px"}}
-                  onClick={()=>{setShowReset(true);setResetStep(1);}}>
-                  ⚠ I Understand — Show Reset Options
-                </button>
-              ):(
-                <div style={{background:"#fff",border:"1.5px solid #FECACA",borderRadius:10,padding:"18px"}}>
-                  {resetStep===1&&(
-                    <div>
-                      <div style={{fontWeight:800,color:"#991B1B",marginBottom:10,fontSize:14}}>Step 1 of 2 — Enter the security phrase exactly:</div>
-                      <div style={{background:"#0F1C34",color:"#F59E0B",fontFamily:"monospace",padding:"10px 14px",borderRadius:7,fontSize:16,fontWeight:800,letterSpacing:"3px",marginBottom:12,textAlign:"center"}}>{RESET_PHRASE}</div>
-                      <input style={{width:"100%",padding:"10px 12px",border:"2px solid #FECACA",borderRadius:8,fontSize:14,marginBottom:12,boxSizing:"border-box",fontFamily:"monospace",letterSpacing:"2px",textTransform:"uppercase"}}
-                        placeholder="Type the phrase above exactly…"
-                        value={resetCode} onChange={e=>setResetCode(e.target.value.toUpperCase())}/>
-                      <div style={{display:"flex",gap:9}}>
-                        <button style={{flex:1,padding:"9px",border:"1.5px solid var(--bd)",borderRadius:8,cursor:"pointer",background:"#fff",fontWeight:700}}
-                          onClick={()=>{setShowReset(false);setResetStep(0);setResetCode("");setResetConfirm("");}}>Cancel</button>
-                        <button style={{flex:2,padding:"9px",background:resetCode===RESET_PHRASE?"#DC2626":"#94A3B8",color:"#fff",border:"none",borderRadius:8,cursor:resetCode===RESET_PHRASE?"pointer":"not-allowed",fontWeight:800}}
-                          disabled={resetCode!==RESET_PHRASE}
-                          onClick={()=>setResetStep(2)}>Continue to Step 2 →</button>
-                      </div>
-                    </div>
-                  )}
-                  {resetStep===2&&(
-                    <div>
-                      <div style={{fontWeight:800,color:"#991B1B",marginBottom:10,fontSize:14}}>Step 2 of 2 — Final Confirmation</div>
-                      <div style={{background:"#FEF2F2",border:"1px solid #FECACA",borderRadius:8,padding:"12px",marginBottom:14,fontSize:13,color:"#7F1D1D",fontWeight:700,textAlign:"center"}}>
-                        ⚠ You are about to permanently delete ALL operational data.<br/>Type <strong>YES DELETE ALL DATA</strong> to confirm.
-                      </div>
-                      <input style={{width:"100%",padding:"10px 12px",border:"2px solid #DC2626",borderRadius:8,fontSize:14,marginBottom:12,boxSizing:"border-box",fontFamily:"monospace",letterSpacing:"2px",textTransform:"uppercase"}}
-                        placeholder="Type: YES DELETE ALL DATA"
-                        value={resetConfirm} onChange={e=>setResetConfirm(e.target.value.toUpperCase())}/>
-                      <div style={{display:"flex",gap:9}}>
-                        <button style={{flex:1,padding:"9px",border:"1.5px solid var(--bd)",borderRadius:8,cursor:"pointer",background:"#fff",fontWeight:700}}
-                          onClick={()=>{setShowReset(false);setResetStep(0);setResetCode("");setResetConfirm("");}}>Cancel</button>
-                        <button style={{flex:2,padding:"11px",background:resetConfirm==="YES DELETE ALL DATA"?"#7F1D1D":"#94A3B8",color:"#fff",border:"none",borderRadius:8,cursor:resetConfirm==="YES DELETE ALL DATA"?"pointer":"not-allowed",fontWeight:900,fontSize:14}}
-                          disabled={resetConfirm!=="YES DELETE ALL DATA"}
-                          onClick={async ()=>{
-                            if(resetConfirm!=="YES DELETE ALL DATA") return;
-                            try {
-                              await onFullReset();
-                              setShowReset(false);setResetStep(0);setResetCode("");setResetConfirm("");
-                              toast("Full reset complete. Audit history was kept.");
-                            } catch(e) { toast("Reset did not run: "+e.message); }
-                          }}>🔴 PERMANENTLY DELETE ALL DATA</button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
           </div>
         </div>
       )}
@@ -5063,12 +4947,6 @@ export default function App() {
     sp(defaultPage(userData.role));
   }, []);
 
-  // Full application reset — wipes all operational data
-  const handleFullReset = useCallback(async () => {
-    await API.resetAllData();
-    st([]); sc([]); sv([]); sf([]); ss([]); sExp([]); sPay([]);
-  }, []);
-
   const landedFor = useRef(null);
   useEffect(() => {
     if (!user) return;
@@ -5178,7 +5056,7 @@ export default function App() {
               </div>
             ) : (<>
             {page==="dashboard"&&<Dashboard trips={trips} clients={clients} vendors={vendors} fleet={fleet} expenses={expenses} payroll={payroll} go={sp} userRole={user.role}/>}
-            {page==="trips"&&<TripsPage trips={trips} setTrips={st} clients={clients} setClients={sc} vendors={vendors} setVendors={sv} fleet={fleet} staff={staff} toast={toast} customVtypes={customVtypes} setCVT={sCVT} customProducts={customProducts} setCPR={sCPR} customDests={customDests} setCDST={sCDST} addOnly={isAddOnly(user.role)}/>}
+            {page==="trips"&&<TripsPage canRecordPayments={["Super Admin","Manager Finance","Accounts Manager"].includes(user.role)} customBanks={customBanks} trips={trips} setTrips={st} clients={clients} setClients={sc} vendors={vendors} setVendors={sv} fleet={fleet} staff={staff} toast={toast} customVtypes={customVtypes} setCVT={sCVT} customProducts={customProducts} setCPR={sCPR} customDests={customDests} setCDST={sCDST} addOnly={isAddOnly(user.role)}/>}
             {page==="field"&&<FieldPage toast={toast}/>}
             {page==="fleet"&&<FleetPage fleet={fleet} setFleet={sf} trips={trips} toast={toast} addOnly={isAddOnly(user.role)}/>}
             {page==="clients"&&<ClientsPage clients={clients} setClients={sc} trips={trips} toast={toast} addOnly={isPageAddOnly(user.role,"clients")} customBanks={customBanks} setCustomBanks={setCustomBanks}/>}
@@ -5187,7 +5065,7 @@ export default function App() {
             {page==="staff"&&<StaffPage staff={staff} setStaff={ss} payroll={payroll} setPayroll={sPay} toast={toast} addOnly={isAddOnly(user.role)} userRole={user.role}/>}
             {page==="reports"&&<ReportsPage trips={trips} clients={clients} vendors={vendors} fleet={fleet} staff={staff} expenses={expenses} payroll={payroll} toast={toast} userRole={user.role}/>}
             {page==="fbr"&&<FbrDesk toast={toast} section="queue"/>}
-            {page==="settings"&&<SettingsPage company={company} setCompany={sco} users={sysUsers} setUsers={setSysUsers} currentUser={user} onFullReset={handleFullReset} toast={toast} trips={trips} clients={clients} vendors={vendors} fleet={fleet} staff={staff} expenses={expenses} payroll={payroll}/>}
+            {page==="settings"&&<SettingsPage company={company} setCompany={sco} users={sysUsers} setUsers={setSysUsers} currentUser={user} toast={toast} trips={trips} clients={clients} vendors={vendors} fleet={fleet} staff={staff} expenses={expenses} payroll={payroll}/>}
             </>)}
           </div>
         </div>

@@ -93,20 +93,8 @@ if (!url || !safeThrowaway) {
     const unchanged = await prisma.taxInvoice.count({ where: { localNumber: { in: kept } } });
     assert.equal(unchanged, 2);
 
-    const wipe = (token, body) => fetch(`http://127.0.0.1:${port}/v1/admin/reset-all`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-        Origin: 'http://127.0.0.1:5173',
-      },
-      body: JSON.stringify(body),
-    });
-    const phrases = { confirm: 'RESET PGT ERP', finalConfirm: 'YES DELETE ALL DATA' };
-    assert.equal((await wipe(finance.token, phrases)).status, 403);
-    assert.equal((await wipe(admin.token, { confirm: 'RESET PGT ERP' })).status, 400);
-    const armed = await wipe(admin.token, phrases);
-    assert.equal(armed.status, 200);
+    const wipe = await fetch(`http://127.0.0.1:${port}/v1/admin/reset-all`, { method: 'POST', headers: { Authorization: `Bearer ${admin.token}` } });
+    assert.equal(wipe.status, 404);
 
     const usersLeft = await prisma.user.count();
     assert.ok(usersLeft >= 4);
