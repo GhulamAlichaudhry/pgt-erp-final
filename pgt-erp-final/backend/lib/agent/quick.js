@@ -1,6 +1,6 @@
 import { companyProfit, DIRECTOR_PAY, OFFICE_EXPENSES } from '../../../frontend/src/lib/companyProfit.js';
 import { EN, UR } from '../../../frontend/src/lib/askLabels.js';
-import { missingPayrollMonths, monthsText, salaryDate } from '../../../frontend/src/lib/payrollMonth.js';
+import { payrollGaps, payrollNote, salaryDate } from '../../../frontend/src/lib/payrollMonth.js';
 import { previousWindow } from './dates.js';
 import { loadBilledTrips, loadClients, loadFleet, loadPayments, loadStaff, loadTrips, loadVendors } from './data.js';
 import { roleSatisfies } from './permissions.js';
@@ -29,7 +29,7 @@ const inRange = (from, to) => ({ gte: from, lte: to });
 const sum = (rows, pick) => rows.reduce((s, r) => s + (Number(pick(r)) || 0), 0);
 
 async function loadPeriod(db, { from, to }) {
-  const [trips, expenses, payments, runs] = await Promise.all([
+  const [trips, expenses, payments, runs, salaryEntries] = await Promise.all([
     loadTrips(db, { from, to, take: 20000 }),
     db.expense.findMany({ where: { date: inRange(from, to) }, select: { id: true, date: true, amt: true, type: true, cat: true, desc: true }, orderBy: [{ date: 'desc' }, { id: 'desc' }] }),
     db.payment.findMany({
@@ -38,6 +38,7 @@ async function loadPeriod(db, { from, to }) {
       orderBy: [{ date: 'desc' }, { createdAt: 'desc' }],
     }),
     db.payrollRun.findMany({ select: { month: true, date: true, gross: true, net: true } }),
+    db.expense.findMany({ where: { cat: 'Salaries' }, select: { date: true, cat: true, desc: true, amt: true, type: true } }),
   ]);
   // A salary belongs to the month the staff worked, not to the day it was paid.
   const payroll = runs.filter(r => { const d = salaryDate(r); return d >= from && d <= to; });
@@ -50,7 +51,7 @@ async function loadPeriod(db, { from, to }) {
     trips: trips.trips, truncated: trips.truncated, done, expenses, out, otherIn, received, vendorPaid,
     receivedTotal: sum(received, p => p.amount), vendorTotal: sum(vendorPaid, p => p.amount),
     outTotal: sum(out, e => e.amt), otherInTotal: sum(otherIn, e => e.amt),
-    company: companyProfit({ tripProfit: done.netProfit, payroll, expenses }), runs,
+    company: companyProfit({ tripProfit: done.netProfit, payroll, expenses }), runs, salaryEntries,
   };
 }
 
@@ -159,8 +160,8 @@ export async function quickReport(prisma, { topic, from, to, heads, office, role
     const c = now.company;
     base.cards = [T.company(), T.tripProfit(), money('salaries', c.salaries), money('directors', c.directors), money('office', c.office), T.expected()];
     base.tables = [{ id: 'profitSteps', columns: ['line', 'amount'], total: 0, rows: [[{ key: 'tripProfit' }, c.tripProfit], [{ key: 'salaries' }, -c.salaries], [{ key: 'directors' }, -c.directors], [{ key: 'office' }, -c.office], [{ key: 'companyProfit' }, c.net]] }];
-    const missing = missingPayrollMonths({ payroll: now.runs, expenses: now.expenses, trips: now.trips, from, to, today });
-    if (missing.length) { base.warning = 'missingPayroll'; base.missingPayroll = missing; }
+    const missing = payrollGaps({ payroll: now.runs, expenses: now.salaryEntries, trips: now.trips, from, to, today }).filter(g => !g.maybe);
+    if (missing.length) { base.warning = 'missingPayroll'; base.missingPayroll = missing.map(g => ({ ym: g.ym, typed: g.typed.map(e => ({ amt: e.amt })) })); }
     else if (!c.runs && !c.manualSalaries) base.warning = 'noPayroll';
   }
   return base;
@@ -230,8 +231,8 @@ export function sentence(report, { lang, preset }) {
   const amount = c => (c.kind === 'money' ? (ur ? `${pkr(c.value).replace('Rs ', '')} روپے` : pkr(c.value)) : String(c.value));
   const lead = report.asOf ? (ur ? `${report.party ? `${report.party}، ` : ''}آج تک` : `${report.party ? `${report.party}, ` : ''}as of today`) : periodLabel({ preset, from: report.from, to: report.to }, lang);
   const parts = report.cards.slice(0, report.topic === 'overview' ? 8 : 4).map(c => `${label[c.id] || c.id} ${amount(c)}`);
-  const months = report.warning === 'missingPayroll' ? monthsText(report.missingPayroll, lang) : '';
-  const note = months ? (ur ? ` ${months} کا پے رول نہیں چلا، اس لیے وہ تنخواہیں منافع سے نہیں کٹیں۔` : ` Payroll was not run for ${months}, so those salaries are not subtracted.`)
+  const missing = report.warning === 'missingPayroll' ? payrollNote(report.missingPayroll, lang) : '';
+  const note = missing ? ` ${missing}`
     : report.warning === 'noPayroll' ? (ur ? ' اس مدت میں کوئی پے رول درج نہیں، اس لیے تنخواہ نہیں کٹی۔' : ' No payroll is recorded in this period, so no salaries are subtracted.') : '';
   return `${lead}: ${parts.join(ur ? '، ' : ', ')}${ur ? '۔' : '.'}${note}`;
 }

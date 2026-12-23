@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import * as API from '../api.js';
 import NavIcon from '../lib/NavIcon.jsx';
 import { EN, UR, UI } from '../lib/askLabels.js';
-import { monthsText } from '../lib/payrollMonth.js';
+import { payrollNote } from '../lib/payrollMonth.js';
 
 const CSS = `
 .aq-fab{position:fixed;right:18px;bottom:18px;z-index:180;display:flex;align-items:center;gap:9px;height:52px;padding:0 20px 0 16px;border:none;border-radius:99px;background:#FFB020;color:#1B1300;font:700 14.5px 'DM Sans',sans-serif;cursor:pointer;box-shadow:0 10px 28px -6px #0D1A3380}
@@ -143,7 +143,7 @@ function Report({ report, ui, labels }) {
         })}
       </div>
       {report.warning === 'noPayroll' && <div className="aq-note">{ui.noPayroll}</div>}
-      {report.warning === 'missingPayroll' && <div className="aq-note">{ui.missingPayroll(monthsText(report.missingPayroll, ui.lang))}</div>}
+      {report.warning === 'missingPayroll' && <div className="aq-note">{payrollNote(report.missingPayroll, ui.lang)}</div>}
       {report.truncated && <div className="aq-note">{ui.capped}</div>}
       {report.topic !== 'cash' && !report.tables.some(t => t.rows.length) && <div className="aq-note">{ui.empty}</div>}
       {report.tables.map(t => <DataTable key={`${report.topic}-${report.from}-${report.to}-${t.id}`} table={t} ui={ui} labels={labels} />)}

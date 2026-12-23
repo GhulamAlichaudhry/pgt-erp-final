@@ -2,8 +2,8 @@ import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { builtyKey, builtyMessage, copyTrip, tripsWithBuilty, usualJobs } from './lib/tripShortcuts.js';
 import PaidDialog from './pages/PaidDialog.jsx';
 import BackupPanel from './pages/BackupPanel.jsx';
-import PayrollDialog, { karachiToday, PayrollRecord } from './pages/PayrollDialog.jsx';
-import { missingPayrollMonths, monthDays, monthLabel, monthsText, shiftMonth } from './lib/payrollMonth.js';
+import PayrollDialog, { karachiToday, PayrollGaps, PayrollRecord } from './pages/PayrollDialog.jsx';
+import { monthDays, payrollGaps, payrollNote, shiftMonth } from './lib/payrollMonth.js';
 import * as API from "./api.js";
 import { downloadFullExcel, downloadTripsExcel, downloadClientsExcel, downloadVendorsExcel } from './excel.js';
 import {
@@ -1602,7 +1602,7 @@ const Dashboard = ({trips: recentTrips,clients,vendors,fleet,expenses=[],payroll
   const stripMonths = dHasFilter ? periodMonths.slice(-3) : monthData;
   const coProfit = companyProfit({ tripProfit: prof, payroll, expenses, inPeriod: d =>
     (!dFrom||d>=dFrom)&&(!dTo||d<=dTo)&&(!dMo||d.slice(0,7)===dMo)&&(!dYr||d.slice(0,4)===dYr) });
-  const missingPay = missingPayrollMonths({ payroll, expenses, trips, today: karachiToday(),
+  const missingPay = payrollGaps({ payroll, expenses, trips, today: karachiToday(),
     from: dFrom||(dMo?dMo+'-01':dYr?dYr+'-01-01':''), to: dTo||(dMo?monthDays(dMo).to:dYr?dYr+'-12-31':'9999-12-31') });
   const MN_LONG = ["","Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
   const lowMarginN = overview ? overview.lowMarginCount : lowMarginActiveTrips(fdTrips).length;
@@ -1625,7 +1625,7 @@ const Dashboard = ({trips: recentTrips,clients,vendors,fleet,expenses=[],payroll
         clear:()=>{setDMo('');setDYr('');setDFrom('');setDTo('');},
       }}
       kpis={{
-        profit:{value:pkr(coProfit.net),neg:coProfit.net<0,trip:pkr(prof),costs:pkr(coProfit.costs),noPayroll:!coProfit.runs&&!coProfit.manualSalaries,missing:monthsText(missingPay),margin:rev?((prof/rev)*100).toFixed(1):0},
+        profit:{value:pkr(coProfit.net),neg:coProfit.net<0,trip:pkr(prof),costs:pkr(coProfit.costs),noPayroll:!coProfit.runs&&!coProfit.manualSalaries,missing:payrollNote(missingPay),margin:rev?((prof/rev)*100).toFixed(1):0},
         receivable:{label:"Total receivable",value:pkr(recv),sub:clients.filter(c=>c.balance>0).length+" clients outstanding"+(dHasFilter?", as of today":""),pg:"clients"},
         payable:{label:"Total payable",value:pkr(pay),sub:vendors.filter(v=>v.balance>0).length+" vendors pending"+(dHasFilter?", as of today":""),pg:"vendors"},
         fleet:{value:onTrip+" of "+fleet.length},
@@ -2541,6 +2541,9 @@ const VendorsPage = ({vendors,setVendors,trips,toast,addOnly=false,customBanks=[
   );
 };
 
+// One tap used to delete a cash entry with no question, and a deleted entry cannot be brought back.
+const okToDelete = e => window.confirm(`Delete this entry?\n\n${fmtDate(e.date)}, ${e.cat}\n${pkr(e.amt)}${e.desc?`\n${e.desc}`:''}\n\nIt cannot be brought back.`);
+
 const ExpensesPage = ({expenses,setExpenses,trips=[],clients=[],vendors=[],staff=[],payroll=[],toast,addOnly=false}) => {
   const [tab,setTab]=useState("cashflow");
   const [dirModal,setDirModal]=useState(null); // which head is open for new entry
@@ -2645,7 +2648,7 @@ const ExpensesPage = ({expenses,setExpenses,trips=[],clients=[],vendors=[],staff
     allEvents.push({
       date:r.date, id:'pr-'+r.id,
       category:"Salaries",
-      description:`Payroll — ${r.month} · ${r.staffCount??staff.length} staff · Net Rs ${(r.net||0).toLocaleString()}`,
+      description:`Payroll — ${r.month}${r.staffCount?` · ${r.staffCount} staff`:''} · Net Rs ${(r.net||0).toLocaleString()}`,
       type:"out",
       amount:r.paid||r.net||0,
       source:"Payroll",
@@ -2883,6 +2886,7 @@ const ExpensesPage = ({expenses,setExpenses,trips=[],clients=[],vendors=[],staff
                           <td><span style={{fontSize:10,background:"var(--bg)",padding:"2px 9px",borderRadius:5,fontWeight:600,color:"var(--mu)"}}>{e.bank||"Cash"}</span></td>
                           <td style={{textAlign:"right",fontWeight:800,fontFamily:"'Sora',sans-serif",color:h.color}}>{pkr(e.runBal)}</td>
                           <td>{!addOnly&&<button className="btn b-r b-xs" onClick={async()=>{
+                            if(!okToDelete(e)) return;
                             try{await API.deleteExpense(e.id);setExpenses(p=>p.filter(x=>x.id!==e.id));toast("Entry deleted");}catch(err){toast("Error: "+err.message);}
                           }} title="Delete" aria-label="Delete">🗑</button>}</td>
                         </tr>
@@ -2976,7 +2980,7 @@ const ExpensesPage = ({expenses,setExpenses,trips=[],clients=[],vendors=[],staff
                     <td style={{textAlign:"right",color:"var(--gn)",fontWeight:700}}>{e.type==="in"?pkr(e.amt):"—"}</td>
                     <td style={{textAlign:"right",color:"var(--rd)",fontWeight:700}}>{e.type==="out"?pkr(e.amt):"—"}</td>
                     <td style={{textAlign:"right",fontWeight:800,color:e.runBal>=0?"var(--nv)":"var(--rd)"}}>{pkr(e.runBal)}</td>
-                    <td>{!addOnly&&<button className="btn b-r b-xs" onClick={async()=>{try{await API.deleteExpense(e.id);se(p=>p.filter(x=>x.id!==e.id));toast("Entry deleted");}catch(err){toast("Error: "+err.message);}}} title="Delete" aria-label="Delete">🗑</button>}</td>
+                    <td>{!addOnly&&<button className="btn b-r b-xs" onClick={async()=>{if(!okToDelete(e)) return;try{await API.deleteExpense(e.id);se(p=>p.filter(x=>x.id!==e.id));toast("Entry deleted");}catch(err){toast("Error: "+err.message);}}} title="Delete" aria-label="Delete">🗑</button>}</td>
                   </tr>
                 ))}
               </tbody>
@@ -3138,7 +3142,7 @@ const StaffPage = ({staff,setStaff:ss,payroll,setPayroll,expenses=[],setExpenses
   const canRunPayroll=['Super Admin','Manager Finance'].includes(userRole);
   const byDate=(a,b)=>String(b.date).localeCompare(String(a.date))||b.id-a.id;
   const pkDay=karachiToday();
-  const missing=missingPayrollMonths({payroll,expenses,trips,from:shiftMonth(pkDay.slice(0,7),-12)+'-01',today:pkDay});
+  const gaps=payrollGaps({payroll,expenses,trips,from:shiftMonth(pkDay.slice(0,7),-12)+'-01',today:pkDay});
   const [advHistory,sAH]=useState([]);  // individual advance records
   const [advStaff,sAS]=useState(null);  // staff member whose advances to view
   const [showAdvDetail,sAD]=useState(false);
@@ -3263,12 +3267,7 @@ const StaffPage = ({staff,setStaff:ss,payroll,setPayroll,expenses=[],setExpenses
         </div>
       </div>
 
-      {missing.length>0&&canRunPayroll&&(
-        <div role="status" style={{background:"#FFFBEB",border:"1px solid #FDE68A",color:"#92400E",borderRadius:12,padding:"12px 14px",marginBottom:14,fontSize:13,lineHeight:1.55}}>
-          <strong>Payroll was not run for {monthsText(missing)}.</strong> Those salaries are not subtracted from profit.{missing.length>1&&" Start with the oldest month."}
-          <div style={{display:"flex",flexWrap:"wrap",gap:8,marginTop:9}}>{missing.map(m=><button key={m} className="btn b-am b-sm" onClick={()=>sPM(m)}>Run {monthLabel(m)}</button>)}</div>
-        </div>
-      )}
+      {gaps.length>0&&canRunPayroll&&<PayrollGaps gaps={gaps} onRun={sPM} onOpen={setRecord}/>}
 
       {tab==="staff"&&(
         <div className="card">
@@ -3351,12 +3350,15 @@ const StaffPage = ({staff,setStaff:ss,payroll,setPayroll,expenses=[],setExpenses
   ss(p=>p.map(e=>e.id===advModal.id?{...e,advance:Math.max(0,e.advance+delta)}:e));
   toast(rec.type==="repayment"?`↩ Repayment of ${pkr(parseFloat(rec.amount))} recorded for ${advModal.name}`:`💵 ${pkr(parseFloat(rec.amount))} advance recorded for ${advModal.name}`);
 }catch(e){toast("Error: "+e.message);}}}/>}
-      {payrollMonth!==null&&<PayrollDialog payroll={payroll} startMonth={payrollMonth} missing={missing} canRun={canRunPayroll} toast={toast} printHTML={printHTML} downloadCSV={downloadCSV} onClose={()=>sPM(null)} onDone={run=>{
+      {payrollMonth!==null&&<PayrollDialog payroll={payroll} startMonth={payrollMonth} missing={gaps.filter(g=>!g.maybe).map(g=>g.ym)} canRun={canRunPayroll} toast={toast} printHTML={printHTML} downloadCSV={downloadCSV} onClose={()=>sPM(null)} onDone={run=>{
         sh(p=>[run,...p].sort(byDate));
         const taken=new Map((run.lines||[]).map(l=>[l.staffId,l.advanceDeducted||0]));
         ss(p=>p.map(e=>taken.get(e.id)?{...e,advance:Math.max(0,(e.advance||0)-taken.get(e.id))}:e));
       }}/>}
-      {record&&<PayrollRecord run={record} canUndo={userRole==="Super Admin"} toast={toast} printHTML={printHTML} onClose={()=>setRecord(null)} onUndone={r=>{
+      {record&&<PayrollRecord run={record} payroll={history} onMoved={r=>{
+        sh(p=>p.map(x=>x.id===r.id?{...x,month:r.month}:x));
+        if(r.expenseId) setExpenses?.(p=>p.map(x=>x.id===r.expenseId?{...x,desc:r.desc}:x));
+      }} canUndo={userRole==="Super Admin"} toast={toast} printHTML={printHTML} onClose={()=>setRecord(null)} onUndone={r=>{
         sh(p=>p.filter(x=>x.id!==r.id));
         const back=new Map(r.restored.map(x=>[x.staffId,x.amount]));
         ss(p=>p.map(e=>back.get(e.id)?{...e,advance:(e.advance||0)+back.get(e.id)}:e));
@@ -3467,7 +3469,7 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,pa
   // The server sends payroll only to finance roles; do not show them a company profit without salaries.
   const canSeeCosts = ['Super Admin','Manager Finance','Accounts Manager'].includes(userRole);
   const coProfit = companyProfit({ tripProfit: totProf, payroll, expenses, inPeriod: inReportPeriod });
-  const missingPay = monthsText(missingPayrollMonths({ payroll, expenses, trips, today: karachiToday(),
+  const missingPay = payrollNote(payrollGaps({ payroll, expenses, trips, today: karachiToday(),
     from: rFrom||(rMo?rMo+'-01':rYr?rYr+'-01-01':''), to: rTo||(rMo?monthDays(rMo).to:rYr?rYr+'-12-31':'9999-12-31') }));
   const live     = fTrips.filter(t=>t.status==='In Transit').length;
 
@@ -3815,7 +3817,7 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,pa
       ${officeRows.map(r=>`<tr><td>${r.cat}</td><td class="r rd">${cost(r.amount)}</td></tr>`).join('')}
       <tr><td><strong>Total office expenses</strong></td><td class="r rd">(${pkr(office)})</td></tr>
       <tr class="tot" style="background:#0f1c34"><td>COMPANY PROFIT</td><td class="r" style="color:#F59E0B;font-size:15px">${pkr(net)} <span style="font-size:10px;opacity:.8">(${pct(net)} margin)</span></td></tr></tbody></table>
-      ${canSeeCosts&&missingPay?`<div style="background:#FEF3C7;border:1px solid #FDE68A;border-radius:6px;padding:7px 12px;margin-top:10px;font-size:10.5px;color:#92400E"><strong>Payroll was not run for ${missingPay}.</strong> Those salaries are not subtracted, so the company profit above is higher than it really is.</div>`:''}
+      ${canSeeCosts&&missingPay?`<div style="background:#FEF3C7;border:1px solid #FDE68A;border-radius:6px;padding:7px 12px;margin-top:10px;font-size:10.5px;color:#92400E"><strong>${missingPay}</strong> The company profit above may be higher than it really is.</div>`:''}
       ${heldRows.length?`<div class="sec-h">NOT SUBTRACTED YET, WAITING FOR A DECISION</div>
       <table><tbody>${heldRows.map(r=>`<tr><td>${r.cat}</td><td class="r">${pkr(r.amount)}</td></tr>`).join('')}
       <tr><td><strong>Total</strong></td><td class="r nv">${pkr(held)}</td></tr></tbody></table>`:''}

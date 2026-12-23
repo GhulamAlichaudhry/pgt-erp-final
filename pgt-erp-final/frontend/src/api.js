@@ -225,6 +225,7 @@ export const deleteStaff   = (id)      => request(`/staff/${id}`,   { method:'DE
 // ── PAYROLL ──────────────────────────────────────────────────────
 export const processPayroll = (data)   => request('/payroll/process', { method:'POST', body:JSON.stringify(data) });
 export const previewPayroll = (month,date) => request(`/payroll/preview?month=${month}${date?`&date=${date}`:''}`);
+export const movePayroll    = (id,month) => request(`/payroll/${id}`, { method:'PATCH', body:JSON.stringify({month}) });
 export const undoPayroll    = (id)     => request(`/payroll/${id}`, { method:'DELETE' });
 export const fetchPayrollLines = (id)  => request(`/payroll/${id}/lines`);
 

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import * as API from '../api.js';
-import { advanceFor, monthDays, monthKey, monthLabel, monthsText, shiftMonth } from '../lib/payrollMonth.js';
+import { advanceFor, likelyEarlier, monthDays, monthKey, monthLabel, monthsText, shiftMonth } from '../lib/payrollMonth.js';
 
 const pkr = n => `Rs ${Math.round(Number(n) || 0).toLocaleString('en-PK')}`;
 const day = d => new Date(`${d}T00:00:00Z`).toLocaleDateString('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric' });
@@ -21,10 +21,36 @@ const AMBER = note('#FFFBEB', '#FDE68A', '#92400E');
 const RED = note('#FEF2F2', '#FECACA', '#991B1B');
 const BLUE = note('#EFF6FF', '#BFDBFE', '#1E3A8A');
 
+const typedSum = list => list.reduce((s, e) => s + (e.amt || 0), 0);
+
+/** Every month without a payroll, with what is already recorded for it, so nobody pays a month twice. */
+export function PayrollGaps({ gaps, onRun, onOpen }) {
+  const none = gaps.filter(g => !g.maybe);
+  return (
+    <div role="status" style={{ ...AMBER, borderRadius: 12, padding: '12px 14px', fontSize: 13, marginBottom: 14 }}>
+      <strong>{none.length ? `Payroll was not run for ${monthsText(none.map(g => g.ym))}.` : 'One payroll may be saved under the wrong month.'}</strong>
+      {none.length > 0 && ' Check what is already recorded before you run a month.'}
+      {gaps.map(g => {
+        const typed = typedSum(g.typed);
+        return (
+          <div key={g.ym} style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 10, borderTop: '1px solid #FDE68A', marginTop: 9, paddingTop: 9 }}>
+            <div style={{ flex: '1 1 230px' }}><strong>{monthLabel(g.ym)}:</strong>{' '}
+              {g.maybe ? `probably saved as ${g.maybe.month} (${pkr(g.maybe.gross)}, paid on ${day(g.maybe.date)}). Do not run it again.`
+                : typed ? `${pkr(typed)} typed by hand in Cash Flow${g.typed.length === 1 ? ` on ${day(g.typed[0].date)}` : ` in ${g.typed.length} entries`}`
+                  : 'no salaries recorded'}</div>
+            {g.maybe ? <button type="button" className="btn b-o b-sm" onClick={() => onOpen(g.maybe)}>Open {g.maybe.month}</button>
+              : <button type="button" className="btn b-am b-sm" onClick={() => onRun(g.ym)}>Run {monthLabel(g.ym)}</button>}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 /**
  * Runs payroll for this month, or for a past month that was missed.
- * This month is shown as before. For a past month the amounts can be corrected,
- * because salaries and staff may have been different then.
+ * Every amount can be corrected, because an advance may be taken back in parts
+ * and salaries or staff may have been different in a past month.
  */
 export default function PayrollDialog({ payroll, startMonth, missing = [], canRun, onClose, onDone, toast, printHTML, downloadCSV }) {
   const today = karachiToday();
@@ -62,7 +88,7 @@ export default function PayrollDialog({ payroll, startMonth, missing = [], canRu
     const e = edits[r.staffId] || {};
     const gross = e.gross === undefined ? r.gross : amount(e.gross);
     const otherDeduction = e.otherDeduction === undefined ? Math.min(gross, r.otherDeduction) : amount(e.otherDeduction);
-    const advanceDeducted = e.advanceDeducted === undefined ? advanceFor(gross, otherDeduction, r.advanceOwed) : amount(e.advanceDeducted);
+    const advanceDeducted = e.advanceDeducted === undefined ? advanceFor(gross, otherDeduction, r.advanceDue) : amount(e.advanceDeducted);
     const net = gross - otherDeduction - advanceDeducted;
     return {
       ...r, gross, otherDeduction, advanceDeducted, net, on: e.include ?? r.include, shown: { gross, otherDeduction, advanceDeducted, ...e },
@@ -75,16 +101,18 @@ export default function PayrollDialog({ payroll, startMonth, missing = [], canRu
   const label = monthLabel(ym);
   const earlier = missing.filter(m => m < ym);
   const joinedLater = rows.filter(r => r.joinedLater).length;
+  const undated = rows.reduce((s, r) => s + r.undated, 0);
   const blocked = !canRun ? 'Only a Super Admin or Manager Finance can process payroll.' : paid.some(r => r.problem) ? 'Correct the amounts marked in red first.' : '';
   const allOn = rows.length > 0 && paid.length === rows.length;
 
   const save = async () => {
     if (busy || done || blocked || !paid.length) return;
-    const typed = plan.typed.length ? `\n\nCheck first: Cash Flow already has ${pkr(plan.typed.reduce((s, t) => s + t.amt, 0))} under Salaries for this time.` : '';
-    if (past && !window.confirm(`Save payroll for ${label}?\n\n${paid.length} staff\nSalaries ${pkr(total.gross)}, taken off the profit of ${label}\nPaid out ${pkr(total.net)}, taken off cash on ${day(date)}${typed}`)) return;
+    const typed = plan.maybe ? `\n\nCheck first: this salary may already be saved as ${plan.maybe.month}.`
+      : plan.typed.length ? `\n\nCheck first: Cash Flow already has ${pkr(typedSum(plan.typed))} under Salaries for this month.` : '';
+    if (!window.confirm(`Save payroll for ${label}?\n\n${paid.length} staff\nSalaries ${pkr(total.gross)}, taken off the profit of ${label}\nPaid out ${pkr(total.net)}, taken off cash on ${day(date)}${typed}`)) return;
     setBusy(true); setError('');
     try {
-      const lines = past ? paid.map(({ staffId, gross, otherDeduction, advanceDeducted }) => ({ staffId, gross, otherDeduction, advanceDeducted })) : undefined;
+      const lines = paid.map(({ staffId, gross, otherDeduction, advanceDeducted }) => ({ staffId, gross, otherDeduction, advanceDeducted }));
       const r = await API.processPayroll({ month: label, date, lines });
       onDone(r.data);
       toast(`✅ Payroll saved for ${label}: ${pkr(r.data.net)} paid. Advances and Cash Flow are updated.`);
@@ -125,47 +153,45 @@ export default function PayrollDialog({ payroll, startMonth, missing = [], canRu
               <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
                 <li>Untick anyone who did not work in {label}.</li>
                 <li>Correct any amount that was different then.</li>
+                {undated > 0 && <li><strong>Advance Ded.: type only what was really taken from each salary in {label}.</strong> {pkr(undated)} of advances has no date in the app, so it is not taken by itself.</li>}
                 {joinedLater > 0 && <li><strong>{joinedLater} {joinedLater === 1 ? 'person has' : 'people have'} a later joining date in the app and {joinedLater === 1 ? 'is' : 'are'} not ticked.</strong> Tick them if they did work.</li>}
                 <li>If someone has left and is not in this list, add that salary in Cash Flow under Salaries, dated in {label}.</li>
               </ul>
             </div>
-              : <div style={AMBER}>Advances are taken off net pay and cleared when you confirm. A Salaries entry is added to Cash Flow automatically.
-                {earlier.length > 0 && <div style={{ marginTop: 6 }}><strong>Run {monthsText(earlier)} first.</strong> Otherwise every advance is taken from this month’s salary.</div>}</div>}
+              : <div style={AMBER}>The full advance is taken from each salary. Type a smaller amount under Advance Ded. to take less this month. A Salaries entry is added to Cash Flow when you save.
+                {earlier.length > 0 && <div style={{ marginTop: 6 }}><strong>Run {monthsText(earlier)} first,</strong> if those salaries are missing.</div>}</div>}
+          {!done && plan.maybe && <div role="alert" style={RED}>
+            <strong>This salary is probably saved already.</strong> {plan.maybe.month} has two payrolls. The first one, {pkr(plan.maybe.gross)} paid on {day(plan.maybe.date)}, looks like the salary for {label}. If it is, do not save this. Open it in Payroll History and change its month to {label}.
+          </div>}
           {!done && plan.typed.length > 0 && <div role="alert" style={RED}>
-            <strong>Salaries may already be entered.</strong> Cash Flow has these entries under Salaries. If they are the same salaries, delete them there first, or they will be counted twice.
+            <strong>Salaries may already be entered.</strong> Cash Flow has this under Salaries for {label}. If it is the same salary, delete it there first (Cash Flow, Expense Register), or it will be counted twice.
             {plan.typed.map(t => <div key={t.id} style={{ marginTop: 3 }}>{day(t.date)}: {pkr(t.amt)}{t.desc ? `, ${t.desc}` : ''}</div>)}
           </div>}
 
           {!done && <div className="tw">
             <table>
               <thead><tr>
-                {past && <th style={{ width: 40 }}><input type="checkbox" aria-label="Tick everyone" title="Tick everyone" checked={allOn} onChange={() => setEdits(p => Object.fromEntries(rows.map(r => [r.staffId, { ...p[r.staffId], include: !allOn }])))} style={{ width: 18, height: 18 }} /></th>}
+                <th style={{ width: 40 }}><input type="checkbox" aria-label="Tick everyone" title="Tick everyone" checked={allOn} onChange={() => setEdits(p => Object.fromEntries(rows.map(r => [r.staffId, { ...p[r.staffId], include: !allOn }])))} style={{ width: 18, height: 18 }} /></th>
                 <th>Name</th><th style={right}>Gross Salary</th><th style={right}>Advance Ded.</th><th style={right}>Other Ded.</th><th style={right}>Net Pay</th><th>Bank</th>
               </tr></thead>
               <tbody>
                 {rows.map(r => (
                   <tr key={r.staffId} style={{ opacity: r.on ? 1 : 0.62 }}>
-                    {past && <td><input type="checkbox" aria-label={`Pay ${r.name}`} checked={r.on} onChange={() => edit(r.staffId, 'include', !r.on)} style={{ width: 18, height: 18 }} /></td>}
+                    <td><input type="checkbox" aria-label={`Pay ${r.name}`} checked={r.on} onChange={() => edit(r.staffId, 'include', !r.on)} style={{ width: 18, height: 18 }} /></td>
                     <td><div className="fw7">{r.name}</div><div style={{ fontSize: 11, color: 'var(--mu)' }}><span style={{ fontFamily: 'monospace' }}>{r.staffId}</span>{r.position && ` · ${r.position}`}</div>
-                      {past && r.status !== 'Active' && <div style={{ fontSize: 11, color: '#B45309' }}>{r.status} now</div>}
+                      {r.status !== 'Active' && <div style={{ fontSize: 11, color: '#B45309' }}>{r.status} now</div>}
                       {r.joined && <div style={{ fontSize: 11, color: '#B45309' }}>Joined {day(r.joined)}</div>}
                       {r.on && r.problem && <div style={{ fontSize: 11, color: '#B91C1C', fontWeight: 700 }}>{r.problem}</div>}</td>
-                    {past ? <>
-                      <td style={right}>{num(r, 'gross', 'Gross salary')}</td>
-                      <td style={right}>{num(r, 'advanceDeducted', 'Advance deducted')}{r.advanceOwed > 0 && <div style={{ fontSize: 10.5, color: 'var(--mu)', marginTop: 2 }}>owed {pkr(r.advanceOwed)}</div>}</td>
-                      <td style={right}>{num(r, 'otherDeduction', 'Other deduction')}</td>
-                    </> : <>
-                      <td className="c-nv fw7" style={right}>{pkr(r.gross)}</td>
-                      <td style={{ ...right, color: 'var(--am)', fontWeight: 700 }}>{r.advanceDeducted ? pkr(r.advanceDeducted) : '—'}</td>
-                      <td style={{ ...right, color: 'var(--mu)' }}>{r.otherDeduction ? pkr(r.otherDeduction) : '—'}</td>
-                    </>}
+                    <td style={right}>{num(r, 'gross', 'Gross salary')}</td>
+                    <td style={right}>{num(r, 'advanceDeducted', 'Advance deducted')}{r.advanceOwed > 0 && <div style={{ fontSize: 10.5, color: r.undated ? '#B45309' : 'var(--mu)', marginTop: 2 }}>owed {pkr(r.advanceOwed)}{r.undated ? ', no date' : ''}</div>}</td>
+                    <td style={right}>{num(r, 'otherDeduction', 'Other deduction')}</td>
                     <td style={{ ...right, fontWeight: 800, color: r.net < 0 ? '#B91C1C' : 'var(--gn)', whiteSpace: 'nowrap' }}>{r.on ? pkr(r.net) : '—'}</td>
                     <td className="c-mu" style={{ fontSize: 11 }}>{r.bank || 'Cash'}</td>
                   </tr>
                 ))}
                 {!rows.length && <tr><td colSpan={7} style={{ textAlign: 'center', padding: 26, color: 'var(--mu)' }}>No active staff. Add staff first.</td></tr>}
                 {rows.length > 0 && <tr style={{ background: 'var(--nv)', color: '#fff' }}>
-                  <td colSpan={past ? 2 : 1} style={{ padding: '10px 13px', fontWeight: 700, color: '#fff' }}>TOTAL</td>
+                  <td colSpan={2} style={{ padding: '10px 13px', fontWeight: 700, color: '#fff' }}>TOTAL</td>
                   {[[total.gross, '#F59E0B'], [total.advances, '#FCA5A5'], [total.other, '#FCA5A5'], [total.net, '#86EFAC']].map(([v, c], i) => <td key={i} style={{ ...right, fontWeight: 800, color: c, padding: '10px 13px', whiteSpace: 'nowrap' }}>{pkr(v)}</td>)}
                   <td />
                 </tr>}
@@ -181,14 +207,14 @@ export default function PayrollDialog({ payroll, startMonth, missing = [], canRu
           downloadCSV([['Emp ID', 'Name', 'Position', 'Gross Salary', 'Advance Deduction', 'Other Deduction', 'Net Pay', 'Bank', 'Account'], ...paid.map(e => [e.staffId, e.name, e.position, e.gross, e.advanceDeducted, e.otherDeduction, e.net, e.bank, e.acc])], `PGT_Payroll_${label.replace(/ /g, '_')}.csv`);
           toast('Payroll exported to Excel!');
         }}>⬇ Export Excel</button>
-        <button type="button" className="btn b-g" disabled={busy || !plan || !!done || !!blocked || !paid.length} onClick={save}>{done ? 'Already processed' : busy ? 'Saving…' : past ? `✓ Save ${label} payroll` : '✓ Confirm & Process Payroll'}</button>
+        <button type="button" className="btn b-g" disabled={busy || !plan || !!done || !!blocked || !paid.length} onClick={save}>{done ? 'Already processed' : busy ? 'Saving…' : `✓ Save ${label} payroll`}</button>
       </div>
     </div></div>
   );
 }
 
-/** A saved payroll: who was paid what, a reprint, and a way to take a wrong one back. */
-export function PayrollRecord({ run, canUndo, onClose, onUndone, toast, printHTML }) {
+/** A saved payroll: who was paid what, a reprint, its right month, and a way to take a wrong one back. */
+export function PayrollRecord({ run, payroll, canUndo, onClose, onMoved, onUndone, toast, printHTML }) {
   const [lines, setLines] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -199,8 +225,24 @@ export function PayrollRecord({ run, canUndo, onClose, onUndone, toast, printHTM
   }, [run.id]);
   const total = payrollTotals(lines || []);
   const right = { textAlign: 'right' };
+  const own = monthKey(run.month);
+  const [ym, setYm] = useState(own);
+  const paidMonth = run.date.slice(0, 7);
+  const taken = new Set(payroll.filter(r => r.id !== run.id).map(r => monthKey(r.month)));
+  const months = [...new Set([own, ...[0, -1, -2, -3].map(n => shiftMonth(paidMonth, n)).filter(m => !taken.has(m))])].filter(Boolean).sort().reverse();
+  const looksEarlier = likelyEarlier(payroll.filter(r => monthKey(r.month) === own))?.id === run.id && !taken.has(shiftMonth(own, -1));
+  const move = async () => {
+    if (busy || ym === own || !window.confirm(`Change this payroll from ${run.month} to ${monthLabel(ym)}?\n\nIts salaries of ${pkr(run.gross)} will count in the profit of ${monthLabel(ym)} instead of ${run.month}. The amounts and Cash Flow stay the same.`)) return;
+    setBusy(true); setError('');
+    try {
+      const { data } = await API.movePayroll(run.id, ym);
+      onMoved(data);
+      toast(`Payroll changed from ${data.was} to ${data.month}.`);
+      onClose();
+    } catch (e) { setError(e.message); setBusy(false); }
+  };
   const undo = async () => {
-    if (busy || !window.confirm(`Undo payroll for ${run.month}?\n\nThis takes the salaries of ${pkr(run.gross)} back out of the profit report and removes the ${pkr(run.net)} entry from Cash Flow.${run.advances ? ` Advances of ${pkr(run.advances)} will be owed again.` : ''} You can then run ${run.month} again.`)) return;
+    if (busy || !window.confirm(`Undo payroll for ${run.month}?\n\nThis takes the salaries of ${pkr(run.gross)} back out of the profit report and removes the ${pkr(run.net)} entry from Cash Flow.${!run.advances ? '' : lines?.length ? ` Advances of ${pkr(run.advances)} will be owed again.` : ` This old payroll has no staff list, so its ${pkr(run.advances)} of advances cannot be put back by the app.`} You can then run ${run.month} again.`)) return;
     setBusy(true); setError('');
     try {
       const { data } = await API.undoPayroll(run.id);
@@ -215,6 +257,12 @@ export function PayrollRecord({ run, canUndo, onClose, onUndone, toast, printHTM
       <div className="mb">
         <div style={{ fontSize: 13, color: 'var(--mu)', marginBottom: 10 }}>Paid on {day(run.date)}. Salaries {pkr(run.gross)}, advances recovered {pkr(run.advances)}, paid out {pkr(run.net)}.</div>
         {error && <div role="alert" style={RED}>{error}</div>}
+        {canUndo && looksEarlier && <div style={AMBER}>{run.month} has two payrolls. This one was paid on {day(run.date)}, so it is probably the salary for <strong>{monthLabel(shiftMonth(own, -1))}</strong>. If so, change its month here.</div>}
+        {canUndo && months.length > 1 && <div style={{ display: 'flex', alignItems: 'flex-end', flexWrap: 'wrap', gap: 8, marginBottom: 14 }}>
+          <div className="fgp" style={{ flex: '0 1 260px' }}><label className="flab" htmlFor="pr-for">This salary is for</label>
+            <select id="pr-for" className="fc" value={ym} disabled={busy} onChange={e => setYm(e.target.value)}>{months.map(m => <option key={m} value={m}>{monthLabel(m)}</option>)}</select></div>
+          <button type="button" className="btn b-am" disabled={busy || ym === own} onClick={move}>Change month</button>
+        </div>}
         {!lines && <div style={{ color: 'var(--mu)', fontSize: 13, padding: 20, textAlign: 'center' }}>Loading…</div>}
         {lines && <div className="tw"><table>
           <thead><tr><th>Name</th><th>Position</th><th style={right}>Gross</th><th style={right}>Advance Ded.</th><th style={right}>Other Ded.</th><th style={right}>Net Pay</th></tr></thead>

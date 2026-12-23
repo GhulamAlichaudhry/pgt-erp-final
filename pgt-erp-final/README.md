@@ -165,6 +165,7 @@ npx vercel --prod
 | GET | /v1/staff | Staff list |
 | GET | /v1/payroll/preview?month=2026-09 | What running a month would pay (nothing is saved) |
 | POST | /v1/payroll/process | Run payroll for this month or a past month, once per month |
+| PATCH | /v1/payroll/:id | Move a payroll to the month it was for (Super Admin) |
 | DELETE | /v1/payroll/:id | Take a wrong payroll back (Super Admin) |
 | GET | /v1/reports/pnl | Profit & Loss |
 

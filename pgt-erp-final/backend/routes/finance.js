@@ -2,7 +2,7 @@
 import { Router } from 'express';
 import { prisma }  from '../server.js';
 import { authenticate, requireRole, superAdminOnly } from '../middleware/auth.js';
-import { payrollPeriod, payrollPlan, runPayroll, undoPayroll } from '../lib/payroll.js';
+import { movePayroll, payrollPeriod, payrollPlan, runPayroll, undoPayroll } from '../lib/payroll.js';
 import { todayIn } from '../lib/agent/dates.js';
 import { nextEmployeeId } from '../lib/staffId.js';
 import { writeAudit } from '../lib/audit.js';
@@ -179,6 +179,15 @@ router.post('/payroll/process', requireRole('Super Admin'), async (req, res, nex
       userId: req.user?.id,
     });
     return res.status(201).json({ data: { ...run, staffCount: run.lines.length } });
+  } catch (e) { next(e); }
+});
+
+// PATCH /v1/payroll/:id { month } — moves a payroll that was saved under the wrong month
+router.patch('/payroll/:id', superAdminOnly, async (req, res, next) => {
+  try {
+    const moved = await movePayroll(prisma, parseInt(req.params.id) || 0, req.body?.month, todayIn());
+    await writeAudit(prisma, { table: 'payroll_runs', recordId: moved.id, action: 'change_month', oldValues: { month: moved.was }, newValues: { month: moved.month }, userId: req.user?.id });
+    return res.json({ data: moved });
   } catch (e) { next(e); }
 });
 

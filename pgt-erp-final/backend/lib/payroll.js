@@ -1,6 +1,6 @@
 /** Running payroll for this month or a past one, and taking a wrong run back. */
 import { addDays, cleanDate } from './agent/dates.js';
-import { isManualSalary, monthDays, monthKey, monthLabel, payrollRows, settleLines } from '../../frontend/src/lib/payrollMonth.js';
+import { isManualSalary, likelyEarlier, monthDays, monthKey, monthLabel, namedMonth, payrollRows, settleLines, shiftMonth } from '../../frontend/src/lib/payrollMonth.js';
 
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
 const nice = iso => `${Number(iso.slice(8))} ${monthLabel(iso.slice(0, 7))}`;
@@ -21,19 +21,21 @@ export function payrollPeriod({ month, date }, today) {
 /** What running payroll for this period would pay, and anything that should be checked first. */
 export async function payrollPlan(db, period, today) {
   const staff = await db.staff.findMany({ where: { status: { not: 'Deleted' } }, orderBy: { id: 'asc' } });
-  const advances = period.past ? await db.staffAdvance.findMany({ where: { date: { gt: period.date } }, select: { staffId: true, date: true, amount: true, type: true } }) : [];
+  const advances = period.past ? await db.staffAdvance.findMany({ select: { staffId: true, date: true, amount: true, type: true } }) : [];
   const runs = await db.payrollRun.findMany({ select: { id: true, month: true, date: true, gross: true, net: true } });
   // Salaries are often entered by hand in the first days of the next month.
-  const until = [addDays(period.to, 15), today].sort()[0];
-  const typed = await db.expense.findMany({
-    where: { cat: 'Salaries', date: { gte: period.from, lte: until } },
-    select: { id: true, date: true, desc: true, amt: true, type: true, cat: true }, orderBy: [{ date: 'asc' }, { id: 'asc' }],
-  });
+  // An entry that names its month belongs to that month, whatever its date.
+  const until = addDays(period.to, 15);
+  const typed = (await db.expense.findMany({
+    where: { cat: 'Salaries' }, select: { id: true, date: true, desc: true, amt: true, type: true, cat: true }, orderBy: [{ date: 'asc' }, { id: 'asc' }],
+  })).filter(e => { const named = namedMonth(e); return isManualSalary(e) && (named ? named === period.ym : e.date >= period.from && e.date <= until); });
+  const next = shiftMonth(period.ym, 1);
   return {
     ...period, today,
     done: runs.find(r => monthKey(r.month) === period.ym) || null,
+    maybe: likelyEarlier(runs.filter(r => monthKey(r.month) === next)),
     rows: payrollRows({ staff, advances, ym: period.ym, date: period.date, today }),
-    typed: typed.filter(isManualSalary).map(({ id, date, desc, amt }) => ({ id, date, desc: desc || '', amt })),
+    typed: typed.map(({ id, date, desc, amt }) => ({ id, date, desc: desc || '', amt })),
   };
 }
 
@@ -105,5 +107,28 @@ export async function undoPayroll(prisma, id) {
     await tx.payrollRun.delete({ where: { id } });
     // An entry somebody has edited by hand is left alone; the screen says so.
     return { run, restored, expenseId: cash?.id ?? null, cashLeft: !cash && posted.length > 0 };
+  }, TX);
+}
+
+/** Moves a saved payroll to the month it was really for. The amounts and the paid date stay as they are. */
+export async function movePayroll(prisma, id, value, today) {
+  const ym = monthKey(value);
+  if (!ym) throw fail('Choose the payroll month');
+  if (ym > today.slice(0, 7)) throw fail(`${monthLabel(ym)} has not started yet`);
+  return prisma.$transaction(async tx => {
+    await lock(tx);
+    const run = await tx.payrollRun.findUnique({ where: { id } });
+    if (!run) throw fail('This payroll was already removed', 404);
+    const month = monthLabel(ym);
+    if (run.date < monthDays(ym).from) throw fail(`This payroll was paid on ${nice(run.date)}, before ${month} began`);
+    const others = await tx.payrollRun.findMany({ where: { id: { not: id } }, select: { month: true } });
+    if (others.some(r => monthKey(r.month) === ym)) throw fail(`${month} already has its own payroll`, 409);
+    await tx.payrollRun.update({ where: { id }, data: { month } });
+    // Its cash entry and advance records carry the month in their text, and undo looks for that text.
+    const cash = await tx.expense.findFirst({ where: { cat: 'Salaries', type: 'out', date: run.date, amt: run.net, desc: { startsWith: `Payroll ${run.month} ` } }, orderBy: { id: 'desc' } });
+    const desc = cash ? cash.desc.replace(`Payroll ${run.month} `, `Payroll ${month} `) : null;
+    if (cash) await tx.expense.update({ where: { id: cash.id }, data: { desc } });
+    await tx.staffAdvance.updateMany({ where: { type: 'repayment', date: run.date, note: `Payroll deduction — ${run.month}` }, data: { note: `Payroll deduction — ${month}` } });
+    return { id, month, was: run.month, expenseId: cash?.id ?? null, desc };
   }, TX);
 }
