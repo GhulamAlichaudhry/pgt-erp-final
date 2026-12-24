@@ -522,6 +522,17 @@ const ConfirmDel = ({msg,onYes,onNo}) => (
 
 // Balance formulas live in ./lib/balances.js. Ledger rows live in ./lib/statement.js.
 
+/** A few choices side by side, all in view, one of them chosen. */
+const Choices = ({label,options,value,onPick,faded=false}) => (
+  <div role="group" aria-label={label} style={{opacity:faded?.5:1,display:"flex",border:"1px solid var(--bd)",borderRadius:11,overflow:"hidden",background:"#fff"}}>
+    {options.map(([v,text],i)=>(
+      <button key={v} type="button" aria-pressed={value===v} onClick={()=>onPick(v)}
+        style={{flex:1,minHeight:42,padding:"0 6px",border:0,borderLeft:i?"1px solid var(--bd)":0,cursor:"pointer",fontSize:13.5,fontWeight:value===v?700:500,
+          background:value===v?"#1B2A4A":"transparent",color:value===v?"#fff":"var(--tx)"}}>{text}</button>
+    ))}
+  </div>
+);
+
 // ─── TRIP MODAL ────────────────────────────────────────────
 // Freight modes: lumpSum (direct Rs amount) | perTon (weight × rate)
 // Profit = cFreight - vFreight + munshiyana - localShift
@@ -746,6 +757,20 @@ const TripModal = ({init,clients,vendors,fleet,staff=[],trips=[],customVtypes,se
               )}
             </div>
           </div>
+          {/* GST and withholding tax: always in view, right under the client they belong to */}
+          <div className="fg fg2 mb14">
+            <div className="fgp"><span className="flab">GST</span>
+              <Choices label="GST" value={f.isGSTInvoice?String(f.gstPct):"0"} onPick={v=>upd(v==="0"?{isGSTInvoice:false}:{isGSTInvoice:true,gstPct:v})}
+                options={[["0","No GST"],...[...new Set(["15","16",...(f.isGSTInvoice?[String(f.gstPct)]:[])])].map(r=>[r,r+"%"])]}/>
+              {f.isGSTInvoice&&<label style={{display:"flex",alignItems:"center",gap:8,minHeight:34,marginTop:4,fontSize:12.5,color:"var(--tx)",cursor:"pointer"}}>
+                <input type="checkbox" id="gst-ded" checked={f.gstDeduct20} onChange={e=>upd("gstDeduct20",e.target.checked)} style={{width:17,height:17,cursor:"pointer",accentColor:"#1D4ED8"}}/>
+                Deduct 20% from GST</label>}
+            </div>
+            <div className="fgp"><span className="flab">Withholding Tax</span>
+              <Choices label="Withholding Tax" faded={!f.isGSTInvoice} value={f.whtPct} onPick={v=>upd("whtPct",v)} options={WHT_RATES.map(r=>[String(r),r+"%"])}/>
+              <div style={{fontSize:11.5,color:"var(--mu)",marginTop:6,lineHeight:1.4}}>{f.isGSTInvoice?(Number(f.incomeTax)>0?`${pkr(f.incomeTax)} taken off this bill`:"Taken off the bill after GST"):"Counts when GST is chosen"}</div>
+            </div>
+          </div>
           {jobs.length>0&&<div style={{background:"var(--bg)",borderRadius:10,padding:"10px 12px",marginBottom:14}}>
             <div style={{fontSize:12,fontWeight:700,color:"var(--nv)",marginBottom:7}}>Usual trips for this client. Press one to fill in the details.</div>
             <div style={{display:"flex",flexDirection:"column",gap:6}}>
@@ -933,39 +958,10 @@ const TripModal = ({init,clients,vendors,fleet,staff=[],trips=[],customVtypes,se
                 </div>
               ):null}
             </div>
-            {/* GST Invoice Toggle */}
-            <div style={{marginTop:8,padding:"8px 10px",background:"#EFF6FF",borderRadius:8,border:"1px solid #BFDBFE"}}>
-              <div style={{display:"flex",alignItems:"center",gap:8,marginBottom: f.isGSTInvoice?8:0}}>
-                <input type="checkbox" id="gst-tog" checked={f.isGSTInvoice} onChange={e=>upd("isGSTInvoice",e.target.checked)}
-                  style={{width:15,height:15,cursor:"pointer",accentColor:"#1D4ED8"}}/>
-                <label htmlFor="gst-tog" style={{fontSize:11,fontWeight:700,color:"#1D4ED8",cursor:"pointer"}}>GST Invoice</label>
-                {f.isGSTInvoice&&f.cFreight&&<span style={{marginLeft:"auto",fontSize:10,color:"#1D4ED8",fontWeight:700}}>Invoice Total: {pkr(f.invoiceTotal||0)}</span>}
-              </div>
-              {f.isGSTInvoice&&(
-                <div>
-                  <div style={{display:"flex",gap:8,marginBottom:6}}>
-                    <div style={{flex:1}}>
-                      <div style={{fontSize:10,fontWeight:700,color:"#1e40af",marginBottom:3}}>GST Rate</div>
-                      <select className="fc" value={f.gstPct} onChange={e=>upd("gstPct",e.target.value)}
-                        style={{fontSize:11}}>
-                        <option value="15">15%</option>
-                        <option value="16">16%</option>
-                      </select>
-                    </div>
-                    <div style={{flex:1}}>
-                      <label htmlFor="wht-pct" style={{display:"block",fontSize:10,fontWeight:700,color:"#1e40af",marginBottom:3}}>Withholding Tax</label>
-                      <select id="wht-pct" className="fc" value={f.whtPct} onChange={e=>upd("whtPct",e.target.value)} style={{fontSize:11}}>
-                        {WHT_RATES.map(r=><option key={r} value={r}>{r}%</option>)}
-                      </select>
-                    </div>
-                  </div>
-                  <div style={{display:"flex",alignItems:"center",gap:6,padding:"6px 8px",background:"#DBEAFE",borderRadius:6,marginBottom:6}}>
-                    <input type="checkbox" id="gst-ded" checked={f.gstDeduct20} onChange={e=>upd("gstDeduct20",e.target.checked)}
-                      style={{width:13,height:13,cursor:"pointer",accentColor:"#1D4ED8"}}/>
-                    <label htmlFor="gst-ded" style={{fontSize:10,fontWeight:700,color:"#1e40af",cursor:"pointer"}}>Deduct 20% from GST</label>
-                  </div>
-                  {f.cFreight&&(
-                    <div style={{background:"#fff",borderRadius:6,padding:"7px 10px",border:"1px solid #BFDBFE",fontSize:10}}>
+            {/* How the client's bill is worked out, once GST and freight are in */}
+            {f.isGSTInvoice&&(parseFloat(f.cFreight)||0)>0&&(
+                    <div id="gst-bill" style={{marginTop:8,background:"#fff",borderRadius:9,padding:"9px 12px",border:"1px solid #BFDBFE",fontSize:11.5}}>
+                      <div style={{fontWeight:700,color:"#1D4ED8",marginBottom:6}}>Client bill with GST and withholding tax</div>
                       <div style={{display:"flex",justifyContent:"space-between",marginBottom:2}}>
                         <span style={{color:"#64748B"}}>Base Freight</span>
                         <span style={{fontWeight:700,color:"#1B2A4A"}}>{pkr(parseFloat(f.cFreight)||0)}</span>
@@ -1000,10 +996,7 @@ const TripModal = ({init,clients,vendors,fleet,staff=[],trips=[],customVtypes,se
                       </div>
                       <div style={{fontSize:9,color:"#64748B",marginTop:4}}>GST figures affect invoice only — PGT profit is based on base freight</div>
                     </div>
-                  )}
-                </div>
-              )}
-            </div>
+            )}
           </div>
 
           {/* Vendor Cost */}
