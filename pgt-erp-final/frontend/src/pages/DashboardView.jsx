@@ -302,7 +302,7 @@ export default function DashboardView({
             <div className="dv-duo">
               <div><span>Revenue</span><b>{pkr(rev)}</b></div>
               <div><span>Trip profit</span><b>{profit.trip}</b></div>
-              <div><span>Salaries and office</span><b>− {profit.costs}</b></div>
+              {profit.costs.map(([label, v]) => <div key={label}><span>{label}</span><b>{v < 0 ? '+' : '−'} {pkr(Math.abs(v))}</b></div>)}
               <div><span>Profit per trip</span><b>{avgTrip}</b></div>
               <div><span>Expected profit</span><b title="From trips that are booked or in transit">{pkr(expected)}</b></div>
             </div>

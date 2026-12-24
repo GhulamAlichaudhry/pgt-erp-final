@@ -230,6 +230,7 @@ export const undoPayroll    = (id)     => request(`/payroll/${id}`, { method:'DE
 export const fetchPayrollLines = (id)  => request(`/payroll/${id}/lines`);
 export const fetchPayrollHistory = () => request('/payroll/history');
 export const fetchExpenses = ()        => request('/expenses');
+export const fetchStaff = ()           => request('/staff');
 
 // ── ADMIN ────────────────────────────────────────────────────────
 export const recomputeProfits = ()     => request('/admin/recompute-profits', { method:'POST', body:'{}' });

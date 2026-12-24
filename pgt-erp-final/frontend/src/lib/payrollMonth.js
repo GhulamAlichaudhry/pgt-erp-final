@@ -59,6 +59,9 @@ export function namedMonth(e) {
 }
 export const typedMonth = e => namedMonth(e) ?? String(e.date).slice(0, 7);
 
+/** The day a typed salary counts in the profit: inside the month it names, like a payroll run. */
+export const typedSalaryDate = e => salaryDate({ month: typedMonth(e), date: e.date });
+
 /**
  * Two payrolls saved under one month: the first, when it was paid in the opening days,
  * is most likely the salary of the month before.
@@ -86,15 +89,42 @@ export function payrollGaps({ payroll = [], expenses = [], trips = [], from = ''
   }).sort().map(ym => ({ ym, typed: typed.get(ym) || [], maybe: likelyEarlier(runs.get(shiftMonth(ym, 1))) }));
 }
 
-/** One sentence for the profit screens, or '' when no month is missing. */
-export function payrollNote(gaps = [], lang = 'en') {
-  const list = gaps.filter(g => !g.maybe);
-  if (!list.length) return '';
-  const names = monthsText(list.map(g => g.ym), lang);
-  const typed = list.reduce((s, g) => s + g.typed.reduce((a, e) => a + (e.amt || 0), 0), 0);
-  const amount = `Rs ${typed.toLocaleString('en-PK')}`;
-  if (lang === 'ur') return typed ? `${names} کا پے رول نہیں چلا۔ کیش فلو میں اس کی جگہ ${amount} تنخواہ ہاتھ سے لکھی ہے۔` : `${names} کا پے رول نہیں چلا، اس لیے وہ تنخواہیں منافع سے نہیں کٹیں۔`;
-  return typed ? `Payroll was not run for ${names}. Cash Flow has ${amount} of salaries typed by hand for ${list.length > 1 ? 'them' : 'it'}.` : `Payroll was not run for ${names}, so those salaries are not subtracted.`;
+/**
+ * Staff salaries of the months whose payroll is not run yet, as the staff list would pay them.
+ * They are taken out of the profit until payroll is run for that month; then the real run replaces them.
+ * Salaries typed in Cash Flow for the month already count, so only the rest is added.
+ * The running month counts in full from its first day, as the directors' salaries do.
+ */
+export function salariesDue({ staff = [], payroll = [], expenses = [], trips = [], from = '', to = '9999-12-31', today }) {
+  const now = today.slice(0, 7);
+  const gaps = payrollGaps({ payroll, expenses, trips, from, to, today }).filter(g => !g.maybe);
+  // payrollGaps lists finished months only. The running one joins when the filter covers it from its first day to today.
+  if (`${now}-01` >= from && to >= today && !gaps.some(g => g.ym === now)) {
+    gaps.push(...payrollGaps({ payroll, expenses, trips, from: `${now}-01`, today: '9999-12-31', to: monthDays(now).to }));
+  }
+  return gaps.map(({ ym, typed }) => {
+    const full = payrollRows({ staff, ym, date: monthDays(ym).to, today }).filter(r => r.include).reduce((sum, r) => sum + r.gross, 0);
+    const byHand = typed.reduce((sum, e) => sum + (e.amt || 0), 0);
+    return { ym, typed: byHand, full, amount: Math.max(0, full - byHand) };
+  });
+}
+
+/** One sentence about salariesDue for the profit screens, or '' when every month's payroll is run. */
+export function payrollNote(due = [], lang = 'en') {
+  const ur = lang === 'ur';
+  const rs = v => `Rs ${v.toLocaleString('en-PK')}`;
+  const total = (list, k) => list.reduce((s, g) => s + g[k], 0);
+  const counted = due.filter(g => g.full > 0), none = due.filter(g => !g.full && !g.typed);
+  const months = list => monthsText(list.map(g => g.ym), lang);
+  const typed = total(counted, 'typed'), all = rs(total(counted, 'amount') + typed);
+  return [
+    counted.length && (ur
+      ? `${months(counted)} کا پے رول ابھی نہیں چلا۔ تب تک سٹاف لسٹ کے حساب سے ${all} تنخواہ منافع سے کاٹی جا رہی ہے${typed ? `، جس میں کیش فلو میں ہاتھ سے لکھے ${rs(typed)} بھی شامل ہیں` : ''}۔`
+      : `Payroll is not run yet for ${months(counted)}. Until then, ${all} of salaries from the staff list is subtracted for ${counted.length > 1 ? 'them' : 'it'}${typed ? ` (${rs(typed)} of it was typed by hand in Cash Flow)` : ''}.`),
+    none.length && (ur
+      ? `${months(none)} کا پے رول نہیں چلا، اس لیے وہ تنخواہ نہیں کٹی۔`
+      : `Payroll was not run for ${months(none)}, so those salaries are not subtracted.`),
+  ].filter(Boolean).join(' ');
 }
 
 /** 'September, October and November 2026', or a count when there are many. */

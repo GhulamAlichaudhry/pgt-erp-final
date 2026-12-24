@@ -81,6 +81,7 @@ router.get('/:id/statement', async (req, res, next) => {
       gstDeduct20: t.gstDeduct20, gstAmount: t.gstAmount, gstDeduction: t.gstDeduction,
       totalInvoice: t.totalInvoice, incomeTax: t.incomeTax,
       vehicle: t.vehicle?.reg || '', product: t.product, route: t.route, builty: t.builty,
+      vtype: t.vtype, weight: t.weight, bl: t.bl, freightMode: t.freightMode, cRate: t.cRate,
     }));
     return res.json({ data: buildClientLedger(client, flat, payments) });
   } catch (e) { next(e); }

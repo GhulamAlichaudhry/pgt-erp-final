@@ -29,7 +29,7 @@ export function PayrollGaps({ gaps, onRun, onOpen }) {
   return (
     <div role="status" style={{ ...AMBER, borderRadius: 12, padding: '12px 14px', fontSize: 13, marginBottom: 14 }}>
       <strong>{none.length ? `Payroll was not run for ${monthsText(none.map(g => g.ym))}.` : 'One payroll may be saved under the wrong month.'}</strong>
-      {none.length > 0 && ' Check what is already recorded before you run a month.'}
+      {none.length > 0 && ' Until you run it, the profit uses the salaries on the staff list. Check what is already recorded before you run a month.'}
       {gaps.map(g => {
         const typed = typedSum(g.typed);
         return (

@@ -3,7 +3,7 @@ import { builtyKey, builtyMessage, copyTrip, tripsWithBuilty, usualJobs } from '
 import PaidDialog from './pages/PaidDialog.jsx';
 import BackupPanel from './pages/BackupPanel.jsx';
 import PayrollDialog, { karachiToday, PayrollGaps, PayrollRecord } from './pages/PayrollDialog.jsx';
-import { monthDays, monthLabel, payrollGaps, payrollNote, salaryDate, shiftMonth } from './lib/payrollMonth.js';
+import { monthDays, monthLabel, monthsText, payrollGaps, payrollNote, salariesDue, salaryDate, shiftMonth } from './lib/payrollMonth.js';
 import * as API from "./api.js";
 import { downloadFullExcel, downloadLedgerExcel, downloadTableExcel, downloadTripsExcel } from './excel.js';
 import {
@@ -13,7 +13,7 @@ import {
   isBilled,
 } from './lib/balances.js';
 import { computeGstInvoice, tripWhtRate, whtLabel, whtRateOn, WHT_RATES } from './lib/tax.js';
-import { amountParts, buildClientLedger, buildVendorLedger, ledgerForPeriod, partyLedgers, periodName, periodRange, receivablesAging } from './lib/statement.js';
+import { amountParts, partsTotal, buildClientLedger, buildVendorLedger, ledgerForPeriod, partyLedgers, periodName, periodRange, receivablesAging } from './lib/statement.js';
 import NavIcon from './lib/NavIcon.jsx';
 import { companyProfit } from './lib/companyProfit.js';
 import { payrollRunsNotInExpenses, withRunningBalance, paidOut } from './lib/payrollCash.js';
@@ -1329,6 +1329,7 @@ const LedgerModal = ({party,entries,type,onClose,onPayment,canPay=true,onEditPay
                   <td style={{fontFamily:"monospace",fontSize:11,fontWeight:700,color:isC?"var(--nv)":"#6D28D9"}}>{e.vno}</td>
                   <td style={{maxWidth:220,whiteSpace:"normal"}}>
                     {e.desc}
+                    {e.detail&&<div style={{fontSize:10.5,color:"var(--mu)",marginTop:2}}>{e.detail}</div>}
                     {e.editedAt&&<div style={{fontSize:9,color:"#94A3B8",marginTop:2}}>✏ Edited {e.editedAt} by {e.editedBy||'user'} (was {pkr(e.oldAmount||0)})</div>}
                   </td>
                   <td className="c-nv fw7" style={{textAlign:"right"}}>
@@ -1505,7 +1506,7 @@ const Sparkline = ({data, color="#1B2A4A", h=28}) => {
 
 // ─── PAGES ───────────────────────────────────────────────
 const DashStatus = ({s}) => <Bdg s={s} cfg={ST}/>;
-const Dashboard = ({trips: recentTrips,clients,vendors,fleet,expenses=[],payroll=[],go,userRole="Super Admin"}) => {
+const Dashboard = ({trips: recentTrips,clients,vendors,fleet,expenses=[],payroll=[],staff=[],go,userRole="Super Admin"}) => {
   // App state holds only the newest 50 trips; the period filter needs every month.
   const [trips, setDashTrips] = useState(recentTrips);
   useEffect(() => {
@@ -1610,10 +1611,11 @@ const Dashboard = ({trips: recentTrips,clients,vendors,fleet,expenses=[],payroll
     : dHasFilter ? (periodMonths.length ? weeksOf(periodMonths[0]) : [])
     : monthData;
   const stripMonths = dHasFilter ? periodMonths.slice(-3) : monthData;
-  const coProfit = companyProfit({ tripProfit: prof, payroll, expenses, inPeriod: d =>
-    (!dFrom||d>=dFrom)&&(!dTo||d<=dTo)&&(!dMo||d.slice(0,7)===dMo)&&(!dYr||d.slice(0,4)===dYr) });
-  const missingPay = payrollGaps({ payroll, expenses, trips, today: karachiToday(),
+  // Months whose payroll is not run yet: their salaries are taken from the staff list until it is.
+  const due = salariesDue({ staff, payroll, expenses, trips, today: karachiToday(),
     from: dFrom||(dMo?dMo+'-01':dYr?dYr+'-01-01':''), to: dTo||(dMo?monthDays(dMo).to:dYr?dYr+'-12-31':'9999-12-31') });
+  const coProfit = companyProfit({ tripProfit: prof, payroll, expenses, due, inPeriod: d =>
+    (!dFrom||d>=dFrom)&&(!dTo||d<=dTo)&&(!dMo||d.slice(0,7)===dMo)&&(!dYr||d.slice(0,4)===dYr) });
   const MN_LONG = ["","Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
   const lowMarginN = overview ? overview.lowMarginCount : lowMarginActiveTrips(fdTrips).length;
   const tripTotal = overview?.tripCount ?? trips.length;
@@ -1635,7 +1637,7 @@ const Dashboard = ({trips: recentTrips,clients,vendors,fleet,expenses=[],payroll
         clear:()=>{setDMo('');setDYr('');setDFrom('');setDTo('');},
       }}
       kpis={{
-        profit:{value:pkr(coProfit.net),neg:coProfit.net<0,trip:pkr(prof),costs:pkr(coProfit.costs),noPayroll:!coProfit.runs&&!coProfit.manualSalaries,missing:payrollNote(missingPay),margin:rev?((prof/rev)*100).toFixed(1):0},
+        profit:{value:pkr(coProfit.net),neg:coProfit.net<0,trip:pkr(prof),costs:[["Staff salaries",coProfit.salaries],["Directors’ salaries",coProfit.directors],["Office expenses",coProfit.office]],noPayroll:!coProfit.salaries,missing:payrollNote(due),margin:rev?((prof/rev)*100).toFixed(1):0},
         receivable:{label:"Total receivable",value:pkr(recv),sub:clients.filter(c=>c.balance>0).length+" clients outstanding"+(dHasFilter?", as of today":""),pg:"clients"},
         payable:{label:"Total payable",value:pkr(pay),sub:vendors.filter(v=>v.balance>0).length+" vendors pending"+(dHasFilter?", as of today":""),pg:"vendors"},
         fleet:{value:onTrip+" of "+fleet.length},
@@ -3431,15 +3433,17 @@ const tilesHTML = list => `<div class="kpig" style="grid-template-columns:repeat
 /** One client's or vendor's ledger. `led` is what ledgerForPeriod returns and `when` is its period in words. */
 function printLedger(type, party, led, when, notes=[]) {
   const isC = type==='client', past = !!led.to && led.to < today();
-  const parts = e => { const p=amountParts(e); return p.length<2?'':`<div style="font-size:9.5px;color:#64748B;margin-top:2px">${p.map(([l,v],i)=>`${v<0?'− ':i?'+ ':''}${l} ${pkr(Math.abs(v))}`).join(' ')}</div>`; };
-  const says = [...notes, past&&`Balance today: <strong>${pkr(party.balance)}</strong>`].filter(Boolean);
+  const sums = p => p.map(([l,v],i)=>`${v<0?'− ':i?'+ ':''}${l} ${pkr(Math.abs(v))}`).join(' ');
+  const parts = e => { const p=amountParts(e); return p.length<2?'':`<div style="font-size:9.5px;color:#64748B;margin-top:2px">${sums(p)}</div>`; };
+  const weight = Math.round(led.rows.reduce((s,e)=>s+(e.weight||0),0)*100)/100;
+  const says = [led.trips>0&&`<strong>${led.trips} trip${led.trips===1?'':'s'}</strong>${weight?`, ${weight} tons`:''}: ${sums(partsTotal(led.rows))} = <strong>${pkr(led.debit)}</strong>`, ...notes, past&&`Balance today: <strong>${pkr(party.balance)}</strong>`].filter(Boolean);
   printHTML(`
     ${buildLH(`${isC?'CLIENT':'VENDOR'} LEDGER — ${esc(party.name.toUpperCase())}`,[{l:'Trips',v:led.trips},{l:'Payments',v:led.payments},{l:'Closing Balance',v:pkr(led.closing)}],`Period: ${when}`)}
     ${tilesHTML([[pkr(led.opening),'Opening balance'],[pkr(led.debit),isC?'Billed in this period':'Payable for this period’s trips','#B45309'],[pkr(led.credit),isC?'Received in this period':'Paid in this period','#166534'],[pkr(led.closing),`Closing balance${past?` on ${fmtDate(led.to)}`:''}`,'#1D4ED8']])}
     <div style="font-size:11px;color:#475569;margin:2px 0 4px"><strong style="color:#1B2A4A">${esc(party.name)}</strong>${[party.contact,party.phone,isC?party.creditDays&&`Credit days: ${party.creditDays}`:party.bank&&`Bank: ${party.bank}`].filter(Boolean).map(x=>` &nbsp;·&nbsp; ${esc(x)}`).join('')}</div>
     <div class="tw"><table><thead><tr><th>#</th><th>Date</th><th>Voucher</th><th>Description</th><th class="r">${isC?'Billed':'Payable'}</th><th class="r">${isC?'Received':'Paid'}</th><th class="r">Balance</th></tr></thead><tbody>
     ${led.opening||led.from?`<tr style="background:#FFFBEB"><td></td><td class="nowrap">${led.from||'—'}</td><td></td><td><strong>Opening balance</strong>${led.from?' (everything before this date)':''}</td><td class="r">—</td><td class="r">—</td><td class="r" style="font-weight:800">${pkr(led.opening)}</td></tr>`:''}
-    ${led.rows.map((e,i)=>`<tr${e.credit?' style="background:#F0FDF4"':''}><td class="nowrap" style="font-size:10px;color:#94A3B8">${i+1}</td><td class="nowrap">${e.date}</td><td style="font-family:monospace;font-size:10px">${esc(e.vno)}</td><td style="font-size:10.5px">${esc(e.desc)}${e.bank?` · ${esc(e.bank)}`:''}${parts(e)}</td><td class="r nv">${e.debit?pkr(e.debit):'—'}</td><td class="r gn">${e.credit?pkr(e.credit):'—'}</td><td class="r" style="font-weight:800">${pkr(e.balance)}</td></tr>`).join('')
+    ${led.rows.map((e,i)=>`<tr${e.credit?' style="background:#F0FDF4"':''}><td class="nowrap" style="font-size:10px;color:#94A3B8">${i+1}</td><td class="nowrap">${e.date}</td><td style="font-family:monospace;font-size:10px">${esc(e.vno)}</td><td style="font-size:10.5px">${esc(e.desc)}${e.bank?` · ${esc(e.bank)}`:''}${e.detail?`<div style="font-size:9.5px;color:#475569;margin-top:2px">${esc(e.detail)}</div>`:''}${parts(e)}</td><td class="r nv">${e.debit?pkr(e.debit):'—'}</td><td class="r gn">${e.credit?pkr(e.credit):'—'}</td><td class="r" style="font-weight:800">${pkr(e.balance)}</td></tr>`).join('')
       ||`<tr><td colspan="7" style="text-align:center;padding:20px;color:#64748B">No trips or payments in this period</td></tr>`}
     <tr class="tot"><td colspan="4" class="r">TOTAL, ${when.toUpperCase()}</td><td class="r am">${pkr(led.debit)}</td><td class="r am">${pkr(led.credit)}</td><td class="r am" style="font-size:14px">${pkr(led.closing)}</td></tr></tbody></table></div>
     ${says.length?`<div style="margin-top:10px;font-size:10.5px;color:#475569">${says.map(x=>`<div style="margin-top:3px">${x}</div>`).join('')}</div>`:''}
@@ -3537,8 +3541,9 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,pa
   const canSeeCosts = ['Super Admin','Manager Finance','Accounts Manager'].includes(userRole);
   // Salaries and office expenses belong to the whole company, not to one province, client or vendor.
   const tripOnly = !canSeeCosts||narrowed;
-  const coProfit = companyProfit({ tripProfit: totProf, payroll, expenses, inPeriod: inReportPeriod });
-  const missingPay = payrollNote(payrollGaps({ payroll, expenses, trips, today: karachiToday(), from, to: to||'9999-12-31' }));
+  const due = salariesDue({ staff, payroll, expenses, trips, today: karachiToday(), from, to: to||'9999-12-31' });
+  const coProfit = companyProfit({ tripProfit: totProf, payroll, expenses, due, inPeriod: inReportPeriod });
+  const missingPay = payrollNote(due);
   const live     = fTrips.filter(t=>t.status==='In Transit').length;
   // For one client, vendor or province, only the vehicles that carried its trips.
   const fleetHere = narrowed?fleet.filter(v=>fTrips.some(t=>t.vehicle===v.reg)):fleet;
@@ -3726,7 +3731,7 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,pa
     const mu=bTrips.reduce((s,t)=>s+(t.munshiyana||0),0);
     // Trip profit is the saved profit of each completed trip, the same figure every screen shows.
     const gross=totProf, other=gross-(rev-vc+mu);
-    const {salaries,runs,manualSalaries,directorRows,costs,office,officeRows,heldRows,held,net}=coProfit;
+    const {recorded,dueSalaries,dueMonths,runs,manualSalaries,directorRows,costs,office,officeRows,heldRows,held,net}=coProfit;
     const pct=v=>(rev>0?((v/rev)*100).toFixed(1):0)+'%';
     const cost=v=>v<0?`+${pkr(-v)}`:`(${pkr(v)})`;
     const salNote=[runs?`${runs} payroll run${runs===1?'':'s'}`:'no payroll recorded',manualSalaries?'plus manual entries':''].filter(Boolean).join(', ');
@@ -3752,12 +3757,13 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,pa
       ${tripOnly?`<div style="background:#FEF3C7;border:1px solid #FDE68A;border-radius:6px;padding:7px 12px;margin-top:10px;font-size:10.5px;color:#92400E">${canSeeCosts?'Salaries and office expenses belong to the whole company, so company profit is shown only without a province, client or vendor filter.':'Salaries and company profit are visible to finance roles only.'}</div>`:`
       <div class="sec-h">2. COMPANY PROFIT</div>
       <table><thead><tr><th>Description</th><th class="r">Amount (Rs)</th></tr></thead><tbody>
-      <tr><td>Staff Salaries (${salNote})</td><td class="r rd">(${pkr(salaries)})</td></tr>
+      <tr><td>Staff Salaries (${salNote})</td><td class="r rd">(${pkr(recorded)})</td></tr>
+      ${dueSalaries?`<tr><td>Staff salaries due, payroll not run yet: ${monthsText(dueMonths)}</td><td class="r rd">(${pkr(dueSalaries)})</td></tr>`:''}
       ${directorRows.map(r=>`<tr><td>Director salary, ${r.cat.replace('Drawing - ','')}</td><td class="r rd">${cost(r.amount)}</td></tr>`).join('')}
       ${officeRows.map(r=>`<tr><td>${r.cat}</td><td class="r rd">${cost(r.amount)}</td></tr>`).join('')}
       <tr><td><strong>Total office expenses</strong></td><td class="r rd">(${pkr(office)})</td></tr>
       <tr class="tot" style="background:#0f1c34"><td>COMPANY PROFIT</td><td class="r" style="color:#F59E0B;font-size:15px">${pkr(net)} <span style="font-size:10px;opacity:.8">(${pct(net)} margin)</span></td></tr></tbody></table>
-      ${missingPay?`<div style="background:#FEF3C7;border:1px solid #FDE68A;border-radius:6px;padding:7px 12px;margin-top:10px;font-size:10.5px;color:#92400E"><strong>${missingPay}</strong> The company profit above may be higher than it really is.</div>`:''}
+      ${missingPay?`<div style="background:#FEF3C7;border:1px solid #FDE68A;border-radius:6px;padding:7px 12px;margin-top:10px;font-size:10.5px;color:#92400E">${missingPay}</div>`:''}
       ${heldRows.length?`<div class="sec-h">NOT SUBTRACTED YET, WAITING FOR A DECISION</div>
       <table><tbody>${heldRows.map(r=>`<tr><td>${r.cat}</td><td class="r">${pkr(r.amount)}</td></tr>`).join('')}
       <tr><td><strong>Total</strong></td><td class="r nv">${pkr(held)}</td></tr></tbody></table>`:''}`}
@@ -4772,10 +4778,11 @@ export default function App() {
       sc(p.clients);
       sv(p.vendors);
     }).catch(() => {});
-    // The profit and cash reports must include what others entered since this user signed in.
-    if (page === 'reports') {
-      API.fetchExpenses().then(r => { if (live && r.data) sExp(r.data); }).catch(() => {});
-      if (['Super Admin', 'Manager Finance', 'Accounts Manager'].includes(user.role)) API.fetchPayrollHistory().then(r => { if (live && r.data) sPay(r.data); }).catch(() => {});
+    // The profit must include the payroll, staff and expenses that others entered since this user signed in.
+    if (['dashboard', 'reports'].includes(page)) {
+      const fresh = (load, set) => load().then(r => { if (live && r.data) set(r.data); }).catch(() => {});
+      fresh(API.fetchExpenses, sExp);
+      if (['Super Admin', 'Manager Finance', 'Accounts Manager'].includes(user.role)) { fresh(API.fetchPayrollHistory, sPay); fresh(API.fetchStaff, ss); }
     }
     return () => { live = false; };
   }, [page, user]);
@@ -4875,7 +4882,7 @@ export default function App() {
                 </button>
               </div>
             ) : (<>
-            {page==="dashboard"&&<Dashboard trips={trips} clients={clients} vendors={vendors} fleet={fleet} expenses={expenses} payroll={payroll} go={sp} userRole={user.role}/>}
+            {page==="dashboard"&&<Dashboard trips={trips} clients={clients} vendors={vendors} fleet={fleet} expenses={expenses} payroll={payroll} staff={staff} go={sp} userRole={user.role}/>}
             {page==="trips"&&<TripsPage canRecordPayments={["Super Admin","Manager Finance","Accounts Manager"].includes(user.role)} customBanks={customBanks} trips={trips} setTrips={st} clients={clients} setClients={sc} vendors={vendors} setVendors={sv} fleet={fleet} staff={staff} toast={toast} customVtypes={customVtypes} setCVT={sCVT} customProducts={customProducts} setCPR={sCPR} customDests={customDests} setCDST={sCDST} addOnly={isAddOnly(user.role)}/>}
             {page==="field"&&<FieldPage toast={toast}/>}
             {page==="fleet"&&<FleetPage fleet={fleet} setFleet={sf} trips={trips} toast={toast} addOnly={isAddOnly(user.role)}/>}

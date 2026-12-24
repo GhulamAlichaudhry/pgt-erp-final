@@ -1,6 +1,6 @@
 import { companyProfit, DIRECTOR_PAY, OFFICE_EXPENSES } from '../../../frontend/src/lib/companyProfit.js';
 import { EN, UR } from '../../../frontend/src/lib/askLabels.js';
-import { payrollGaps, payrollNote, salaryDate } from '../../../frontend/src/lib/payrollMonth.js';
+import { payrollNote, salariesDue } from '../../../frontend/src/lib/payrollMonth.js';
 import { previousWindow } from './dates.js';
 import { loadBilledTrips, loadClients, loadFleet, loadPayments, loadStaff, loadTrips, loadVendors } from './data.js';
 import { roleSatisfies } from './permissions.js';
@@ -28,8 +28,8 @@ export const allowedTopics = role => Object.keys(TOPICS).filter(t => roleSatisfi
 const inRange = (from, to) => ({ gte: from, lte: to });
 const sum = (rows, pick) => rows.reduce((s, r) => s + (Number(pick(r)) || 0), 0);
 
-async function loadPeriod(db, { from, to }) {
-  const [trips, expenses, payments, runs, salaryEntries] = await Promise.all([
+async function loadPeriod(db, { from, to }, today) {
+  const [trips, expenses, payments, runs, salaryEntries, staff] = await Promise.all([
     loadTrips(db, { from, to, take: 20000 }),
     db.expense.findMany({ where: { date: inRange(from, to) }, select: { id: true, date: true, amt: true, type: true, cat: true, desc: true }, orderBy: [{ date: 'desc' }, { id: 'desc' }] }),
     db.payment.findMany({
@@ -39,9 +39,9 @@ async function loadPeriod(db, { from, to }) {
     }),
     db.payrollRun.findMany({ select: { month: true, date: true, gross: true, net: true } }),
     db.expense.findMany({ where: { cat: 'Salaries' }, select: { date: true, cat: true, desc: true, amt: true, type: true } }),
+    db.staff.findMany({ where: { status: { not: 'Deleted' } }, select: { id: true, salary: true, status: true, joinDate: true } }),
   ]);
-  // A salary belongs to the month the staff worked, not to the day it was paid.
-  const payroll = runs.filter(r => { const d = salaryDate(r); return d >= from && d <= to; });
+  const due = salariesDue({ staff, payroll: runs, expenses: salaryEntries, trips: trips.trips, from, to, today });
   const done = summarizeTrips(trips.trips);
   const received = payments.filter(p => p.partyType === 'client');
   const vendorPaid = payments.filter(p => p.partyType === 'vendor');
@@ -51,7 +51,8 @@ async function loadPeriod(db, { from, to }) {
     trips: trips.trips, truncated: trips.truncated, done, expenses, out, otherIn, received, vendorPaid,
     receivedTotal: sum(received, p => p.amount), vendorTotal: sum(vendorPaid, p => p.amount),
     outTotal: sum(out, e => e.amt), otherInTotal: sum(otherIn, e => e.amt),
-    company: companyProfit({ tripProfit: done.netProfit, payroll, expenses }), runs, salaryEntries,
+    // A salary belongs to the month the staff worked, not to the day it was paid.
+    company: companyProfit({ tripProfit: done.netProfit, payroll: runs, expenses: [...expenses.filter(e => e.cat !== 'Salaries'), ...salaryEntries], due, inPeriod: d => d >= from && d <= to }), due,
   };
 }
 
@@ -118,7 +119,7 @@ export async function quickReport(prisma, { topic, from, to, heads, office, role
   }
 
   const prevRange = from > '2000-01-01' ? previousWindow(from, to) : null;
-  const [now, before] = await Promise.all([loadPeriod(db, { from, to }), prevRange ? loadPeriod(db, prevRange) : null]);
+  const [now, before] = await Promise.all([loadPeriod(db, { from, to }, today), prevRange ? loadPeriod(db, prevRange, today) : null]);
   if (prevRange) base.previous = prevRange;
   const was = pick => (before ? { prev: Math.round(pick(before) || 0) } : {});
   base.truncated = now.truncated;
@@ -160,8 +161,7 @@ export async function quickReport(prisma, { topic, from, to, heads, office, role
     const c = now.company;
     base.cards = [T.company(), T.tripProfit(), money('salaries', c.salaries), money('directors', c.directors), money('office', c.office), T.expected()];
     base.tables = [{ id: 'profitSteps', columns: ['line', 'amount'], total: 0, rows: [[{ key: 'tripProfit' }, c.tripProfit], [{ key: 'salaries' }, -c.salaries], [{ key: 'directors' }, -c.directors], [{ key: 'office' }, -c.office], [{ key: 'companyProfit' }, c.net]] }];
-    const missing = payrollGaps({ payroll: now.runs, expenses: now.salaryEntries, trips: now.trips, from, to, today }).filter(g => !g.maybe);
-    if (missing.length) { base.warning = 'missingPayroll'; base.missingPayroll = missing.map(g => ({ ym: g.ym, typed: g.typed.map(e => ({ amt: e.amt })) })); }
+    if (now.due.length) { base.warning = 'missingPayroll'; base.missingPayroll = now.due; }
     else if (!c.runs && !c.manualSalaries) base.warning = 'noPayroll';
   }
   return base;

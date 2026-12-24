@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { companyProfit } from '../../frontend/src/lib/companyProfit.js';
-import { advanceOn, monthDays, monthKey, monthLabel, monthsText, namedMonth, payrollGaps, payrollNote, payrollRows, salaryDate, settleLines, shiftMonth } from '../../frontend/src/lib/payrollMonth.js';
+import { advanceOn, monthDays, monthKey, monthLabel, monthsText, namedMonth, payrollGaps, payrollNote, payrollRows, salariesDue, salaryDate, settleLines, shiftMonth, typedSalaryDate } from '../../frontend/src/lib/payrollMonth.js';
 
 const today = '2026-12-23';
 
@@ -52,8 +52,7 @@ test('two payrolls in one month point to the month before, and it is not offered
   const first = { id: 1, month: 'July 2026', date: '2026-07-01', gross: 509000 }; const second = { id: 2, month: 'July 2026', date: '2026-07-31', gross: 489000 };
   const gaps = payrollGaps({ trips, payroll: [second, first], today });
   assert.deepEqual(gaps.map(g => [g.ym, g.maybe?.id ?? null]), [['2026-06', 1], ['2026-08', null]]);
-  assert.equal(payrollNote(gaps), 'Payroll was not run for August 2026, so those salaries are not subtracted.');
-  assert.equal(payrollNote(gaps.slice(0, 1)), '');
+  assert.deepEqual(salariesDue({ trips, payroll: [second, first], today, to: '2026-08-31', staff: [{ id: 'A', status: 'Active', salary: 1000 }] }).map(g => g.ym), ['2026-08']);
   // One late payroll alone, or two at the end of a month, say nothing about the month before.
   assert.equal(payrollGaps({ trips, payroll: [first], today })[0].maybe, null);
   assert.equal(payrollGaps({ trips, payroll: [{ ...first, date: '2026-07-20' }, second], today })[0].maybe, null);
@@ -71,10 +70,60 @@ test('the month in a typed entry is read from its words', () => {
   for (const plain of ['Paid to Marwan', 'Paid to Salman Sweeper', 'may be paid later', 'Janab Akhtar salary', '', null, 'Salary March 2019']) assert.equal(at('2026-06-01', plain), null);
 });
 
-test('the note says what is recorded, in English and Urdu', () => {
-  const gaps = [{ ym: '2026-10', typed: [{ amt: 350000 }] }, { ym: '2026-11', typed: [{ amt: 350000 }] }];
-  assert.equal(payrollNote(gaps), 'Payroll was not run for October and November 2026. Cash Flow has Rs 700,000 of salaries typed by hand for them.');
-  assert.match(payrollNote(gaps, 'ur'), /^اکتوبر اور نومبر 2026 کا پے رول نہیں چلا۔ .*Rs 700,000/);
+const people = [
+  { id: 'A', status: 'Active', salary: 300000, joinDate: '2025-01-01' }, { id: 'B', status: 'Active', salary: 200000 },
+  { id: 'C', status: 'Active', salary: 30000, joinDate: '2026-12-05' }, { id: 'D', status: 'Inactive', salary: 99000 },
+];
+const live = {
+  trips: ['2026-09-10', '2026-10-10', '2026-11-10', '2026-12-10'].map(date => ({ date })), staff: people, today,
+  payroll: [{ month: 'September 2026', date: '2026-09-29', gross: 500000 }],
+  expenses: [
+    ...['10', '11', '12'].flatMap(m => ['Faiz Ahmed Faiz', 'Muhammad Awais Ch'].map(d => ({ date: `2026-${m}-01`, cat: `Drawing - ${d}`, desc: 'Salary', amt: 350000, type: 'out' }))),
+    typed('2026-10-01', 'Salary for the Month of October 2026', 350000), typed('2026-12-01', 'Salary for the month of November 2026', 350000),
+  ],
+};
+const profitOf = (data, from = '2000-01-01', to = '9999-12-31') => companyProfit({ tripProfit: 0, ...data, due: salariesDue({ ...data, from, to }), inPeriod: d => d >= from && d <= to });
+
+test('staff salaries leave the profit even when payroll is not run yet', () => {
+  assert.deepEqual(salariesDue(live), [
+    { ym: '2026-10', typed: 350000, full: 500000, amount: 150000 }, // the rest of the staff list; nothing counts twice
+    { ym: '2026-11', typed: 350000, full: 500000, amount: 150000 },
+    { ym: '2026-12', typed: 0, full: 530000, amount: 530000 },      // the running month, with the person who joined in it
+  ]);
+  const month = m => profitOf(live, `2026-${m}-01`, monthDays(`2026-${m}`).to);
+  assert.deepEqual(['09', '10', '11', '12'].map(m => [month(m).salaries, month(m).directors]), [[500000, 0], [500000, 700000], [500000, 700000], [530000, 700000]]);
+  // The months add up to the whole, so no salary is lost or counted twice.
+  assert.equal(['09', '10', '11', '12'].reduce((sum, m) => sum + month(m).net, 0), profitOf(live).net);
+  assert.equal(profitOf(live).net, -(500000 * 3 + 530000 + 700000 * 3));
+});
+
+test('running payroll replaces the expected salary, and only then', () => {
+  const ran = { ...live, payroll: [...live.payroll, { month: 'October 2026', date: '2026-12-24', gross: 480000 }], expenses: live.expenses.filter(e => e.date !== '2026-10-01' || e.cat !== 'Salaries') };
+  const october = profitOf(ran, '2026-10-01', '2026-10-31');
+  assert.deepEqual([october.recorded, october.dueSalaries, october.salaries], [480000, 0, 480000]);
+  assert.deepEqual(profitOf(ran).dueMonths, ['2026-11', '2026-12']);
+});
+
+test('the running month counts only when the filter covers it from its first day', () => {
+  const due = (from, to) => salariesDue({ ...live, from, to }).map(g => g.ym);
+  assert.deepEqual(due('2026-12-01', '2026-12-31'), ['2026-12']);
+  assert.deepEqual(due('2026-12-01', today), ['2026-12']);
+  assert.deepEqual(due('2026-12-20', today), []);
+  assert.deepEqual(due('2026-12-01', '2026-12-10'), []);
+  assert.deepEqual(due('2026-10-01', '2026-11-30'), ['2026-10', '2026-11']);
+  assert.deepEqual(salariesDue({ ...live, today: '2026-12-31' }).map(g => g.ym), ['2026-10', '2026-11', '2026-12']);
+  assert.deepEqual(salariesDue({ ...live, today: '2027-01-01' }).map(g => g.ym), ['2026-10', '2026-11', '2026-12'], 'December is finished, January has no trips yet');
+});
+
+test('a typed salary counts in the month it names, others on their date', () => {
+  assert.equal(typedSalaryDate({ date: '2026-12-01', desc: 'Salary for the month of November 2026' }), '2026-11-30');
+  assert.equal(typedSalaryDate({ date: '2026-04-02', desc: 'Paid to Salman Sweeper' }), '2026-04-02');
+});
+
+test('the note says what is subtracted, in English and Urdu', () => {
+  assert.equal(payrollNote(salariesDue(live)), 'Payroll is not run yet for October, November and December 2026. Until then, Rs 1,530,000 of salaries from the staff list is subtracted for them (Rs 700,000 of it was typed by hand in Cash Flow).');
+  assert.match(payrollNote(salariesDue(live), 'ur'), /^اکتوبر، نومبر اور دسمبر 2026 کا پے رول ابھی نہیں چلا۔ .*Rs 1,530,000/);
+  assert.equal(payrollNote(salariesDue({ ...live, staff: [], expenses: [] }).slice(0, 1)), 'Payroll was not run for October 2026, so those salaries are not subtracted.');
   assert.equal(payrollNote([]), '');
 });
 

@@ -15,6 +15,12 @@ export function chronological(rows) {
 /** A short voucher number for a payment. New payments have a long code, and its last letters are enough to find it. */
 const voucher = id => (String(id).length > 8 ? String(id).slice(-6).toUpperCase() : id);
 
+/** The rest of what was entered for a trip: vehicle type, weight, rate per ton and bill of lading. */
+const tripDetail = (t, mode, rate) => [
+  t.vtype, Number(t.weight) > 0 && `${t.weight} T`,
+  mode === 'perTon' && Number(rate) > 0 && `Rs ${Number(rate).toLocaleString('en-PK')} per ton`, t.bl && `BL ${t.bl}`,
+].filter(Boolean).join(' · ');
+
 export function buildClientLedger(client, trips, manualPayments) {
   const entries = [];
   let bal = client.ob || 0;
@@ -35,7 +41,7 @@ export function buildClientLedger(client, trips, manualPayments) {
       id: 't-' + t.id, date: t.date, vno: `INV-${t.builty || t.id}`,
       desc: `${t.vehicle} · ${t.product} · ${t.route}`,
       debit: totalDebit, credit: 0, balance: bal,
-      statusBadge: t.status,
+      statusBadge: t.status, detail: tripDetail(t, t.freightMode, t.cRate), weight: Number(t.weight) || 0,
       halting: halt, freightOnly: t.cFreight || 0, wsc,
       isGST, gstPct: t.gstPct || '16', gstDeduct20: t.gstDeduct20 || false,
       gstAmount: t.gstAmount || 0, gstDeduction: t.gstDeduction || 0,
@@ -84,6 +90,7 @@ export function buildVendorLedger(vendor, trips, manualPayments) {
       desc: `${t.vehicle} · ${t.product} · ${t.route} · [${t.status}]`,
       debit: netPayable, credit: 0, balance: bal,
       munshiyana: mu, vendorHalting: vh, clientHalting: ch, vwsc, vFreightOnly: t.vFreight || 0,
+      detail: tripDetail(t, t.vFreightMode, t.vRate), weight: Number(t.weight) || 0,
     });
   });
   (manualPayments || [])
@@ -142,6 +149,13 @@ export function amountParts(e) {
       ['Weigh station', e.wsc]];
   const other = (e.debit || 0) - parts.reduce((s, [, v]) => s + (v || 0), 0);
   return [...parts, ['Other', other]].filter(([, v]) => v);
+}
+
+/** The same parts added up over the rows of a ledger. */
+export function partsTotal(rows = []) {
+  const by = new Map();
+  for (const e of rows) for (const [label, v] of amountParts(e)) by.set(label, (by.get(label) || 0) + v);
+  return [...by];
 }
 
 /** The ledger of every client or vendor for one period: opening, billed, paid and closing amounts with their rows. */

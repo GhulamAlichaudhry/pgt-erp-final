@@ -52,6 +52,7 @@ router.get('/:id/statement', async (req, res, next) => {
       vFreight: t.vFreight, munshiyana: t.munshiyana, vendorHalting: t.vendorHalting,
       clientHalting: t.clientHalting, vendorWeightStation: t.vendorWeightStation,
       vehicle: t.vehicle?.reg || '', product: t.product, route: t.route, builty: t.builty,
+      vtype: t.vtype, weight: t.weight, bl: t.bl, vFreightMode: t.vFreightMode, vRate: t.vRate,
     }));
     return res.json({ data: buildVendorLedger(vendor, flat, payments) });
   } catch (e) { next(e); }

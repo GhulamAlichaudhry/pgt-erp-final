@@ -6,7 +6,7 @@ import { partyLedgers } from './lib/statement.js';
 import { tripWhtRate, whtLabel } from './lib/tax.js';
 import { companyProfit } from './lib/companyProfit.js';
 import { withRunningBalance } from './lib/payrollCash.js';
-import { payrollGaps, payrollNote, salaryDate } from './lib/payrollMonth.js';
+import { monthsText, payrollNote, salariesDue, salaryDate } from './lib/payrollMonth.js';
 import XLSXStyle from 'xlsx-js-style';
 
 const CO = {
@@ -478,7 +478,7 @@ function sheetExpenses(expenses,opening=0) {
 // ══════════════════════════════════════════════════════════════
 // SHEET 8 — P&L
 // ══════════════════════════════════════════════════════════════
-function sheetPnL(trips,payroll,expenses,{range={},tripOnly=false}={}) {
+function sheetPnL(trips,payroll,expenses,{range={},tripOnly=false,due=[]}={}) {
   const ws={}, NC=4;
   let r=header(ws,'PROFIT & LOSS STATEMENT',NC);
 
@@ -498,7 +498,7 @@ function sheetPnL(trips,payroll,expenses,{range={},tripOnly=false}={}) {
   // Saved profit of each completed trip, the same figure the app shows.
   const gross = trips.reduce((s,t)=>s+n(t.profit),0);
   const adjust = gross - (rev + wsc - vc + mu);
-  const { salaries: sal, runs: salRuns, directorRows, costs, officeRows, heldRows, net } = companyProfit({ tripProfit: gross, payroll, expenses, inPeriod: within(range) });
+  const { recorded, dueSalaries, dueMonths, runs: salRuns, directorRows, costs, officeRows, heldRows, net } = companyProfit({ tripProfit: gross, payroll, expenses, due, inPeriod: within(range) });
 
   r=kpis(ws,r,[{l:'Total Revenue (Rs)',v:rev},{l:'Direct Costs (Rs)',v:vc-mu},{l:'Trip Profit (Rs)',v:gross},tripOnly?{l:'Trip Margin',v:`${rev>0?((gross/rev)*100).toFixed(1):0}%`}:{l:'Company Profit (Rs)',v:net}],NC);
 
@@ -558,8 +558,9 @@ function sheetPnL(trips,payroll,expenses,{range={},tripOnly=false}={}) {
     ref(ws,r,NC-1); return ws;
   }
   r=sec(ws,r,'📤  INDIRECT COSTS',NC);
-  row(`Staff Salaries (${salRuns ? `${salRuns} payroll run${salRuns===1?'':'s'}` : 'no payroll recorded'})`,sal,false,S.mRed(false));
-  const missingPay = salRuns ? payrollNote(payrollGaps({ payroll, expenses, trips, today: new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Karachi'}), from: range.from||'', to: range.to||'9999-12-31' })) : '';
+  row(`Staff Salaries (${salRuns ? `${salRuns} payroll run${salRuns===1?'':'s'}` : 'no payroll recorded'})`,recorded,false,S.mRed(false));
+  if(dueSalaries) row(`Staff salaries due, payroll not run yet: ${monthsText(dueMonths)}`,dueSalaries,true,S.mRed(true));
+  const missingPay = payrollNote(due);
   if(missingPay){
     const noteS={font:{name:'Calibri',sz:9,italic:true,color:{rgb:'92400E'}},fill:{fgColor:{rgb:'FEF3C7'}},alignment:{horizontal:'left',vertical:'center',indent:1},border:allBorder()};
     wc(ws,r,0,`  ${missingPay}`,noteS);
@@ -592,7 +593,7 @@ const LEDGER_PARTS = {
 };
 function sheetLedger(type, ledgers) {
   const ws={}, isC=type==='client', parts=LEDGER_PARTS[type];
-  const COLS=['Date',isC?'Client Name':'Vendor / Broker','Voucher #','Description',...parts.map(p=>p[0]),isC?'Billed (Rs)':'Payable (Rs)',isC?'Received (Rs)':'Paid (Rs)','Balance (Rs)'];
+  const COLS=['Date',isC?'Client Name':'Vendor / Broker','Voucher #','Description','Details',...parts.map(p=>p[0]),isC?'Billed (Rs)':'Payable (Rs)',isC?'Received (Rs)':'Paid (Rs)','Balance (Rs)'];
   const NC=COLS.length, D=NC-3, side=isC?'1D4ED8':'DC2626';
   const sum=k=>ledgers.reduce((t,l)=>t+n(l[k]),0);
   let r=header(ws,isC?'CLIENT ACCOUNT LEDGER':'VENDOR / BROKER LEDGER',NC);
@@ -603,12 +604,12 @@ function sheetLedger(type, ledgers) {
     const edge={style:'medium',color:{rgb:isC?'3B82F6':'7C3AED'}};
     const secS={font:{name:'Calibri',bold:true,sz:11,color:{rgb:isC?'1B2A4A':'4C1D95'}},fill:{fgColor:{rgb:isC?'DBEAFE':'EDE9FE'}},alignment:{horizontal:'left',vertical:'center',indent:1},border:{top:edge,bottom:edge}};
     mg(ws,r,0,r,NC-1); line([`  ${l.party.name}`,...blank(NC-1)],secS);
-    line(COLS,c=>c>3?S.colHR:S.colH);
+    line(COLS,c=>c>4?S.colHR:S.colH);
     if(l.opening||l.from) line([l.from||'',l.party.name,'','Opening balance',...blank(NC-5),n(l.opening)],c=>c===NC-1?S.mNavy(false):S.dLB(false));
     l.rows.forEach((e,i)=>{
       const a=i%2!==0, trip=String(e.id).startsWith('t-');
-      line([e.date,l.party.name,e.vno,e.desc+(e.bank?` · ${e.bank}`:''),...parts.map(([,get])=>{const v=trip?get(e):'';return typeof v==='string'?v:n(v);}),n(e.debit),n(e.credit),n(e.balance)],
-        c=>c===0||c===2?S.dRs(a):c<4?S.dL(a):c<D?S.dR(a):c===D+1?(e.credit?S.mGreen(a):S.dR(a)):c===D?(e.debit?S.mNavy(a):S.dR(a)):S.mNavy(a));
+      line([e.date,l.party.name,e.vno,e.desc+(e.bank?` · ${e.bank}`:''),e.detail||'',...parts.map(([,get])=>{const v=trip?get(e):'';return typeof v==='string'?v:n(v);}),n(e.debit),n(e.credit),n(e.balance)],
+        c=>c===0||c===2||c===4?S.dRs(a):c<4?S.dL(a):c<D?S.dR(a):c===D+1?(e.credit?S.mGreen(a):S.dR(a)):c===D?(e.debit?S.mNavy(a):S.dR(a)):S.mNavy(a));
     });
     if(!l.rows.length) line(['','','','No trips or payments',...blank(NC-4)],S.dRs(false));
     const cbS={font:{name:'Calibri',bold:true,sz:10,color:{rgb:C.white}},fill:{fgColor:{rgb:l.closing>0?side:'166534'}},alignment:{horizontal:'right',vertical:'center',indent:1},numFmt:'#,##0'};
@@ -617,7 +618,7 @@ function sheetLedger(type, ledgers) {
     mg(ws,r,0,r,NC-1); line(blank(NC),S.blank);
   });
   r=footer(ws,r,NC);
-  ws['!cols']=[12,28,12,52,...parts.map(()=>14),15,15,26].map(w=>({wch:w}));
+  ws['!cols']=[12,28,12,52,38,...parts.map(()=>14),15,15,26].map(w=>({wch:w}));
   ref(ws,r,NC-1); return ws;
 }
 
@@ -678,6 +679,7 @@ export function downloadFullExcel({trips,logTrips=trips,clients=[],vendors=[],fl
   const cl=partyLedgers('client',clients,trips,range).filter(busy), vn=partyLedgers('vendor',vendors,trips,range).filter(busy);
   const asParty=l=>({...l.party,ob:l.opening,balance:l.closing});
   const cash=(expenses||[]).filter(e=>e.date&&inPeriod(e.date));
+  const due=salariesDue({staff,payroll:payroll||[],expenses:expenses||[],trips,from:range.from||'',to:range.to||'9999-12-31',today:new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Karachi'})});
   const before=range.from?withRunningBalance((expenses||[]).filter(e=>e.date&&e.date<range.from)).at(-1)?.balance||0:0;
   const make={
     summary:()=>['📊 Summary',sheetSummary(logTrips,cl.map(asParty),vn.map(asParty),fleet,staff,cash)],
@@ -689,7 +691,7 @@ export function downloadFullExcel({trips,logTrips=trips,clients=[],vendors=[],fl
     fleet:()=>['🚛 Fleet',sheetFleet(fleet,logTrips)],
     staff:()=>['👤 Staff',sheetStaff(staff,(payroll||[]).filter(p=>p.date&&inPeriod(salaryDate(p))))],
     cash:()=>['💳 Expenses',sheetExpenses(cash,before)],
-    pnl:()=>['📈 P&L',sheetPnL(logTrips.filter(isBilled),payroll||[],expenses||[],{range,tripOnly})],
+    pnl:()=>['📈 P&L',sheetPnL(logTrips.filter(isBilled),payroll||[],expenses||[],{range,tripOnly,due})],
   };
   return save(name,scope,()=>sheets.map(k=>make[k]()));
 }
