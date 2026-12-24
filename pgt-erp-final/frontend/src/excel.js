@@ -1,11 +1,12 @@
 // src/excel.js  —  PGT International ERP  —  Professional Excel Reports
 // Uses xlsx-js-style for full cell formatting (colors, fonts, borders, alignment)
 
-import { isBilled, expectedProfit, tripClientBilled } from './lib/balances.js';
-import { chronological } from './lib/statement.js';
+import { isBilled, expectedProfit } from './lib/balances.js';
+import { partyLedgers } from './lib/statement.js';
+import { tripWhtRate, whtLabel } from './lib/tax.js';
 import { companyProfit } from './lib/companyProfit.js';
 import { withRunningBalance } from './lib/payrollCash.js';
-import { payrollGaps, payrollNote } from './lib/payrollMonth.js';
+import { payrollGaps, payrollNote, salaryDate } from './lib/payrollMonth.js';
 import XLSXStyle from 'xlsx-js-style';
 
 const CO = {
@@ -80,6 +81,9 @@ function ref(ws, maxR, maxC) {
   ws['!ref'] = XLSXStyle.utils.encode_range({r:0,c:0},{r:maxR,c:maxC});
 }
 
+// What the file being written covers, such as 'November 2026 · Vendor: X'. It is printed on every sheet.
+let scopeText = '';
+
 // ── LETTERHEAD ──────────────────────────────────────────────────
 function header(ws, title, NC) {
   const dt = new Date().toLocaleDateString('en-PK',{day:'2-digit',month:'long',year:'numeric'});
@@ -91,7 +95,7 @@ function header(ws, title, NC) {
   for(let c=1;c<NC;c++) wc(ws,1,c,'',S.coInfo);
   mg(ws,1,0,1,NC-1);
 
-  wc(ws,2,0,`  ${title}`,S.reportTitle);
+  wc(ws,2,0,`  ${title}${scopeText?`   |   ${scopeText}`:''}`,S.reportTitle);
   for(let c=1;c<NC-1;c++) wc(ws,2,c,'',S.reportTitle);
   wc(ws,2,NC-1,`Generated: ${dt}  `,S.rptDate);
   mg(ws,2,0,2,NC-2);
@@ -185,7 +189,7 @@ function sheetSummary(trips,clients,vendors,fleet,staff,expenses) {
     ['Net Position (Rs)',totRecv-totPay,'Receivable minus Payable'],
     ['Office Cash In',expIn,'Cash received in office'],
     ['Office Cash Out',expOut,'Expenses paid from cash'],
-    ['Net Office Cash',expIn-expOut,'Closing balance'],
+    ['Net Office Cash',expIn-expOut,'Cash in minus cash out'],
   ].forEach(([lbl,val,note],i)=>{
     const a=i%2!==0;
     wc(ws,r,0,lbl,S.dLB(a)); mg(ws,r,0,r,2);
@@ -222,10 +226,10 @@ function sheetTrips(trips) {
   const ws={};
   const COLS=['#','Date','Vehicle','Type','Client','Broker','Builty #','BL #','Product','Route','Wt(T)',
     'Co. Freight','Wt.Station','V.Halting','V. Freight','Munshiyana','L/Shift','Net Profit',
-    'GST?','GST %','GST Amt','Inc.Tax(6%)','Invoice Total','Status'];
+    'GST?','GST %','GST Amt','Tax %','Withholding Tax','Invoice Total','Status'];
   const WCH =[5,   11,   12,       14,    22,       20,      9,         12,    14,        30,     9,
     14,           11,        10,       14,           11,          11,       14,
-    7,     7,      12,        12,           14,           12];
+    7,     7,      12,        7,      15,       14,           12];
   const NC=COLS.length;
   let r=header(ws,'LOG BOOK — COMPLETE TRIP REGISTER',NC);
 
@@ -266,9 +270,10 @@ function sheetTrips(trips) {
     wc(ws,r,18,gstFlag,gstStyle);
     wc(ws,r,19,t.isGSTInvoice?(t.gstPct||16)+'%':'—',S.dRs(a));
     wc(ws,r,20,n(t.gstAmount),n(t.gstAmount)>0?S.mGreen(a):S.dRs(a));
-    wc(ws,r,21,n(t.incomeTax),n(t.incomeTax)>0?S.mRed(a):S.dRs(a));
-    wc(ws,r,22,n(t.invoiceTotal||t.cFreight),S.mNavy(a));
-    wc(ws,r,23,t.status||'',S.dL(a)); r++;
+    wc(ws,r,21,t.isGSTInvoice?tripWhtRate(t)+'%':'—',S.dRs(a));
+    wc(ws,r,22,n(t.incomeTax),n(t.incomeTax)>0?S.mRed(a):S.dRs(a));
+    wc(ws,r,23,n(t.invoiceTotal||t.cFreight),S.mNavy(a));
+    wc(ws,r,24,t.status||'',S.dL(a)); r++;
   });
 
   const totRow=['','',`TOTAL  (${trips.length} trips)`,'','','','','','','','',
@@ -277,7 +282,7 @@ function sheetTrips(trips) {
     trips.reduce((s,t)=>s+n(t.munshiyana),0),
     trips.reduce((s,t)=>s+n(t.localShift),0),
     totProf,
-    trips.filter(t=>t.isGSTInvoice).length+' GST','','','','',''];
+    trips.filter(t=>t.isGSTInvoice).length+' GST','','','','','',''];
   totRow.forEach((v,c)=>{
     if(c===11) wc(ws,r,c,n(v),S.totAmber);
     else if(c===17) wc(ws,r,c,n(v),n(v)>=0?S.totGreen:S.totRed);
@@ -291,87 +296,30 @@ function sheetTrips(trips) {
 }
 
 // ══════════════════════════════════════════════════════════════
-// SHEET 3 — CLIENTS RECEIVABLE
+// SHEETS 3 AND 4 — CLIENTS RECEIVABLE, VENDORS PAYABLE
 // ══════════════════════════════════════════════════════════════
-function sheetClients(clients,trips) {
-  const ws={};
-  const COLS=['#','Client Name','Contact','Phone','Email','Address','Credit Days','Opening Bal.','Trips','Total Billed','Outstanding'];
-  const WCH =[5,   28,           16,        13,     20,     26,        10,            14,            7,      15,            16];
-  const NC=COLS.length;
-  let r=header(ws,'CLIENTS — RECEIVABLE ACCOUNTS',NC);
-
-  const totRecv=clients.reduce((s,c)=>s+n(c.balance),0);
-  const totBilled=clients.reduce((s,cl)=>s+trips.filter(t=>t.client===cl.name&&isBilled(t)).reduce((x,t)=>x+n(t.cFreight),0),0);
-  r=kpis(ws,r,[{l:'Total Clients',v:clients.length},{l:'Total Receivable (Rs)',v:totRecv},{l:'Total Billed (Rs)',v:totBilled},{l:'With Balance',v:clients.filter(c=>c.balance>0).length}],NC);
-
-  COLS.forEach((h,c)=>wc(ws,r,c,h,c>=6?S.colHR:S.colH)); r++;
-
-  clients.forEach((cl,i)=>{
+function sheetBalances(type, ledgers) {
+  const ws={}, isC=type==='client';
+  const own=isC
+    ? [['Client Name',28,p=>p.name],['Contact',16,p=>p.contact],['Phone',13,p=>p.phone],['Email',20,p=>p.email],['Address',26,p=>p.address],['Credit Days',10,p=>p.creditDays]]
+    : [['Vendor / Broker Name',28,p=>p.name],['Type',12,p=>p.type||'broker'],['Phone',13,p=>p.phone],['Bank',18,p=>p.bank]];
+  const money=[['Opening Balance',15,'opening'],['Completed Trips',12,'trips'],[isC?'Billed':'Payable for Trips',15,'debit'],[isC?'Received':'Paid',15,'credit'],['Closing Balance',16,'closing']];
+  const NC=1+own.length+money.length, at=1+own.length;
+  const sum=k=>ledgers.reduce((t,l)=>t+n(l[k]),0);
+  let r=header(ws,isC?'CLIENTS — RECEIVABLE ACCOUNTS':'VENDORS / BROKERS — PAYABLE ACCOUNTS',NC);
+  r=kpis(ws,r,[{l:'Opening (Rs)',v:sum('opening')},{l:isC?'Billed (Rs)':'Payable for Trips (Rs)',v:sum('debit')},{l:isC?'Received (Rs)':'Paid (Rs)',v:sum('credit')},{l:'Closing (Rs)',v:sum('closing')}],NC);
+  ['#',...own.map(c=>c[0]),...money.map(c=>c[0])].forEach((h,c)=>wc(ws,r,c,h,c>=at?S.colHR:S.colH)); r++;
+  ledgers.forEach((l,i)=>{
     const a=i%2!==0;
-    const clT=trips.filter(t=>t.client===cl.name);
-    const clR=clT.filter(isBilled).reduce((s,t)=>s+n(t.cFreight),0);
     wc(ws,r,0,i+1,S.dR(a));
-    wc(ws,r,1,cl.name,S.dLB(a));
-    wc(ws,r,2,cl.contact||'',S.dL(a));
-    wc(ws,r,3,cl.phone||'',S.dRs(a));
-    wc(ws,r,4,cl.email||'',S.dRs(a));
-    wc(ws,r,5,cl.address||'',S.dRs(a));
-    wc(ws,r,6,cl.creditDays,S.dR(a));
-    wc(ws,r,7,n(cl.ob),S.mNavy(a));
-    wc(ws,r,8,clT.length,S.dR(a));
-    wc(ws,r,9,clR,S.mNavy(a));
-    wc(ws,r,10,n(cl.balance),n(cl.balance)>0?S.mGreen(a):S.dR(a)); r++;
+    own.forEach(([,,get],c)=>wc(ws,r,c+1,get(l.party)??'',c===0?S.dLB(a):S.dRs(a)));
+    money.forEach(([,,k],c)=>wc(ws,r,at+c,n(l[k]),k==='trips'?S.dR(a):k==='closing'?(n(l[k])>0?(isC?S.mGreen(a):S.mRed(a)):S.dR(a)):S.mNavy(a)));
+    r++;
   });
-
-  ['',' '+clients.length+' clients','','','','','','',trips.length,totBilled,totRecv].forEach((v,c)=>{
-    if(c===9) wc(ws,r,c,n(v),S.totAmber);
-    else if(c===10) wc(ws,r,c,n(v),S.totGreen);
-    else wc(ws,r,c,v,c===1?S.totLbl:S.totL);
-  }); r++;
-
+  for(let c=0;c<at;c++) wc(ws,r,c,c===1?`  ${ledgers.length} ${isC?'clients':'vendors'}`:'',c===1?S.totLbl:S.totL);
+  money.forEach(([,,k],c)=>wc(ws,r,at+c,sum(k),k==='closing'?(isC?S.totGreen:S.totRed):S.totAmber)); r++;
   r=footer(ws,r,NC);
-  ws['!cols']=WCH.map(w=>({wch:w}));
-  ref(ws,r,NC-1); return ws;
-}
-
-// ══════════════════════════════════════════════════════════════
-// SHEET 4 — VENDORS PAYABLE
-// ══════════════════════════════════════════════════════════════
-function sheetVendors(vendors,trips) {
-  const ws={};
-  const COLS=['#','Vendor / Broker Name','Type','Phone','Bank','Trips Assigned','Freight Paid','Outstanding Payable'];
-  const WCH =[5,   28,                    12,     13,     18,    13,               15,             18];
-  const NC=COLS.length;
-  let r=header(ws,'VENDORS / BROKERS — PAYABLE ACCOUNTS',NC);
-
-  const totPay=vendors.reduce((s,v)=>s+n(v.balance),0);
-  const totVF=vendors.reduce((s,v)=>s+trips.filter(t=>t.broker===v.name).reduce((x,t)=>x+n(t.vFreight),0),0);
-  r=kpis(ws,r,[{l:'Total Vendors',v:vendors.length},{l:'Total Payable (Rs)',v:totPay},{l:'Brokers',v:vendors.filter(v=>v.type==='broker').length},{l:'Transporters',v:vendors.filter(v=>v.type==='transporter').length}],NC);
-
-  COLS.forEach((h,c)=>wc(ws,r,c,h,c>=5?S.colHR:S.colH)); r++;
-
-  vendors.forEach((v,i)=>{
-    const a=i%2!==0;
-    const vT=trips.filter(t=>t.broker===v.name);
-    const vF=vT.reduce((s,t)=>s+n(t.vFreight),0);
-    wc(ws,r,0,i+1,S.dR(a));
-    wc(ws,r,1,v.name,S.dLB(a));
-    wc(ws,r,2,v.type||'broker',S.dL(a));
-    wc(ws,r,3,v.phone||'',S.dRs(a));
-    wc(ws,r,4,v.bank||'',S.dRs(a));
-    wc(ws,r,5,vT.length,S.dR(a));
-    wc(ws,r,6,vF,S.mNavy(a));
-    wc(ws,r,7,n(v.balance),n(v.balance)>0?S.mRed(a):S.dR(a)); r++;
-  });
-
-  ['',' '+vendors.length+' vendors','','','',trips.length,totVF,totPay].forEach((v,c)=>{
-    if(c===6) wc(ws,r,c,n(v),S.totAmber);
-    else if(c===7) wc(ws,r,c,n(v),S.totRed);
-    else wc(ws,r,c,v,c===1?S.totLbl:S.totL);
-  }); r++;
-
-  r=footer(ws,r,NC);
-  ws['!cols']=WCH.map(w=>({wch:w}));
+  ws['!cols']=[5,...own.map(c=>c[1]),...money.map(c=>c[1])].map(w=>({wch:w}));
   ref(ws,r,NC-1); return ws;
 }
 
@@ -486,7 +434,7 @@ function sheetStaff(staff,payroll) {
 // ══════════════════════════════════════════════════════════════
 // SHEET 7 — EXPENSES
 // ══════════════════════════════════════════════════════════════
-function sheetExpenses(expenses) {
+function sheetExpenses(expenses,opening=0) {
   const ws={};
   const COLS=['#','Date','Office','Category','Description','Cash In (Rs)','Cash Out (Rs)','Running Balance'];
   const WCH =[5,   11,    8,        16,         38,            14,            14,              17];
@@ -495,11 +443,14 @@ function sheetExpenses(expenses) {
 
   const totIn=(expenses||[]).filter(e=>e.type==='in').reduce((s,e)=>s+n(e.amt),0);
   const totOut=(expenses||[]).filter(e=>e.type==='out').reduce((s,e)=>s+n(e.amt),0);
-  r=kpis(ws,r,[{l:'Total Entries',v:(expenses||[]).length},{l:'Cash In (Rs)',v:totIn},{l:'Cash Out (Rs)',v:totOut},{l:'Net Balance (Rs)',v:totIn-totOut}],NC);
+  r=kpis(ws,r,[{l:'Total Entries',v:(expenses||[]).length},{l:'Cash In (Rs)',v:totIn},{l:'Cash Out (Rs)',v:totOut},{l:'Closing Balance (Rs)',v:opening+totIn-totOut}],NC);
 
   COLS.forEach((h,c)=>wc(ws,r,c,h,c>=5?S.colHR:S.colH)); r++;
 
-  withRunningBalance(expenses).forEach((e,i)=>{
+  if(opening){
+    ['','','','','Opening balance','','',opening].forEach((v,c)=>wc(ws,r,c,v,c===7?S.mNavy(false):S.dLB(false))); r++;
+  }
+  withRunningBalance(expenses,opening).forEach((e,i)=>{
     const a=i%2!==0;
     const isIn=e.type==='in';
     wc(ws,r,0,i+1,S.dRs(a));
@@ -512,7 +463,7 @@ function sheetExpenses(expenses) {
     wc(ws,r,7,n(e.balance||0),S.mNavy(a)); r++;
   });
 
-  ['',(expenses||[]).length+' entries','','','Total:',totIn,totOut,totIn-totOut].forEach((v,c)=>{
+  ['',(expenses||[]).length+' entries','','','Total:',totIn,totOut,opening+totIn-totOut].forEach((v,c)=>{
     if(c===5) wc(ws,r,c,n(v),S.totGreen);
     else if(c===6) wc(ws,r,c,n(v),S.totRed);
     else if(c===7) wc(ws,r,c,n(v),S.totAmber);
@@ -527,7 +478,7 @@ function sheetExpenses(expenses) {
 // ══════════════════════════════════════════════════════════════
 // SHEET 8 — P&L
 // ══════════════════════════════════════════════════════════════
-function sheetPnL(trips,payroll,expenses) {
+function sheetPnL(trips,payroll,expenses,{range={},tripOnly=false}={}) {
   const ws={}, NC=4;
   let r=header(ws,'PROFIT & LOSS STATEMENT',NC);
 
@@ -547,9 +498,9 @@ function sheetPnL(trips,payroll,expenses) {
   // Saved profit of each completed trip, the same figure the app shows.
   const gross = trips.reduce((s,t)=>s+n(t.profit),0);
   const adjust = gross - (rev + wsc - vc + mu);
-  const { salaries: sal, runs: salRuns, directorRows, costs, officeRows, heldRows, net } = companyProfit({ tripProfit: gross, payroll, expenses });
+  const { salaries: sal, runs: salRuns, directorRows, costs, officeRows, heldRows, net } = companyProfit({ tripProfit: gross, payroll, expenses, inPeriod: within(range) });
 
-  r=kpis(ws,r,[{l:'Total Revenue (Rs)',v:rev},{l:'Direct Costs (Rs)',v:vc-mu},{l:'Trip Profit (Rs)',v:gross},{l:'Company Profit (Rs)',v:net}],NC);
+  r=kpis(ws,r,[{l:'Total Revenue (Rs)',v:rev},{l:'Direct Costs (Rs)',v:vc-mu},{l:'Trip Profit (Rs)',v:gross},tripOnly?{l:'Trip Margin',v:`${rev>0?((gross/rev)*100).toFixed(1):0}%`}:{l:'Company Profit (Rs)',v:net}],NC);
 
   const row=(lbl,val,a,ms)=>{
     const dl=a?S.dL(true):S.dL(false);
@@ -570,7 +521,7 @@ function sheetPnL(trips,payroll,expenses) {
     const gstIncomeTax  = trips.reduce((s,t)=>s+n(t.incomeTax),0);
     const gstDeductions = trips.reduce((s,t)=>s+n(t.gstDeduction),0);
     const gstNoteS={font:{name:'Calibri',sz:9,italic:true,color:{rgb:'1D4ED8'}},fill:{fgColor:{rgb:'EFF6FF'}},alignment:{horizontal:'left',vertical:'center',indent:1},border:allBorder()};
-    wc(ws,r,0,`  GST Invoices — Income Tax(6%): Rs ${gstIncomeTax.toLocaleString()} | GST Deductions(20%): Rs ${gstDeductions.toLocaleString()} | Gross GST Invoice: Rs ${gstInvTotal.toLocaleString()}`,gstNoteS);
+    wc(ws,r,0,`  GST Invoices — Income Tax (${whtLabel(trips)}): Rs ${gstIncomeTax.toLocaleString()} | GST Deductions(20%): Rs ${gstDeductions.toLocaleString()} | Gross GST Invoice: Rs ${gstInvTotal.toLocaleString()}`,gstNoteS);
     for(let c=1;c<NC;c++) wc(ws,r,c,'',gstNoteS); mg(ws,r,0,r,NC-1); r++;
   }
   wc(ws,r,0,'TOTAL INCOME',S.totLbl); mg(ws,r,0,r,2); wc(ws,r,3,n(rev+wsc),S.totGreen); r++;
@@ -594,15 +545,21 @@ function sheetPnL(trips,payroll,expenses) {
   if(gstTripCount>0){
     r=sec(ws,r,'🧾  GST INVOICE SUMMARY',NC);
     const gstNoteS2={font:{name:'Calibri',sz:9,color:{rgb:'1D4ED8'}},fill:{fgColor:{rgb:'EFF6FF'}},alignment:{horizontal:'left',vertical:'center',indent:1},border:allBorder()};
-    wc(ws,r,0,`GST Invoices: ${gstTripCount} trips | Income Tax (6% on Total Invoice) deducted: Rs ${gstIncomeTaxTotal.toLocaleString()} | 20% GST Deductions: Rs ${gstDeductionTotal.toLocaleString()}`,gstNoteS2);
+    wc(ws,r,0,`GST Invoices: ${gstTripCount} trips | Income Tax (${whtLabel(trips)} on Total Invoice) deducted: Rs ${gstIncomeTaxTotal.toLocaleString()} | 20% GST Deductions: Rs ${gstDeductionTotal.toLocaleString()}`,gstNoteS2);
     for(let c=1;c<NC;c++) wc(ws,r,c,'',gstNoteS2); mg(ws,r,0,r,NC-1); r++;
-    wc(ws,r,0,'Formula: SubTotal(Freight+Halting) + GST = Total → Tax(6%) on Total → GST Ded(20%) separately → Net Receivable',gstNoteS2);
+    wc(ws,r,0,`Formula: SubTotal(Freight+Halting) + GST = Total → Tax (${whtLabel(trips)}) on Total → GST Ded(20%) separately → Net Receivable`,gstNoteS2);
     for(let c=1;c<NC;c++) wc(ws,r,c,'',gstNoteS2); mg(ws,r,0,r,NC-1); r++;
     for(let c=0;c<NC;c++) wc(ws,r,c,'',S.blank); mg(ws,r,0,r,NC-1); r++;
   }
+  if(tripOnly){
+    wc(ws,r,0,'  Salaries and office expenses are for the whole company, so they are not part of this sheet.',S.dRs(false)); mg(ws,r,0,r,NC-1); r++;
+    r=footer(ws,r,NC);
+    ws['!cols']=[{wch:38},{wch:14},{wch:14},{wch:18}];
+    ref(ws,r,NC-1); return ws;
+  }
   r=sec(ws,r,'📤  INDIRECT COSTS',NC);
   row(`Staff Salaries (${salRuns ? `${salRuns} payroll run${salRuns===1?'':'s'}` : 'no payroll recorded'})`,sal,false,S.mRed(false));
-  const missingPay = salRuns ? payrollNote(payrollGaps({ payroll, expenses, trips, today: new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Karachi'}) })) : '';
+  const missingPay = salRuns ? payrollNote(payrollGaps({ payroll, expenses, trips, today: new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Karachi'}), from: range.from||'', to: range.to||'9999-12-31' })) : '';
   if(missingPay){
     const noteS={font:{name:'Calibri',sz:9,italic:true,color:{rgb:'92400E'}},fill:{fgColor:{rgb:'FEF3C7'}},alignment:{horizontal:'left',vertical:'center',indent:1},border:allBorder()};
     wc(ws,r,0,`  ${missingPay}`,noteS);
@@ -627,226 +584,120 @@ function sheetPnL(trips,payroll,expenses) {
 }
 
 // ══════════════════════════════════════════════════════════════
-// SHEET — CLIENT LEDGER (all clients, all dated entries)
+// SHEET — LEDGERS, one block for each client or vendor
 // ══════════════════════════════════════════════════════════════
-function sheetClientLedger(clients, trips) {
-  const ws = {};
-  const COLS = ['Date','Client Name','Voucher #','Description','Debit (Rs)','Credit (Rs)','Running Balance'];
-  const WCH  = [12,    28,           12,          46,            15,           15,            18];
-  const NC = COLS.length;
-  const BILLED = ['Delivered','Invoiced','Paid'];
-  let r = header(ws, 'CLIENT ACCOUNT LEDGER — DETAILED', NC);
-
-  const totRecv = clients.reduce((s,c)=>s+(c.balance||0),0);
-  r = kpis(ws,r,[
-    {l:'Total Clients',     v: clients.length},
-    {l:'Total Receivable',  v: totRecv},
-    {l:'Clients with Balance', v: clients.filter(c=>c.balance>0).length},
-    {l:'Total Billed Trips', v: trips.filter(t=>BILLED.includes(t.status)).length},
-  ], NC);
-
-  clients.forEach(cl => {
-    // Section header for each client
-    const secS = { font:{name:'Calibri',bold:true,sz:11,color:{rgb:'1B2A4A'}}, fill:{fgColor:{rgb:'DBEAFE'}},
-      alignment:{horizontal:'left',vertical:'center',indent:1}, border:{top:{style:'medium',color:{rgb:'3B82F6'}},bottom:{style:'medium',color:{rgb:'3B82F6'}}} };
-    wc(ws,r,0,`  👥  ${cl.name}`,secS); for(let c=1;c<NC-1;c++) wc(ws,r,c,'',secS);
-    const balS = {...secS, font:{name:'Calibri',bold:true,sz:12,color:{rgb:cl.balance>0?'1D4ED8':'166534'}}, alignment:{horizontal:'right',vertical:'center',indent:1}};
-    wc(ws,r,NC-1,`Outstanding: Rs ${(cl.balance||0).toLocaleString()}`,balS);
-    mg(ws,r,0,r,NC-2); r++;
-
-    // Column headers
-    COLS.forEach((h,c)=>wc(ws,r,c,h,c>=4?S.colHR:S.colH)); r++;
-
-    // Build ledger rows
-    let runBal = cl.ob||0;
-    const rows = [];
-    if(cl.ob) rows.push({date:'—',vno:'OB',desc:'Opening Balance',debit:Math.max(cl.ob,0),credit:Math.max(-cl.ob,0),balance:runBal});
-
-    trips.filter(t=>t.client===cl.name && BILLED.includes(t.status))
-      .sort((a,b)=>a.date.localeCompare(b.date))
-      .forEach(t=>{
-        const halt    = (t.clientHalting||0);
-        const wsc2    = t.weightStationCharges||0;
-        const baseAmt = (t.cFreight||0) + halt + wsc2;
-        const isGST2  = t.isGSTInvoice||false;
-        const totalDebit = tripClientBilled(t);
-        runBal += totalDebit;
-        let descParts2 = [`${t.vehicle} · ${t.product} · ${t.route}`];
-        if(wsc2>0) descParts2.push(`WSC: Rs ${wsc2.toLocaleString()}`);
-        if(halt>0) descParts2.push(`Halt: Rs ${halt.toLocaleString()}`);
-        if(isGST2&&t.invoiceTotal) descParts2.push(`GST(${t.gstPct}%): +Rs ${(t.gstAmount||0).toLocaleString()} | Tax(6%): -Rs ${(t.incomeTax||0).toLocaleString()} | Invoice: Rs ${t.invoiceTotal.toLocaleString()}`);
-        rows.push({date:t.date, vno:'INV-'+(t.builty||t.id),
-          desc:descParts2.join(' · ')+' ['+t.status+']',
-          debit:totalDebit, credit:0, balance:runBal,
-          freightOnly:t.cFreight||0, halting:halt});
-      });
-    (cl._payments||[]).sort((a,b)=>a.date.localeCompare(b.date))
-      .forEach(p=>{
-        runBal -= p.amount||0;
-        rows.push({date:p.date, vno:'REC-'+p.id, desc:`Payment received · ${p.method||'Bank Transfer'}${p.ref?' ('+p.ref+')':''}`, debit:0, credit:p.amount, balance:runBal});
-      });
-
-    if(rows.length===0) {
-      const emS={font:{name:'Calibri',sz:10,italic:true,color:{rgb:C.muted}},fill:{fgColor:{rgb:C.light}},alignment:{horizontal:'center',vertical:'center'}};
-      wc(ws,r,0,'No transactions yet',emS); for(let c=1;c<NC;c++) wc(ws,r,c,'',emS); mg(ws,r,0,r,NC-1); r++;
-    } else {
-      chronological(rows).forEach((l,i)=>{
-        const a=i%2!==0;
-        wc(ws,r,0,l.date,S.dRs(a));
-        wc(ws,r,1,cl.name,S.dL(a));
-        wc(ws,r,2,l.vno,S.dRs(a));
-        wc(ws,r,3,l.desc,S.dL(a));
-        wc(ws,r,4,l.debit>0?n(l.debit):0,l.debit>0?S.mNavy(a):S.dRs(a));
-        wc(ws,r,5,l.credit>0?n(l.credit):0,l.credit>0?S.mGreen(a):S.dRs(a));
-        wc(ws,r,6,n(l.balance),l.balance>0?S.mNavy(a):S.mGreen(a)); r++;
-      });
-    }
-
-    // Closing balance row
-    const cbS={font:{name:'Calibri',bold:true,sz:10,color:{rgb:C.white}},fill:{fgColor:{rgb:cl.balance>0?'1D4ED8':'166534'}},alignment:{horizontal:'right',vertical:'center',indent:1},numFmt:'#,##0'};
+const LEDGER_PARTS = {
+  client: [['Freight',e=>e.freightOnly],['Halting',e=>e.halting],['GST',e=>e.isGST?e.gstAmount:0],['Tax %',e=>e.isGST?`${e.whtPct}%`:''],['Withholding Tax',e=>e.isGST?-e.incomeTax:0],['20% of GST',e=>e.isGST?-e.gstDeduction:0],['Weigh Station',e=>e.wsc]],
+  vendor: [['Freight',e=>e.vFreightOnly],['Halting',e=>e.vendorHalting],['Weigh Station',e=>e.vwsc],['Munshiyana',e=>-e.munshiyana]],
+};
+function sheetLedger(type, ledgers) {
+  const ws={}, isC=type==='client', parts=LEDGER_PARTS[type];
+  const COLS=['Date',isC?'Client Name':'Vendor / Broker','Voucher #','Description',...parts.map(p=>p[0]),isC?'Billed (Rs)':'Payable (Rs)',isC?'Received (Rs)':'Paid (Rs)','Balance (Rs)'];
+  const NC=COLS.length, D=NC-3, side=isC?'1D4ED8':'DC2626';
+  const sum=k=>ledgers.reduce((t,l)=>t+n(l[k]),0);
+  let r=header(ws,isC?'CLIENT ACCOUNT LEDGER':'VENDOR / BROKER LEDGER',NC);
+  r=kpis(ws,r,[{l:'Opening (Rs)',v:sum('opening')},{l:isC?'Billed (Rs)':'Payable (Rs)',v:sum('debit')},{l:isC?'Received (Rs)':'Paid (Rs)',v:sum('credit')},{l:'Closing (Rs)',v:sum('closing')}],NC);
+  const line=(cells,style)=>{ cells.forEach((v,c)=>wc(ws,r,c,v,typeof style==='function'?style(c):style)); r++; };
+  const blank=k=>Array(k).fill('');
+  ledgers.forEach(l=>{
+    const edge={style:'medium',color:{rgb:isC?'3B82F6':'7C3AED'}};
+    const secS={font:{name:'Calibri',bold:true,sz:11,color:{rgb:isC?'1B2A4A':'4C1D95'}},fill:{fgColor:{rgb:isC?'DBEAFE':'EDE9FE'}},alignment:{horizontal:'left',vertical:'center',indent:1},border:{top:edge,bottom:edge}};
+    mg(ws,r,0,r,NC-1); line([`  ${l.party.name}`,...blank(NC-1)],secS);
+    line(COLS,c=>c>3?S.colHR:S.colH);
+    if(l.opening||l.from) line([l.from||'',l.party.name,'','Opening balance',...blank(NC-5),n(l.opening)],c=>c===NC-1?S.mNavy(false):S.dLB(false));
+    l.rows.forEach((e,i)=>{
+      const a=i%2!==0, trip=String(e.id).startsWith('t-');
+      line([e.date,l.party.name,e.vno,e.desc+(e.bank?` · ${e.bank}`:''),...parts.map(([,get])=>{const v=trip?get(e):'';return typeof v==='string'?v:n(v);}),n(e.debit),n(e.credit),n(e.balance)],
+        c=>c===0||c===2?S.dRs(a):c<4?S.dL(a):c<D?S.dR(a):c===D+1?(e.credit?S.mGreen(a):S.dR(a)):c===D?(e.debit?S.mNavy(a):S.dR(a)):S.mNavy(a));
+    });
+    if(!l.rows.length) line(['','','','No trips or payments',...blank(NC-4)],S.dRs(false));
+    const cbS={font:{name:'Calibri',bold:true,sz:10,color:{rgb:C.white}},fill:{fgColor:{rgb:l.closing>0?side:'166534'}},alignment:{horizontal:'right',vertical:'center',indent:1},numFmt:'#,##0'};
     const cbL={...cbS,alignment:{horizontal:'left',vertical:'center',indent:1}};
-    wc(ws,r,0,'',cbL); wc(ws,r,1,'CLOSING BALANCE',cbL); for(let c=2;c<NC-1;c++) wc(ws,r,c,'',cbL);
-    mg(ws,r,0,r,NC-2); wc(ws,r,NC-1,n(cl.balance),cbS); r++;
-
-    // Spacer
-    for(let c=0;c<NC;c++) wc(ws,r,c,'',S.blank); mg(ws,r,0,r,NC-1); r++;
+    line(['','CLOSING BALANCE',l.to||'',`${l.trips} trips, ${l.payments} payments`,...blank(NC-7),n(l.debit),n(l.credit),n(l.closing)],c=>c>=D?cbS:cbL);
+    mg(ws,r,0,r,NC-1); line(blank(NC),S.blank);
   });
-
-  r = footer(ws,r,NC);
-  ws['!cols'] = WCH.map(w=>({wch:w}));
+  r=footer(ws,r,NC);
+  ws['!cols']=[12,28,12,52,...parts.map(()=>14),15,15,26].map(w=>({wch:w}));
   ref(ws,r,NC-1); return ws;
 }
 
 // ══════════════════════════════════════════════════════════════
-// SHEET — VENDOR LEDGER (all vendors, all dated entries)
+// SHEET — ANY ONE-TABLE REPORT, from the same rows as the printed copy
+// Column kinds: t text, b bold text, s small text, n number, m rupees, g profit, d amount owed, p percent, i days left
 // ══════════════════════════════════════════════════════════════
-function sheetVendorLedger(vendors, trips) {
-  const ws = {};
-  const COLS = ['Date','Vendor / Broker','Voucher #','Description','V. Freight (Rs)','Halting (Rs)','Munshiyana','Total Debit','Paid (Rs)','Outstanding'];
-  const WCH  = [12,    28,               12,          40,            15,               12,             12,           14,            15,          18];
-  const NC = COLS.length;
-  const BILLED = ['Delivered','Invoiced','Paid'];
-  let r = header(ws, 'VENDOR / BROKER PAYABLE LEDGER — DETAILED', NC);
-
-  const totPay = vendors.reduce((s,v)=>s+(v.balance||0),0);
-  const totHalt = trips.filter(t=>BILLED.includes(t.status)).reduce((s,t)=>s+n(t.haltingCharges),0);
-  const totMu   = trips.filter(t=>BILLED.includes(t.status)).reduce((s,t)=>s+n(t.munshiyana),0);
-  r = kpis(ws,r,[
-    {l:'Total Vendors',    v: vendors.length},
-    {l:'Total Payable',    v: totPay},
-    {l:'Total Halting',    v: totHalt},
-    {l:'Total Munshiyana', v: totMu},
-  ], NC);
-
-  vendors.forEach(vn => {
-    const secS = { font:{name:'Calibri',bold:true,sz:11,color:{rgb:'4C1D95'}}, fill:{fgColor:{rgb:'EDE9FE'}},
-      alignment:{horizontal:'left',vertical:'center',indent:1}, border:{top:{style:'medium',color:{rgb:'7C3AED'}},bottom:{style:'medium',color:{rgb:'7C3AED'}}} };
-    wc(ws,r,0,`  🏠  ${vn.name}`,secS); for(let c=1;c<NC-1;c++) wc(ws,r,c,'',secS);
-    const balS = {...secS, font:{name:'Calibri',bold:true,sz:12,color:{rgb:vn.balance>0?'DC2626':'166534'}}, alignment:{horizontal:'right',vertical:'center',indent:1}};
-    wc(ws,r,NC-1,`Payable: Rs ${(vn.balance||0).toLocaleString()}`,balS);
-    mg(ws,r,0,r,NC-2); r++;
-
-    COLS.forEach((h,c)=>wc(ws,r,c,h,c>=4?S.colHR:S.colH)); r++;
-
-    let runBal = vn.ob||0;
-    const rows = [];
-    if(vn.ob) rows.push({date:'—',vno:'OB',desc:'Opening Balance',vFreight:0,halting:0,munshiyana:0,totalDebit:Math.max(vn.ob,0),credit:Math.max(-vn.ob,0),balance:runBal});
-    trips.filter(t=>t.broker===vn.name && BILLED.includes(t.status))
-      .sort((a,b)=>a.date.localeCompare(b.date))
-      .forEach(t=>{
-        const mu   = t.munshiyana||0;
-        const halt = (t.vendorHalting||0);
-        const cHalt = (t.clientHalting||0);
-        const vwsc = t.vendorWeightStation||0;
-        const totalDebit = (t.vFreight||0) + halt + vwsc - mu;  // Freight + Halting + VendorWSC − Munshiyana
-        runBal += totalDebit;
-        rows.push({date:t.date, vno:'FR-'+(t.builty||t.id),
-          desc:`${t.vehicle} · ${t.product} · ${t.route} [${t.status}]`,
-          vFreight:t.vFreight||0, halting:halt, clientHalting:cHalt, munshiyana:mu,
-          totalDebit, credit:0, balance:runBal});
-      });
-    (vn._payments||[]).sort((a,b)=>a.date.localeCompare(b.date))
-      .forEach(p=>{
-        runBal -= p.amount||0;
-        rows.push({date:p.date, vno:'PAY-'+p.id,
-          desc:`Payment made · ${p.method||'Bank Transfer'}${p.ref?' ('+p.ref+')':''}`,
-          vFreight:0, halting:0, munshiyana:0,
-          totalDebit:0, credit:p.amount, balance:runBal});
-      });
-
-    if(rows.length===0){
-      const emS={font:{name:'Calibri',sz:10,italic:true,color:{rgb:C.muted}},fill:{fgColor:{rgb:C.light}},alignment:{horizontal:'center',vertical:'center'}};
-      wc(ws,r,0,'No transactions yet',emS); for(let c=1;c<NC;c++) wc(ws,r,c,'',emS); mg(ws,r,0,r,NC-1); r++;
-    } else {
-      chronological(rows).forEach((l,i)=>{
-        const a=i%2!==0;
-        wc(ws,r,0,l.date,S.dRs(a));
-        wc(ws,r,1,vn.name,S.dL(a));
-        wc(ws,r,2,l.vno,S.dRs(a));
-        wc(ws,r,3,l.desc,S.dL(a));
-        wc(ws,r,4,l.vFreight>0?n(l.vFreight):0,l.vFreight>0?S.mRed(a):S.dRs(a));
-        const haltDisplay = l.halting>0 ? `${l.halting} (C:${l.clientHalting||l.halting})` : 0;
-        wc(ws,r,5,l.halting>0?n(l.halting):0,l.halting>0?{...S.dR(a),font:{name:'Calibri',bold:true,sz:10,color:{rgb:'1D4ED8'}}}:S.dRs(a));
-        wc(ws,r,6,l.munshiyana>0?n(l.munshiyana):0,l.munshiyana>0?{...S.dR(a),font:{name:'Calibri',sz:10,color:{rgb:'B45309'}}}:S.dRs(a));
-        wc(ws,r,7,l.totalDebit>0?n(l.totalDebit):0,l.totalDebit>0?S.mRed(a):S.dRs(a));
-        wc(ws,r,8,l.credit>0?n(l.credit):0,l.credit>0?S.mGreen(a):S.dRs(a));
-        wc(ws,r,9,n(l.balance),l.balance>0?S.mRed(a):S.mGreen(a)); r++;
-      });
-    }
-
-    // Formula note row
-    const noteS={font:{name:'Calibri',sz:9,italic:true,color:{rgb:'166534'}},fill:{fgColor:{rgb:'F0FDF4'}},alignment:{horizontal:'left',vertical:'center',indent:1},border:{top:bdr(C.border),bottom:bdr(C.border)}};
-    wc(ws,r,0,'Formula: Vendor Freight + Halting + Weigh Bridge Charges − Munshiyana = Net Payable',noteS);
-    for(let c=1;c<NC;c++) wc(ws,r,c,'',noteS); mg(ws,r,0,r,NC-1); r++;
-
-    const cbS={font:{name:'Calibri',bold:true,sz:10,color:{rgb:C.white}},fill:{fgColor:{rgb:vn.balance>0?'DC2626':'166534'}},alignment:{horizontal:'right',vertical:'center',indent:1},numFmt:'#,##0'};
-    const cbL={...cbS,alignment:{horizontal:'left',vertical:'center',indent:1}};
-    wc(ws,r,0,'',cbL); wc(ws,r,1,'CLOSING BALANCE',cbL); for(let c=2;c<NC-1;c++) wc(ws,r,c,'',cbL);
-    mg(ws,r,0,r,NC-2); wc(ws,r,NC-1,n(vn.balance),cbS); r++;
-
-    for(let c=0;c<NC;c++) wc(ws,r,c,'',S.blank); mg(ws,r,0,r,NC-1); r++;
+const KIND={
+  t:a=>S.dL(a), b:a=>S.dLB(a), s:a=>S.dRs(a), n:a=>S.dR(a), m:a=>S.mNavy(a),
+  g:(a,v)=>v<0?S.mRed(a):S.mGreen(a), d:(a,v)=>v>0?S.mRed(a):S.mGreen(a), p:a=>({...S.dR(a),numFmt:'0.0"%"'}),
+  i:(a,v)=>v!=null&&v<60?S.mRed(a):S.dR(a),
+};
+function sheetTable({title,cols,rows,total}) {
+  const ws={}, NC=cols.length+1, text=k=>'tbs'.includes(k);
+  let r=header(ws,title,NC);
+  ['#',...cols.map(c=>c[0])].forEach((h,c)=>wc(ws,r,c,h,c&&!text(cols[c-1][1])?S.colHR:S.colH)); r++;
+  rows.forEach((row,i)=>{
+    const a=i%2!==0;
+    wc(ws,r,0,i+1,S.dRs(a));
+    row.forEach((v,c)=>wc(ws,r,c+1,text(cols[c][1])?String(v??''):v==null?'':n(v),KIND[cols[c][1]](a,v))); r++;
   });
-
-  r = footer(ws,r,NC);
-  ws['!cols'] = WCH.map(w=>({wch:w}));
+  if(!rows.length){ wc(ws,r,0,'Nothing to show for this filter',S.dRs(false)); for(let c=1;c<NC;c++) wc(ws,r,c,'',S.dRs(false)); mg(ws,r,0,r,NC-1); r++; }
+  else if(total){ wc(ws,r,0,'',S.totL); total.forEach((v,c)=>wc(ws,r,c+1,typeof v==='number'?v:v??'',text(cols[c][1])?S.totLbl:cols[c][1]==='p'?{...S.totAmber,numFmt:'0.0"%"'}:S.totAmber)); r++; }
+  r=footer(ws,r,NC);
+  ws['!cols']=[{wch:5},...cols.map(([h,k],c)=>({wch:Math.min(42,Math.max(h.length+3,text(k)?8:13,...(text(k)?rows.slice(0,200).map(x=>String(x[c]??'').length+2):[])))}))];
   ref(ws,r,NC-1); return ws;
 }
 
 // ══════════════════════════════════════════════════════════════
 // EXPORTS
 // ══════════════════════════════════════════════════════════════
-export function downloadFullExcel({trips,clients,vendors,fleet,staff,expenses,payroll}) {
-  const wb=XLSXStyle.utils.book_new();
-  wb.Props={Title:'PGT International ERP Report',Company:CO.name,Author:CO.name};
-  XLSXStyle.utils.book_append_sheet(wb,sheetSummary(trips,clients,vendors,fleet,staff,expenses),'📊 Summary');
-  XLSXStyle.utils.book_append_sheet(wb,sheetTrips(trips),'📦 Log Book');
-  XLSXStyle.utils.book_append_sheet(wb,sheetClients(clients,trips),'👥 Clients');
-  XLSXStyle.utils.book_append_sheet(wb,sheetClientLedger(clients,trips),'📒 Client Ledger');
-  XLSXStyle.utils.book_append_sheet(wb,sheetVendors(vendors,trips),'🏠 Vendors');
-  XLSXStyle.utils.book_append_sheet(wb,sheetVendorLedger(vendors,trips),'📒 Vendor Ledger');
-  XLSXStyle.utils.book_append_sheet(wb,sheetFleet(fleet,trips),'🚛 Fleet');
-  XLSXStyle.utils.book_append_sheet(wb,sheetStaff(staff,payroll||[]),'👤 Staff');
-  XLSXStyle.utils.book_append_sheet(wb,sheetExpenses(expenses||[]),'💳 Expenses');
-  XLSXStyle.utils.book_append_sheet(wb,sheetPnL(trips.filter(isBilled),payroll||[],expenses||[]),'📈 P&L');
-  const fn=`PGT_International_ERP_${new Date().toISOString().slice(0,10)}.xlsx`;
-  XLSXStyle.writeFile(wb,fn);
-  return fn;
+const within=({from='',to=''}={})=>d=>(!from||d>=from)&&(!to||d<=to);
+
+/** Write one file. `scope` says what it covers: it is printed on every sheet and used in the file name. */
+function save(name, scope, make) {
+  scopeText = scope && scope!=='All time' ? scope : '';
+  try {
+    const wb=XLSXStyle.utils.book_new();
+    wb.Props={Title:'PGT International ERP Report',Company:CO.name,Author:CO.name};
+    make().forEach(([tab,ws])=>XLSXStyle.utils.book_append_sheet(wb,ws,tab));
+    const tail=(scopeText||new Date().toLocaleDateString('en-CA')).replace(/[^A-Za-z0-9-]+/g,'_').replace(/^_+|_+$/g,'').slice(0,60);
+    const fn=`PGT_${name}_${tail}.xlsx`;
+    XLSXStyle.writeFile(wb,fn);
+    return fn;
+  } finally { scopeText=''; }
 }
 
-export function downloadTripsExcel(trips) {
-  const wb=XLSXStyle.utils.book_new();
-  XLSXStyle.utils.book_append_sheet(wb,sheetTrips(trips),'Log Book');
-  XLSXStyle.writeFile(wb,`PGT_LogBook_${new Date().toISOString().slice(0,10)}.xlsx`);
+const FULL=['summary','log','clients','clientLedger','vendors','vendorLedger','fleet','staff','cash','pnl'];
+
+/**
+ * The full workbook, or only the sheets named in `sheets`, for one filter.
+ * `trips` is every trip, because a ledger needs the older ones for its opening balance;
+ * `logTrips` are the trips inside the filter.
+ */
+export function downloadFullExcel({trips,logTrips=trips,clients=[],vendors=[],fleet=[],staff=[],expenses=[],payroll=[],range={},scope='',tripOnly=false,sheets=FULL,name='International_ERP'}) {
+  const inPeriod=within(range);
+  const busy=l=>!scope||scope==='All time'||l.opening||l.rows.length; // a filtered file skips parties with nothing to show
+  const cl=partyLedgers('client',clients,trips,range).filter(busy), vn=partyLedgers('vendor',vendors,trips,range).filter(busy);
+  const asParty=l=>({...l.party,ob:l.opening,balance:l.closing});
+  const cash=(expenses||[]).filter(e=>e.date&&inPeriod(e.date));
+  const before=range.from?withRunningBalance((expenses||[]).filter(e=>e.date&&e.date<range.from)).at(-1)?.balance||0:0;
+  const make={
+    summary:()=>['📊 Summary',sheetSummary(logTrips,cl.map(asParty),vn.map(asParty),fleet,staff,cash)],
+    log:()=>['📦 Log Book',sheetTrips(logTrips)],
+    clients:()=>['👥 Clients',sheetBalances('client',cl)],
+    clientLedger:()=>['📒 Client Ledger',sheetLedger('client',cl)],
+    vendors:()=>['🏠 Vendors',sheetBalances('vendor',vn)],
+    vendorLedger:()=>['📒 Vendor Ledger',sheetLedger('vendor',vn)],
+    fleet:()=>['🚛 Fleet',sheetFleet(fleet,logTrips)],
+    staff:()=>['👤 Staff',sheetStaff(staff,(payroll||[]).filter(p=>p.date&&inPeriod(salaryDate(p))))],
+    cash:()=>['💳 Expenses',sheetExpenses(cash,before)],
+    pnl:()=>['📈 P&L',sheetPnL(logTrips.filter(isBilled),payroll||[],expenses||[],{range,tripOnly})],
+  };
+  return save(name,scope,()=>sheets.map(k=>make[k]()));
 }
 
-export function downloadClientsExcel(clients,trips) {
-  const wb=XLSXStyle.utils.book_new();
-  XLSXStyle.utils.book_append_sheet(wb,sheetClients(clients,trips),'Clients Receivable');
-  XLSXStyle.writeFile(wb,`PGT_Clients_${new Date().toISOString().slice(0,10)}.xlsx`);
-}
+export const downloadTripsExcel=(trips,scope='')=>save('LogBook',scope,()=>[['Log Book',sheetTrips(trips)]]);
 
-export function downloadVendorsExcel(vendors,trips) {
-  const wb=XLSXStyle.utils.book_new();
-  XLSXStyle.utils.book_append_sheet(wb,sheetVendors(vendors,trips),'Vendors Payable');
-  XLSXStyle.writeFile(wb,`PGT_Vendors_${new Date().toISOString().slice(0,10)}.xlsx`);
-}
+/** The ledger of the chosen client or vendor. */
+export const downloadLedgerExcel=(type,ledger,when)=>save(`${type==='client'?'Client':'Vendor'}_Ledger_${ledger.party.name.replace(/[^A-Za-z0-9]+/g,'_').slice(0,30)}`,when,()=>[['Ledger',sheetLedger(type,[ledger])]]);
+
+/** A one-table report, with the same rows as its printed copy. */
+export const downloadTableExcel=({title,file,scope,...table})=>save(file,scope,()=>[['Report',sheetTable({title,...table})]]);

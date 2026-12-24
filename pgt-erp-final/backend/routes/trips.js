@@ -10,7 +10,7 @@ import { roleSatisfies } from '../lib/agent/permissions.js';
 import { builtyKey, builtyMessage, tripsWithBuilty } from '../../frontend/src/lib/tripShortcuts.js';
 import { writeAudit } from '../lib/audit.js';
 import { pageParams } from '../lib/page.js';
-import { computeGstInvoice } from '../lib/tax.js';
+import { computeGstInvoice, tripWhtRate, WHT_RATES, whtRateOn } from '../lib/tax.js';
 
 const router = Router();
 router.use(authenticate);
@@ -40,11 +40,12 @@ function badRequest(message, status = 400) {
 }
 
 /** Tax fields are worked out here, not taken from the browser. */
-function taxFields(b, cFr, ch) {
+function taxFields(b, cFr, ch, before = null) {
   const isGSTInvoice = b.isGSTInvoice === true;
   const gstPct = String(b.gstPct || '16');
   const gstDeduct20 = b.gstDeduct20 === true;
-  return { isGSTInvoice, gstPct, gstDeduct20, ...computeGstInvoice({ cFreight: cFr, clientHalting: ch, gstPct, gstDeduct20, isGSTInvoice }) };
+  const whtPct = WHT_RATES.includes(Number(b.whtPct)) ? Number(b.whtPct) : before ? tripWhtRate(before) : whtRateOn(b.date);
+  return { isGSTInvoice, gstPct, gstDeduct20, ...computeGstInvoice({ cFreight: cFr, clientHalting: ch, gstPct, gstDeduct20, isGSTInvoice, whtPct }) };
 }
 
 /** An invoice FBR has registered must keep matching its trip. */
@@ -255,7 +256,7 @@ router.put('/:id', requireRole('Operations'), async (req, res, next) => {
     if (!client) return res.status(400).json({ error: `Client not found: ${b.client}` });
     if (!vendor) return res.status(400).json({ error: `Vendor not found: ${b.broker}` });
     const { ch, vh, wsc, vwsc, halt } = parseHaltingFields(b);
-    const tax = taxFields(b, cFr, ch);
+    const tax = taxFields(b, cFr, ch, before);
     const billChanged = client.id !== before.clientId || cFr !== before.cFreight || ch !== before.clientHalting
       || tax.isGSTInvoice !== before.isGSTInvoice || tax.gstPct !== before.gstPct || tax.gstDeduct20 !== before.gstDeduct20 || b.date !== before.date;
     if (billChanged) await assertNotRegistered(id, 'its client, date, freight, halting and GST cannot change');
@@ -308,7 +309,7 @@ router.put('/:id', requireRole('Operations'), async (req, res, next) => {
         vRate:parseFloat(b.vRate)||0, vFreight:vFr, munshiyana:mu, localShift:ls,
         haltingCharges:halt, clientHalting:ch, vendorHalting:vh, weightStationCharges:wsc, vendorWeightStation:vwsc,
         province:province,
-        ...taxFields(b, cFr, ch),
+        ...tax,
         profit, status:b.status,
         driverId: b.driverId || null,
         driverName: b.driverName || null,

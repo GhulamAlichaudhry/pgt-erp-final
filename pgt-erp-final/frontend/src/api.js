@@ -228,6 +228,8 @@ export const previewPayroll = (month,date) => request(`/payroll/preview?month=${
 export const movePayroll    = (id,month) => request(`/payroll/${id}`, { method:'PATCH', body:JSON.stringify({month}) });
 export const undoPayroll    = (id)     => request(`/payroll/${id}`, { method:'DELETE' });
 export const fetchPayrollLines = (id)  => request(`/payroll/${id}/lines`);
+export const fetchPayrollHistory = () => request('/payroll/history');
+export const fetchExpenses = ()        => request('/expenses');
 
 // ── ADMIN ────────────────────────────────────────────────────────
 export const recomputeProfits = ()     => request('/admin/recompute-profits', { method:'POST', body:'{}' });

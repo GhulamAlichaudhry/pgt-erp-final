@@ -3,18 +3,17 @@ import { builtyKey, builtyMessage, copyTrip, tripsWithBuilty, usualJobs } from '
 import PaidDialog from './pages/PaidDialog.jsx';
 import BackupPanel from './pages/BackupPanel.jsx';
 import PayrollDialog, { karachiToday, PayrollGaps, PayrollRecord } from './pages/PayrollDialog.jsx';
-import { monthDays, payrollGaps, payrollNote, shiftMonth } from './lib/payrollMonth.js';
+import { monthDays, monthLabel, payrollGaps, payrollNote, salaryDate, shiftMonth } from './lib/payrollMonth.js';
 import * as API from "./api.js";
-import { downloadFullExcel, downloadTripsExcel, downloadClientsExcel, downloadVendorsExcel } from './excel.js';
+import { downloadFullExcel, downloadLedgerExcel, downloadTableExcel, downloadTripsExcel } from './excel.js';
 import {
   BILLED_STATUSES,
   computeTripProfit,
   expectedProfit,
   isBilled,
-  tripClientBilled,
 } from './lib/balances.js';
-import { computeGstInvoice } from './lib/tax.js';
-import { buildClientLedger, buildVendorLedger, chronological } from './lib/statement.js';
+import { computeGstInvoice, tripWhtRate, whtLabel, whtRateOn, WHT_RATES } from './lib/tax.js';
+import { amountParts, buildClientLedger, buildVendorLedger, ledgerForPeriod, partyLedgers, periodName, periodRange, receivablesAging } from './lib/statement.js';
 import NavIcon from './lib/NavIcon.jsx';
 import { companyProfit } from './lib/companyProfit.js';
 import { payrollRunsNotInExpenses, withRunningBalance, paidOut } from './lib/payrollCash.js';
@@ -73,6 +72,8 @@ const PRINT_CSS = `
   .lh-bar{background:#D97706;padding:7px 24px;display:flex;justify-content:space-between;align-items:center}
   .lh-rtitle{font-family:'Sora',sans-serif;font-size:12px;font-weight:700;color:#fff;text-transform:uppercase;letter-spacing:.7px}
   .lh-rdate{font-size:10px;color:#fff9}
+  .lh-scope{background:#FEF3C7;color:#7C2D12;padding:7px 24px;font-size:11.5px;font-weight:600}
+  .lh-scope small{display:block;font-weight:500;font-size:10px;margin-top:2px}
   .lh-addr{background:#162036;padding:6px 24px;font-size:9.5px;color:#94A3B8;display:flex;gap:16px}
   /* TABLE — wrap by default so wide reports do not shrink the page */
   .tw{overflow-x:auto;margin-top:14px}
@@ -80,11 +81,13 @@ const PRINT_CSS = `
   thead tr{background:#F0F4F9}
   th{text-align:left;padding:8px 11px;font-size:10px;font-weight:800;color:#64748B;text-transform:uppercase;letter-spacing:.6px;border-bottom:2px solid #E2E8F0;white-space:normal;word-break:break-word}
   td{padding:7px 11px;border-bottom:1px solid #F1F5F9;white-space:normal;word-break:break-word;vertical-align:middle}
-  td.nowrap, th.nowrap{white-space:nowrap}
+  td.nowrap, th.nowrap, td.r{white-space:nowrap}
+  .dense td,.dense th{padding:6px 5px;font-size:9.5px;letter-spacing:0;word-break:normal}
   tbody tr:nth-child(even){background:#FAFBFE}
   tbody tr:last-child td{border-bottom:none}
   .r{text-align:right}.gn{color:#166534;font-weight:700}.rd{color:#DC2626;font-weight:700}.am{color:#D97706;font-weight:700}.nv{color:#1B2A4A;font-weight:700}
   .tot,tbody tr.tot:nth-child(n){background:#1B2A4A;color:#fff;font-weight:800}.tot td{border-bottom:none;padding:9px 11px}
+  .tot .gn{color:#86EFAC}.tot .rd{color:#FCA5A5}.tot .am{color:#FBBF24}
   /* LEDGER */
   .led-hdr{background:linear-gradient(135deg,#0f1c34,#1B2A4A);border-radius:9px;padding:13px 16px;margin:16px 0 10px;display:flex;justify-content:space-between;align-items:center}
   .led-party{font-family:'Sora',sans-serif;font-size:13px;font-weight:700;color:#fff}
@@ -424,18 +427,25 @@ hr.dv{border:none;border-top:1px solid var(--bd);margin:14px 0}
 
   /* Payroll table action buttons */
   .b-xs{padding:3px 7px;font-size:10px}
+  .resp-report-grid .btn{min-height:40px;font-size:12.5px;border-radius:11px}
+  .rep-dl{align-items:flex-start !important}
+  .rep-dl>div{text-align:left !important}
 }
 
 /* Responsive chart grid */
 .resp-chart{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr)}
 @media(max-width:900px){.resp-chart{grid-template-columns:1fr !important}}
 
+/* Phones: one report card and one side of the trip form at a time */
+@media(max-width:560px){
+  .resp-report-grid,.trip-sides{grid-template-columns:minmax(0,1fr) !important}
+}
+
 /* Small phones: ≤ 400px */
 @media(max-width:400px){
   .resp-kpi5,.resp-5col{grid-template-columns:repeat(2,1fr) !important}
   .resp-3col{grid-template-columns:1fr !important}
   .resp-6col{grid-template-columns:repeat(2,1fr) !important}
-  .resp-report-grid{grid-template-columns:1fr !important}
   .kg{grid-template-columns:repeat(2,minmax(0,1fr))}
   .sp{min-width:calc(50% - 6px)}
   .page{padding:10px}
@@ -538,7 +548,7 @@ const TripModal = ({init,clients,vendors,fleet,staff=[],trips=[],customVtypes,se
     munshiyana:"0", localShift:"0", clientHalting:"0", vendorHalting:"0",
     weightStationCharges:"0", vendorWeightStation:"0",
     driverId:"", driverName:"", driverPhone:"",
-    isGSTInvoice:false, gstPct:"16", gstDeduct20:false,
+    isGSTInvoice:false, gstPct:"16", gstDeduct20:false, whtPct:String(whtRateOn(today())),
     gstAmount:0, incomeTax:0, invoiceTotal:0,
     profit:"", status:"Booked"
   };
@@ -561,6 +571,7 @@ const TripModal = ({init,clients,vendors,fleet,staff=[],trips=[],customVtypes,se
     isGSTInvoice:           init.isGSTInvoice||false,
     gstPct:                 init.gstPct||"16",
     gstDeduct20:            init.gstDeduct20||false,
+    whtPct:                 String(isEdit ? tripWhtRate(init) : whtRateOn(init.date||today())),
   } : blank);
 
   const applyCustomDriver = () => {
@@ -618,13 +629,16 @@ const TripModal = ({init,clients,vendors,fleet,staff=[],trips=[],customVtypes,se
     // Step 1: subTotal = base freight + halting
     // Step 2: gstRaw = subTotal × GST%  (always full GST, never reduced before adding)
     // Step 3: totalInvoice = subTotal + gstRaw
-    // Step 4: incomeTax = totalInvoice × 6%
+    // Step 4: incomeTax = totalInvoice × 6% or 7%, as chosen
     // Step 5: gstDeduction = gstRaw × 20% (only if gstDeduct20, applied separately at end)
     // Step 6: netReceivable = totalInvoice − incomeTax − gstDeduction
     {
+      // On a new trip the tax rate follows the trip date until someone chooses one.
+      if(k==='whtPct') n.whtPicked = true;
+      else if(!isEdit && !n.whtPicked) n.whtPct = String(whtRateOn(n.date));
       const tax = computeGstInvoice({
         cFreight: cf, clientHalting: ch, gstPct: n.gstPct,
-        gstDeduct20: n.gstDeduct20, isGSTInvoice: n.isGSTInvoice,
+        gstDeduct20: n.gstDeduct20, isGSTInvoice: n.isGSTInvoice, whtPct: n.whtPct,
       });
       n.gstAmount = tax.gstAmount;
       n.gstDeduction = tax.gstDeduction;
@@ -859,7 +873,7 @@ const TripModal = ({init,clients,vendors,fleet,staff=[],trips=[],customVtypes,se
           {/* Province / Region */}
           <div className="fgp" style={{marginTop:8}}>
             <label className="flab">📍 Province / Region</label>
-            <div style={{display:"flex",gap:6}}>
+            <div style={{display:"flex",flexWrap:"wrap",gap:6}}>
               {["Punjab","Karachi","Sindh","KPK","Balochistan","AJK","Other"].map(pv=>(
                 <button key={pv} type="button"
                   onClick={()=>upd("province",pv)}
@@ -875,7 +889,7 @@ const TripModal = ({init,clients,vendors,fleet,staff=[],trips=[],customVtypes,se
         </div>
 
         {/* Freight Grid */}
-        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12,marginBottom:12}}>
+        <div className="trip-sides" style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12,marginBottom:12}}>
           {/* Client Freight */}
           <div className="sec" style={{marginBottom:0,background:"#F0F7FF",borderColor:"#BFDBFE"}}>
             <div className="sec-t" style={{color:"#1D4ED8",marginBottom:8}}>💰 Client Freight</div>
@@ -938,13 +952,17 @@ const TripModal = ({init,clients,vendors,fleet,staff=[],trips=[],customVtypes,se
                         <option value="16">16%</option>
                       </select>
                     </div>
-                    <div style={{flex:1,display:"flex",flexDirection:"column",justifyContent:"flex-end"}}>
-                      <div style={{display:"flex",alignItems:"center",gap:6,padding:"5px 8px",background:"#DBEAFE",borderRadius:6}}>
-                        <input type="checkbox" id="gst-ded" checked={f.gstDeduct20} onChange={e=>upd("gstDeduct20",e.target.checked)}
-                          style={{width:13,height:13,cursor:"pointer",accentColor:"#1D4ED8"}}/>
-                        <label htmlFor="gst-ded" style={{fontSize:10,fontWeight:700,color:"#1e40af",cursor:"pointer"}}>Deduct 20% from GST</label>
-                      </div>
+                    <div style={{flex:1}}>
+                      <label htmlFor="wht-pct" style={{display:"block",fontSize:10,fontWeight:700,color:"#1e40af",marginBottom:3}}>Withholding Tax</label>
+                      <select id="wht-pct" className="fc" value={f.whtPct} onChange={e=>upd("whtPct",e.target.value)} style={{fontSize:11}}>
+                        {WHT_RATES.map(r=><option key={r} value={r}>{r}%</option>)}
+                      </select>
                     </div>
+                  </div>
+                  <div style={{display:"flex",alignItems:"center",gap:6,padding:"6px 8px",background:"#DBEAFE",borderRadius:6,marginBottom:6}}>
+                    <input type="checkbox" id="gst-ded" checked={f.gstDeduct20} onChange={e=>upd("gstDeduct20",e.target.checked)}
+                      style={{width:13,height:13,cursor:"pointer",accentColor:"#1D4ED8"}}/>
+                    <label htmlFor="gst-ded" style={{fontSize:10,fontWeight:700,color:"#1e40af",cursor:"pointer"}}>Deduct 20% from GST</label>
                   </div>
                   {f.cFreight&&(
                     <div style={{background:"#fff",borderRadius:6,padding:"7px 10px",border:"1px solid #BFDBFE",fontSize:10}}>
@@ -969,7 +987,7 @@ const TripModal = ({init,clients,vendors,fleet,staff=[],trips=[],customVtypes,se
                         <span style={{fontWeight:700,color:"#1D4ED8"}}>{pkr(f.totalInvoice||0)}</span>
                       </div>
                       <div style={{display:"flex",justifyContent:"space-between",marginBottom:2}}>
-                        <span style={{color:"#DC2626"}}>− Income Tax 6% (on Total Invoice)</span>
+                        <span style={{color:"#DC2626"}}>− Withholding Tax {f.whtPct}% (on Total Invoice)</span>
                         <span style={{fontWeight:700,color:"#DC2626"}}>−{pkr(f.incomeTax||0)}</span>
                       </div>
                       {f.gstDeduct20&&<div style={{display:"flex",justifyContent:"space-between",marginBottom:2}}>
@@ -1125,6 +1143,7 @@ const TripModal = ({init,clients,vendors,fleet,staff=[],trips=[],customVtypes,se
             isGSTInvoice:f.isGSTInvoice||false,
             gstPct:f.gstPct||"16",
             gstDeduct20:f.gstDeduct20||false,
+            whtPct:Number(f.whtPct),
             gstAmount:f.gstAmount||0,
             gstDeduction:f.gstDeduction||0,
             totalInvoice:f.totalInvoice||cFr,
@@ -1233,6 +1252,9 @@ const PaymentModal = ({party,type,onClose,onSave,initPayment=null,customBanks:pr
 const LedgerModal = ({party,entries,type,onClose,onPayment,canPay=true,onEditPayment,trips=[],toast}) => {
   const isC=type==="client";
   const bal=entries.length?entries[entries.length-1].balance:party.balance;
+  const [per,setPer]=useState({mo:'',from:'',to:''});
+  const led=ledgerForPeriod(entries,periodRange(per)), when=periodName(per), some=when!=='All time';
+  const months=[...new Set(entries.map(e=>e.date?.slice(0,7)).filter(Boolean))].sort().reverse();
   const unpaidTrips = isC ? (trips||[]).filter(t => t.client===party.name && BILLED_STATUSES.includes(t.status) && t.status!=='Paid') : [];
   const wa = isC && bal>0 ? buildWhatsAppReminder(party, {
     balance: bal,
@@ -1277,6 +1299,18 @@ const LedgerModal = ({party,entries,type,onClose,onPayment,canPay=true,onEditPay
             }}>📋 Copy Text</button>
           </div>
         )}
+        <div style={{display:"flex",flexWrap:"wrap",gap:8,alignItems:"center",marginBottom:10}}>
+          <select className="fsel" aria-label="Month" style={{flex:"0 1 170px",marginBottom:0}} value={per.mo} onChange={e=>setPer({mo:e.target.value,from:'',to:''})}>
+            <option value="">All months</option>{months.map(m=><option key={m} value={m}>{monthLabel(m)}</option>)}
+          </select>
+          <span style={{display:"flex",flex:"0 1 310px",gap:6,alignItems:"center"}}>
+            <input type="date" aria-label="From date" className="fsel" style={{flex:"1 1 0",minWidth:0,marginBottom:0}} value={per.from} onChange={e=>setPer({mo:'',from:e.target.value,to:per.to})}/>
+            <span style={{fontSize:11,color:"var(--mu)"}}>to</span>
+            <input type="date" aria-label="To date" className="fsel" style={{flex:"1 1 0",minWidth:0,marginBottom:0}} value={per.to} onChange={e=>setPer({mo:'',from:per.from,to:e.target.value})}/>
+          </span>
+          {some&&<button className="btn b-o b-sm" onClick={()=>setPer({mo:'',from:'',to:''})}>✕ Clear</button>}
+          {some&&<span style={{fontSize:11,color:"var(--mu)"}}>{led.trips} trips, {led.payments} payments</span>}
+        </div>
         <div className="tw">
           <table>
             <thead><tr>
@@ -1287,7 +1321,9 @@ const LedgerModal = ({party,entries,type,onClose,onPayment,canPay=true,onEditPay
               <th style={{textAlign:"right"}}>Balance</th>
             </tr></thead>
             <tbody>
-              {entries.map((e,i)=>(
+              {(led.opening!==0||!!led.from)&&<tr><td/><td className="c-mu">{led.from}</td><td/><td style={{fontWeight:700}}>Opening balance</td><td/>{!isC&&<td/>}<td/>
+                <td style={{textAlign:"right",fontWeight:800,fontFamily:"'Sora',sans-serif",color:led.opening>=0?"var(--nv)":"var(--rd)"}}>{pkr(led.opening)}</td></tr>}
+              {led.rows.map((e,i)=>(
                 <tr key={e.id}>
                   <td className="c-mu" style={{fontSize:10}}>{i+1}</td><td className="c-mu">{e.date}</td>
                   <td style={{fontFamily:"monospace",fontSize:11,fontWeight:700,color:isC?"var(--nv)":"#6D28D9"}}>{e.vno}</td>
@@ -1297,27 +1333,9 @@ const LedgerModal = ({party,entries,type,onClose,onPayment,canPay=true,onEditPay
                   </td>
                   <td className="c-nv fw7" style={{textAlign:"right"}}>
                     {e.debit?pkr(e.debit):"—"}
-                    {/* Vendor ledger: freight+halting breakdown */}
-                    {!isC&&<div style={{fontSize:9,marginTop:1}}>
-                      <span style={{color:"#64748B"}}>Freight: {pkr(e.vFreightOnly)}</span>
-                      {e.vendorHalting>0&&<span style={{color:"#1D4ED8"}}> + Halting: {pkr(e.vendorHalting)}</span>}
-                      {e.munshiyana>0&&<span style={{color:"#B45309"}}> − Munshiyana: {pkr(e.munshiyana)}</span>}
+                    {amountParts(e).length>1&&<div style={{fontSize:9.5,fontWeight:500,color:"#64748B",marginTop:2,lineHeight:1.45}}>
+                      {amountParts(e).map(([l,v],j)=><div key={l} style={{color:v<0?"#B45309":"#64748B"}}>{v<0?"− ":j?"+ ":""}{l}: {pkr(Math.abs(v))}</div>)}
                     </div>}
-                    {/* Client ledger: non-GST breakdown */}
-                    {isC&&!e.isGST&&(e.halting>0||e.wsc>0)&&<div style={{fontSize:9,color:"#64748B",marginTop:1}}>
-                      Freight: {pkr(e.freightOnly)}{e.wsc>0?` + Wt.Station: ${pkr(e.wsc)}`:''}{e.halting>0?` + Halting: ${pkr(e.halting)}`:''}
-                    </div>}
-                    {/* Client ledger: GST invoice full breakdown */}
-                    {isC&&e.isGST&&e.invoiceTotal>0&&(
-                      <div style={{fontSize:9,marginTop:3,background:"#EFF6FF",borderRadius:5,padding:"4px 7px",border:"1px solid #BFDBFE"}}>
-                        <div style={{color:"#64748B",marginBottom:1}}>Sub Total: {pkr(e.baseAmt)}</div>
-                        <div style={{color:"#166534",marginBottom:1}}>+ GST ({e.gstPct}%): +{pkr(e.gstAmount)}</div>
-                        <div style={{color:"#1D4ED8",fontWeight:600,marginBottom:1}}>= Total Invoice: {pkr((e.baseAmt||0)+(e.gstAmount||0))}</div>
-                        <div style={{color:"#DC2626",marginBottom:1}}>− Income Tax 6%: −{pkr(e.incomeTax)}</div>
-                        {e.gstDeduction>0&&<div style={{color:"#DC2626",marginBottom:1}}>− GST Deduction 20%: −{pkr(e.gstDeduction)}</div>}
-                        <div style={{color:"#1D4ED8",fontWeight:700,borderTop:"1px solid #BFDBFE",paddingTop:2}}>Net Receivable: {pkr(e.invoiceTotal)}</div>
-                      </div>
-                    )}
                   </td>
                   {!isC&&<td style={{textAlign:"right",fontSize:11,color:e.munshiyana?"#B45309":"var(--mu)"}}>{e.munshiyana?pkr(e.munshiyana):"—"}</td>}
                   <td className="c-gn fw7" style={{textAlign:"right"}}>
@@ -1330,28 +1348,20 @@ const LedgerModal = ({party,entries,type,onClose,onPayment,canPay=true,onEditPay
                   <td style={{textAlign:"right",fontWeight:800,fontFamily:"'Sora',sans-serif",color:e.balance>=0?"var(--nv)":"var(--rd)"}}>{pkr(e.balance)}</td>
                 </tr>
               ))}
-              {!entries.length&&<tr><td colSpan={isC?7:8} style={{textAlign:"center",padding:30,color:"var(--mu)"}}>No entries yet</td></tr>}
+              {!led.rows.length&&<tr><td colSpan={isC?7:8} style={{textAlign:"center",padding:30,color:"var(--mu)"}}>{some?`No trips or payments in ${when}`:"No entries yet"}</td></tr>}
+              {some&&<tr style={{background:"var(--lt)",fontWeight:800}}><td colSpan={4} style={{textAlign:"right"}}>Total, {when}</td><td style={{textAlign:"right"}}>{pkr(led.debit)}</td>{!isC&&<td/>}<td style={{textAlign:"right"}}>{pkr(led.credit)}</td><td style={{textAlign:"right"}}>{pkr(led.closing)}</td></tr>}
             </tbody>
           </table>
           {!isC&&<div style={{padding:"7px 11px",background:"#FFFBEB",borderTop:"1px solid #FDE68A",fontSize:10,color:"#92400E"}}>
-            ⚠ Munshiyana shown for reference only — does NOT reduce vendor payable amount
+            Payable = freight + halting + weigh station − munshiyana
           </div>}
         </div>
       </div>
       <div className="mft">
         {canPay&&<button className="btn b-am b-sm" onClick={()=>{onClose();onPayment(party);}}>💳 Record Payment</button>}
         {wa?.url&&<a href={wa.url} target="_blank" rel="noreferrer" className="btn b-g b-sm" style={{textDecoration:"none"}}>💬 WhatsApp</a>}
-        <button className="btn b-o b-sm" onClick={()=>{
-          const hdrs = isC
-            ? '<th>#</th><th>Date</th><th>Voucher</th><th>Description</th><th class="r">Debit</th><th class="r">Credit</th><th class="r">Balance</th>'
-            : '<th>#</th><th>Date</th><th>Voucher</th><th>Description</th><th class="r">Freight</th><th class="r" style="color:#B45309">Munshiyana</th><th class="r">Credit</th><th class="r">Balance</th>';
-          const rows = entries.map((e,i)=>isC
-            ? `<tr><td>${i+1}</td><td>${e.date}</td><td>${e.vno}</td><td>${e.desc}</td><td class="r">${e.debit?pkr(e.debit):""}</td><td class="r gn">${e.credit?pkr(e.credit):""}</td><td class="r">${pkr(e.balance)}</td></tr>`
-            : `<tr><td>${i+1}</td><td>${e.date}</td><td>${e.vno}</td><td>${e.desc}</td><td class="r rd">${e.debit?pkr(e.debit):""}</td><td class="r" style="color:#B45309">${e.munshiyana?pkr(e.munshiyana):"—"}</td><td class="r gn">${e.credit?pkr(e.credit):""}</td><td class="r">${pkr(e.balance)}</td></tr>`
-          ).join("");
-          const footer = isC ? "" : '<tr><td colspan="8" style="font-size:10px;color:#92400E;padding:8px;background:#FFFBEB">⚠️ Munshiyana is shown for reference only — does NOT reduce vendor payable amount</td></tr>';
-          printHTML(`${buildLH(`ACCOUNT LEDGER — ${party.name.toUpperCase()}`,[{l:isC?'Outstanding':'Payable',v:pkr(party.balance)}])}<table><thead><tr>${hdrs}</tr></thead><tbody>${rows}${footer}</tbody></table>`,`Ledger - ${party.name}`,'landscape');
-        }}>🖨 Print PDF</button>
+        <button className="btn b-o b-sm" onClick={()=>printLedger(type,{...party,balance:bal},led,when)}>🖨 Print PDF</button>
+        <button className="btn b-o b-sm" onClick={()=>downloadLedgerExcel(type,{party,...led},when)}>📊 Excel</button>
         <button className="btn b-p" onClick={onClose}>Close</button>
       </div>
     </div></div>
@@ -2214,8 +2224,11 @@ const ClientsPage = ({clients,setClients,trips,toast,addOnly=false,customBanks=[
                 <div className="fgp" style={{display:"flex",flexDirection:"column",justifyContent:"center"}}>
                   <div style={{background:"#fff",borderRadius:7,padding:"8px 10px",border:"1px solid #BFDBFE",fontSize:10}}>
                     <div style={{color:"var(--mu)",marginBottom:2}}>Example on Rs 100,000</div>
-                    <div style={{color:"#166534"}}>+GST: +{pkr(Math.round(100000*(parseFloat(f.gstPct)||16)/100*(f.gstDeduct20?.8:1)))}</div>
-                    <div style={{color:"#DC2626"}}>−Tax 6%: −{pkr(Math.round((100000+Math.round(100000*(parseFloat(f.gstPct)||16)/100*(f.gstDeduct20?.8:1)))*0.06))}</div>
+                    {(()=>{const x=computeGstInvoice({cFreight:100000,gstPct:f.gstPct,gstDeduct20:f.gstDeduct20,isGSTInvoice:true,whtPct:whtRateOn(today())});return <>
+                      <div style={{color:"#166534"}}>+ GST: {pkr(x.gstAmount)}</div>
+                      <div style={{color:"#DC2626"}}>− Tax {whtRateOn(today())}%: {pkr(x.incomeTax)}</div>
+                      {x.gstDeduction>0&&<div style={{color:"#DC2626"}}>− 20% of GST: {pkr(x.gstDeduction)}</div>}
+                      <div style={{fontWeight:700}}>Net: {pkr(x.invoiceTotal)}</div></>;})()}
                   </div>
                 </div>
               </div>
@@ -3412,7 +3425,30 @@ const StaffPage = ({staff,setStaff:ss,payroll,setPayroll,expenses=[],setExpenses
 
 // ─── REPORTS PAGE ──────────────────────────────────────────────
 
-function buildLH(title, kpis=[]) {
+const esc = s => String(s??'').replace(/[&<>]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+const tilesHTML = list => `<div class="kpig" style="grid-template-columns:repeat(${Math.min(list.length,4)},1fr)">${list.map(([v,l,c='#1B2A4A'])=>`<div class="kpic" style="border-color:${c}"><div class="kpiv" style="color:${c}">${v}</div><div class="kpil">${l}</div></div>`).join('')}</div>`;
+
+/** One client's or vendor's ledger. `led` is what ledgerForPeriod returns and `when` is its period in words. */
+function printLedger(type, party, led, when, notes=[]) {
+  const isC = type==='client', past = !!led.to && led.to < today();
+  const parts = e => { const p=amountParts(e); return p.length<2?'':`<div style="font-size:9.5px;color:#64748B;margin-top:2px">${p.map(([l,v],i)=>`${v<0?'− ':i?'+ ':''}${l} ${pkr(Math.abs(v))}`).join(' ')}</div>`; };
+  const says = [...notes, past&&`Balance today: <strong>${pkr(party.balance)}</strong>`].filter(Boolean);
+  printHTML(`
+    ${buildLH(`${isC?'CLIENT':'VENDOR'} LEDGER — ${esc(party.name.toUpperCase())}`,[{l:'Trips',v:led.trips},{l:'Payments',v:led.payments},{l:'Closing Balance',v:pkr(led.closing)}],`Period: ${when}`)}
+    ${tilesHTML([[pkr(led.opening),'Opening balance'],[pkr(led.debit),isC?'Billed in this period':'Payable for this period’s trips','#B45309'],[pkr(led.credit),isC?'Received in this period':'Paid in this period','#166534'],[pkr(led.closing),`Closing balance${past?` on ${fmtDate(led.to)}`:''}`,'#1D4ED8']])}
+    <div style="font-size:11px;color:#475569;margin:2px 0 4px"><strong style="color:#1B2A4A">${esc(party.name)}</strong>${[party.contact,party.phone,isC?party.creditDays&&`Credit days: ${party.creditDays}`:party.bank&&`Bank: ${party.bank}`].filter(Boolean).map(x=>` &nbsp;·&nbsp; ${esc(x)}`).join('')}</div>
+    <div class="tw"><table><thead><tr><th>#</th><th>Date</th><th>Voucher</th><th>Description</th><th class="r">${isC?'Billed':'Payable'}</th><th class="r">${isC?'Received':'Paid'}</th><th class="r">Balance</th></tr></thead><tbody>
+    ${led.opening||led.from?`<tr style="background:#FFFBEB"><td></td><td class="nowrap">${led.from||'—'}</td><td></td><td><strong>Opening balance</strong>${led.from?' (everything before this date)':''}</td><td class="r">—</td><td class="r">—</td><td class="r" style="font-weight:800">${pkr(led.opening)}</td></tr>`:''}
+    ${led.rows.map((e,i)=>`<tr${e.credit?' style="background:#F0FDF4"':''}><td class="nowrap" style="font-size:10px;color:#94A3B8">${i+1}</td><td class="nowrap">${e.date}</td><td style="font-family:monospace;font-size:10px">${esc(e.vno)}</td><td style="font-size:10.5px">${esc(e.desc)}${e.bank?` · ${esc(e.bank)}`:''}${parts(e)}</td><td class="r nv">${e.debit?pkr(e.debit):'—'}</td><td class="r gn">${e.credit?pkr(e.credit):'—'}</td><td class="r" style="font-weight:800">${pkr(e.balance)}</td></tr>`).join('')
+      ||`<tr><td colspan="7" style="text-align:center;padding:20px;color:#64748B">No trips or payments in this period</td></tr>`}
+    <tr class="tot"><td colspan="4" class="r">TOTAL, ${when.toUpperCase()}</td><td class="r am">${pkr(led.debit)}</td><td class="r am">${pkr(led.credit)}</td><td class="r am" style="font-size:14px">${pkr(led.closing)}</td></tr></tbody></table></div>
+    ${says.length?`<div style="margin-top:10px;font-size:10.5px;color:#475569">${says.map(x=>`<div style="margin-top:3px">${x}</div>`).join('')}</div>`:''}
+    ${isC?`<div style="margin-top:12px;padding:9px 13px;background:#EFF6FF;border:1px solid #BFDBFE;border-radius:7px;font-size:10px;color:#1e40af">🏦 <strong>Payment to PGT:</strong> ${CO.bankName} &nbsp;·&nbsp; Account: <strong>${CO.bankAccount}</strong> &nbsp;·&nbsp; Acc# <strong>${CO.bankNum}</strong></div>`
+      :'<div style="margin-top:10px;font-size:10px;color:#64748B">Payable = freight + halting + weigh station − munshiyana</div>'}
+    <div class="wm">${CO.name} · Confidential</div>`,`Ledger — ${party.name} — ${when}`,'landscape');
+}
+
+function buildLH(title, kpis=[], scope='') {
   return `<div class="lh">
     <div class="lh-top">
       <div class="lh-logo">
@@ -3422,115 +3458,148 @@ function buildLH(title, kpis=[]) {
       ${kpis.length?`<div class="lh-kpi">${kpis.map(k=>`<div class="kpi-b"><div class="kpi-l">${k.l}</div><div class="kpi-v">${k.v}</div></div>`).join('')}</div>`:''}
     </div>
     <div class="lh-bar"><span class="lh-rtitle">${title}</span><span class="lh-rdate">Generated: ${fmtDate(today())}</span></div>
+    ${scope?`<div class="lh-scope">${scope}</div>`:''}
     <div class="lh-addr"><span>📍 ${CO.address}</span><span style="margin-left:18px">🏦 ${CO.bankName} &nbsp;·&nbsp; Acct: <strong>${CO.bankAccount}</strong> &nbsp;·&nbsp; ${CO.bankNum}</span></div>
   </div>`;
 }
 
+// One-table reports. Column kinds: t text, b bold, s small, n number, m rupees, g profit, d amount owed, p percent, i days left.
+const CELL = {
+  t:v=>`<td>${esc(v||'—')}</td>`, b:v=>`<td class="nv">${esc(v||'—')}</td>`, s:v=>`<td${/^[\d\s+-]+$/.test(v||'')?' class="nowrap"':''} style="font-size:10px;color:#64748B">${esc(v||'—')}</td>`,
+  n:v=>`<td class="r">${v??'—'}</td>`, m:v=>`<td class="r nowrap">${pkr(v)}</td>`, g:v=>`<td class="r nowrap ${v<0?'rd':'gn'}">${pkr(v)}</td>`,
+  d:v=>`<td class="r nowrap ${v>0?'rd':''}">${pkr(v)}</td>`, p:v=>`<td class="r am">${(v||0).toFixed(1)}%</td>`,
+  i:v=>`<td class="r ${v!=null&&v<60?'rd':''}">${v??'—'}</td>`, // days left, red under 60
+};
+const tableHTML = ({cols,rows,total}) => `<div class="tw"><table><thead><tr><th>#</th>${cols.map(([h,k])=>`<th${'tbs'.includes(k)?'':' class="r"'}>${h}</th>`).join('')}</tr></thead><tbody>
+  ${rows.map((r,i)=>`<tr><td class="nowrap">${i+1}</td>${r.map((v,c)=>CELL[cols[c][1]](v)).join('')}</tr>`).join('')||`<tr><td colspan="${cols.length+1}" style="text-align:center;padding:20px;color:#64748B">Nothing to show for this filter</td></tr>`}
+  ${total&&rows.length?`<tr class="tot"><td></td>${total.map((v,c)=>{const k=cols[c][1];return `<td class="${'tbs'.includes(k)?'':'r nowrap am'}">${v===''||v==null?'':'mgd'.includes(k)?pkr(v):k==='p'?v.toFixed(1)+'%':v}</td>`;}).join('')}</tr>`:''}</tbody></table></div>`;
+const sumOf = (list,k) => list.reduce((s,x)=>s+(Number(x[k])||0),0);
+const marginOf = (profit,revenue) => revenue>0?(profit/revenue)*100:0;
+const FILTER_PARTS = ['province','client','vendor']; // what the reports filter holds besides the dates
+
 const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,payroll,toast,userRole="Super Admin"}) => {
   const [trips, setReportTrips] = useState(recentTrips);
+  // Nothing can be printed until every trip is here, so a report is never short.
+  const [loaded,setLoaded] = useState(''); // '' while loading, then 'yes' or 'failed'
+  const [attempt,setAttempt] = useState(0);
   useEffect(() => {
     let live = true;
-    API.fetchTrips({ all: '1' }).then(r => { if (live) setReportTrips(r.data || []); }).catch(() => {});
+    setLoaded('');
+    API.fetchTrips({ all: '1' })
+      .then(r => { if (live) { setReportTrips(r.data || []); setLoaded('yes'); } })
+      .catch(() => { if (live) setLoaded('failed'); });
     return () => { live = false; };
-  }, []);
-  const [downloading,setDownloading] = useState(false);
-  const [selClient,setSelClient]     = useState('');
-  const [selVendor,setSelVendor]     = useState('');
-  // ── Date / Period filters ──
-  const [rProv,setRProv]= useState(''); // Province filter
+  }, [attempt]);
+
+  // ── One filter for the whole page. Every report and every Excel file follows it ──
   const [rMo,setRMo]   = useState('');  // YYYY-MM
   const [rYr,setRYr]   = useState('');  // YYYY
   const [rFrom,setRFrom]= useState(''); // YYYY-MM-DD
   const [rTo,setRTo]   = useState('');  // YYYY-MM-DD
+  const [rProv,setRProv]= useState('');
+  const [selClient,setSelClient] = useState('');
+  const [selVendor,setSelVendor] = useState('');
+  const pickPeriod = (mo='',yr='',from='',to='') => { setRMo(mo); setRYr(yr); setRFrom(from); setRTo(to); };
+  // A report is about one client or one vendor, never both.
+  const pickParty = (kind,name) => { setSelClient(kind==='client'?name:''); setSelVendor(kind==='vendor'?name:''); };
+  const period = {mo:rMo,yr:rYr,from:rFrom,to:rTo};
+  const when   = periodName(period);
+  const {from,to} = periodRange(period);
+  const range  = useMemo(()=>({from,to}),[from,to]);
+  const picked = {province:rProv,client:selClient,vendor:selVendor};
+  const narrowed  = FILTER_PARTS.some(k=>picked[k]);
+  const hasFilter = when!=='All time'||narrowed;
+  const inReportPeriod = d => (!from||d>=from)&&(!to||d<=to);
+  const ended  = !!to && to<today();
+  const fTrips = trips.filter(t=>inReportPeriod(t.date)&&(!rProv||(t.province||'Punjab')===rProv)&&(!selClient||t.client===selClient)&&(!selVendor||t.broker===selVendor));
 
-  // filtered trips — used by ALL report functions
-  const fTrips = trips.filter(t=>{
-    if(rFrom  && t.date < rFrom) return false;
-    if(rTo    && t.date > rTo  ) return false;
-    if(rMo    && t.date?.slice(0,7) !== rMo) return false;
-    if(rYr    && t.date?.slice(0,4) !== rYr) return false;
-    if(rProv  && (t.province||'Punjab') !== rProv) return false;
-    return true;
-  });
-  const hasFilter = !!(rMo||rYr||rFrom||rTo||rProv);
-  const PERIOD_LBL = (rProv?rProv+' · ':'') + (rFrom||rTo ? `${rFrom||'Start'} → ${rTo||'Today'}`
-    : rMo ? (()=>{const[y,m]=rMo.split('-');return ['','Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][+m]+' '+y;})()
-    : rYr ? `Year ${rYr}` : 'All Time');
+  // What a report covers, in words. `uses` names the parts of the filter that report can follow.
+  const scopeOf = (uses=FILTER_PARTS) => [when,...uses.filter(k=>picked[k]).map(k=>k==='province'?rProv:`${k==='client'?'Client':'Vendor'}: ${picked[k]}`)].join(' · ');
+  const LH = (title,kpis,uses=FILTER_PARTS) => {
+    const left = FILTER_PARTS.filter(k=>picked[k]&&!uses.includes(k));
+    return buildLH(title,kpis,`Report for: ${esc(scopeOf(uses))}${left.length?`<small>The ${left.join(' and ')} filter does not apply to this report.</small>`:''}`);
+  };
 
-  // Period filters only, for records that carry no province.
-  const inReportPeriod = d => (!rFrom||d>=rFrom)&&(!rTo||d<=rTo)&&(!rMo||d.slice(0,7)===rMo)&&(!rYr||d.slice(0,4)===rYr);
-  const totRecv  = clients.reduce((s,c)=>s+(c.balance||0),0);
-  const totPay   = vendors.reduce((s,v)=>s+(v.balance||0),0);
+  // Papers for a client or vendor say only which trips they cover.
+  const docScope = scopeOf(['province'])==='All time'?'':`Trips: ${esc(scopeOf(['province']))}`;
+
+  // Every client's and vendor's opening, billed, paid and closing amounts for the period.
+  const cBal = useMemo(()=>partyLedgers('client',clients.filter(c=>!selClient||c.name===selClient),trips,range),[clients,trips,range,selClient]);
+  const vBal = useMemo(()=>partyLedgers('vendor',vendors.filter(v=>!selVendor||v.name===selVendor),trips,range),[vendors,trips,range,selVendor]);
+  const totRecv  = sumOf(cBal,'closing');
+  const totPay   = sumOf(vBal,'closing');
   // Revenue and profit count completed trips only; the rest is shown as expected profit.
   const bTrips   = fTrips.filter(isBilled);
-  const totRev   = bTrips.reduce((s,t)=>s+(t.cFreight||0),0);
-  const totProf  = bTrips.reduce((s,t)=>s+(t.profit||0),0);
+  const totRev   = sumOf(bTrips,'cFreight');
+  const totProf  = sumOf(bTrips,'profit');
   const expProf  = expectedProfit(fTrips);
   // The server sends payroll only to finance roles; do not show them a company profit without salaries.
   const canSeeCosts = ['Super Admin','Manager Finance','Accounts Manager'].includes(userRole);
+  // Salaries and office expenses belong to the whole company, not to one province, client or vendor.
+  const tripOnly = !canSeeCosts||narrowed;
   const coProfit = companyProfit({ tripProfit: totProf, payroll, expenses, inPeriod: inReportPeriod });
-  const missingPay = payrollNote(payrollGaps({ payroll, expenses, trips, today: karachiToday(),
-    from: rFrom||(rMo?rMo+'-01':rYr?rYr+'-01-01':''), to: rTo||(rMo?monthDays(rMo).to:rYr?rYr+'-12-31':'9999-12-31') }));
+  const missingPay = payrollNote(payrollGaps({ payroll, expenses, trips, today: karachiToday(), from, to: to||'9999-12-31' }));
   const live     = fTrips.filter(t=>t.status==='In Transit').length;
+  // For one client, vendor or province, only the vehicles that carried its trips.
+  const fleetHere = narrowed?fleet.filter(v=>fTrips.some(t=>t.vehicle===v.reg)):fleet;
 
-  const doFullExcel = async () => {
-    setDownloading(true);
+  // The full workbook, or only the sheets a report needs. The same filter as the printed reports.
+  const excelFile = (sheets,name,uses) => () => {
     try {
-      const fn = downloadFullExcel({trips,clients,vendors,fleet,staff,expenses:expenses||[],payroll:payroll||[]});
-      toast('📥 Full Excel downloaded: '+fn);
+      const fn = downloadFullExcel({trips,logTrips:fTrips,clients:cBal.map(l=>l.party),vendors:vBal.map(l=>l.party),fleet:fleetHere,staff,expenses:expenses||[],payroll:payroll||[],range,scope:scopeOf(uses),tripOnly,...(sheets&&{sheets,name})});
+      toast('📥 Excel downloaded: '+fn);
     } catch(e) {
       toast('❌ Excel export error: '+e.message);
       console.error('Excel error:', e);
-    } finally {
-      setDownloading(false);
     }
   };
 
   // ── PRINT FUNCTIONS ─────────────────────────────────────────
 
-  const printPartiesBalance = () => {
-    const body = `
-      ${buildLH('PARTIES BALANCE REPORT — RECEIVABLE ACCOUNTS',[
-        {l:'Total Receivable',v:pkr(totRecv)},
-        {l:'Active Clients',v:clients.filter(c=>c.balance>0).length},
-      ])}
-      <div class="kpig">
-        <div class="kpic"><div class="kpiv">${clients.length}</div><div class="kpil">Total Clients</div></div>
-        <div class="kpic" style="border-color:#D97706"><div class="kpiv" style="color:#D97706">${pkr(totRecv)}</div><div class="kpil">Total Receivable</div></div>
-        <div class="kpic" style="border-color:#166534"><div class="kpiv" style="color:#166534">${clients.filter(c=>c.balance>0).length}</div><div class="kpil">With Balance</div></div>
-        <div class="kpic" style="border-color:#DC2626"><div class="kpiv" style="color:#DC2626">${clients.filter(c=>c.creditDays>45).length}</div><div class="kpil">Long-Term Credit</div></div>
-      </div>
-      <div class="tw"><table><thead><tr><th>#</th><th>Client Name</th><th>Contact</th><th>Phone</th><th>Credit Days</th><th class="r">Opening Bal.</th><th class="r">Total Trips</th><th class="r">Total Billed</th><th class="r">Outstanding</th></tr></thead><tbody>
-      ${clients.map((c,i)=>{const ct=fTrips.filter(t=>t.client===c.name);const cb=ct.filter(isBilled).reduce((s,t)=>s+(t.cFreight||0),0);return`<tr><td>${i+1}</td><td class="nv">${c.name}</td><td>${c.contact||'—'}</td><td style="font-family:monospace;font-size:10px">${c.phone||'—'}</td><td style="text-align:center">${c.creditDays}</td><td class="r">${pkr(c.ob)}</td><td class="r">${ct.length}</td><td class="r nv">${pkr(cb)}</td><td class="r"><strong style="color:${c.balance>0?'#1B2A4A':c.balance<0?'#DC2626':'#64748B'};font-size:13px">${pkr(c.balance)}</strong></td></tr>`;}).join('')}
-      <tr class="tot"><td colspan="8" class="r">TOTAL RECEIVABLE</td><td class="r am">${pkr(totRecv)}</td></tr></tbody></table></div>
-      <div class="wm">${CO.name} · Confidential</div>`;
-    printHTML(body,'Parties Balance Report','landscape');
-    toast('Parties report opened!');
+  // A report that is one table. The paper copy and the Excel file are made from the same rows.
+  const tableReport = (title,uses,build) => {
+    const run = excel => () => {
+      const r = build();
+      if (excel) { toast('📥 Excel downloaded: '+downloadTableExcel({title,scope:scopeOf(uses),...r})); return; }
+      printHTML(`${LH(title,r.kpis,uses)}${r.top||''}${tableHTML(r)}<div class="wm">${CO.name} · Confidential</div>`,title,'landscape');
+      toast('Report opened!');
+    };
+    return {uses,action:run(false),excel:run(true)};
   };
 
-  const printBrokersPayable = () => {
-    const body = `
-      ${buildLH('BROKERS & VENDORS — PAYABLE ACCOUNTS',[
-        {l:'Total Payable',v:pkr(totPay)},
-        {l:'Active Vendors',v:vendors.filter(v=>v.balance>0).length},
-      ])}
-      <div class="kpig">
-        <div class="kpic"><div class="kpiv">${vendors.length}</div><div class="kpil">Total Vendors</div></div>
-        <div class="kpic" style="border-color:#DC2626"><div class="kpiv" style="color:#DC2626">${pkr(totPay)}</div><div class="kpil">Total Payable</div></div>
-        <div class="kpic"><div class="kpiv">${vendors.filter(v=>v.type==='broker').length}</div><div class="kpil">Brokers</div></div>
-        <div class="kpic"><div class="kpiv">${vendors.filter(v=>v.type==='transporter').length}</div><div class="kpil">Transporters</div></div>
-      </div>
-      <div class="tw"><table><thead><tr><th>#</th><th>Vendor / Broker</th><th>Type</th><th>Phone</th><th>Bank</th><th class="r">Trips Assigned</th><th class="r">Total Paid</th><th class="r">Outstanding Payable</th></tr></thead><tbody>
-      ${vendors.map((v,i)=>{const vt=fTrips.filter(t=>t.broker===v.name);const vf=(v._payments||[]).filter(p=>p.date&&inReportPeriod(p.date)).reduce((s,p)=>s+(p.amount||0),0);return`<tr><td>${i+1}</td><td class="nv">${v.name}</td><td>${v.type||'broker'}</td><td style="font-family:monospace;font-size:10px">${v.phone||'—'}</td><td>${v.bank||'—'}</td><td class="r">${vt.length}</td><td class="r">${pkr(vf)}</td><td class="r"><strong class="rd" style="font-size:13px">${pkr(v.balance)}</strong></td></tr>`;}).join('')}
-      <tr class="tot"><td colspan="7" class="r">TOTAL PAYABLE</td><td class="r am">${pkr(totPay)}</td></tr></tbody></table></div>
-      <div class="wm">${CO.name} · Confidential</div>`;
-    printHTML(body,'Brokers Payable Report','landscape');
-    toast('Brokers report opened!');
-  };
+  const balanceReport = kind => tableReport(kind==='client'?'PARTIES BALANCE — RECEIVABLE ACCOUNTS':'BROKERS AND VENDORS — PAYABLE ACCOUNTS',[kind],()=>{
+    const isC=kind==='client', list=(isC?cBal:vBal).filter(l=>!hasFilter||l.opening||l.rows.length);
+    const tot=['opening','trips','debit','credit','closing'].map(k=>sumOf(list,k));
+    const closing=`Closing Balance${ended?`, ${fmtDate(to)}`:''}`;
+    return {
+      file:isC?'Clients_Balance':'Vendors_Balance',
+      kpis:[{l:isC?'Clients':'Vendors',v:list.length},{l:isC?'Total Receivable':'Total Payable',v:pkr(tot[4])}],
+      top:tilesHTML([[pkr(tot[0]),'Opening balance'],[pkr(tot[2]),isC?'Billed':'Payable for trips','#B45309'],[pkr(tot[3]),isC?'Received':'Paid','#166534'],[pkr(tot[4]),closing,isC?'#1D4ED8':'#DC2626']]),
+      cols:[...(isC?[['Client','b'],['Contact','t'],['Phone','s'],['Credit Days','n']]:[['Vendor / Broker','b'],['Type','t'],['Phone','s'],['Bank','s']]),['Opening Balance','m'],['Completed Trips','n'],[isC?'Billed':'Payable for Trips','m'],[isC?'Received':'Paid','m'],[closing,'d']],
+      rows:list.map(l=>[...(isC?[l.party.name,l.party.contact,l.party.phone,l.party.creditDays]:[l.party.name,l.party.type||'broker',l.party.phone,l.party.bank]),l.opening,l.trips,l.debit,l.credit,l.closing]),
+      total:['TOTAL','','','',...tot],
+    };
+  });
+
+  const agingReport = () => tableReport('RECEIVABLES AGING',['client'],()=>{
+    const asOf=ended?to:today(), list=receivablesAging(cBal.map(l=>l.party),trips,asOf), late=sumOf(list,'total')-sumOf(list,'due');
+    return {
+      file:'Receivables_Aging',
+      kpis:[{l:'Clients Owing',v:list.length},{l:'Late',v:pkr(late)}],
+      top:tilesHTML([[pkr(sumOf(list,'due')),'Not due yet','#166534'],[pkr(sumOf(list,'d30')),'1 to 30 days late','#B45309'],[pkr(sumOf(list,'d60')),'31 to 60 days late','#C2410C'],[pkr(sumOf(list,'over')),'More than 60 days late','#DC2626']])
+        +`<div style="font-size:10.5px;color:#64748B">Position on ${fmtDate(asOf)}. Payments are taken off the oldest bills first. A bill is late when it is older than the client’s credit days.</div>`,
+      cols:[['Client','b'],['Phone','s'],['Credit Days','n'],['Balance','m'],['Not Due Yet','m'],['1–30 Days Late','m'],['31–60 Days Late','m'],['Over 60 Days Late','d'],['Oldest Unpaid Bill','t'],['Days Late','n']],
+      rows:list.map(a=>[a.party.name,a.party.phone,a.creditDays,a.total,a.due,a.d30,a.d60,a.over,a.oldest||'Opening balance',a.oldest?a.late:null]),
+      total:['TOTAL','','',...['total','due','d30','d60','over'].map(k=>sumOf(list,k)),'',''],
+    };
+  });
+
+  // Reports about trips: completed trips inside the filter, grouped one way or another.
+  const tripReport = (title,file,build) => tableReport(title,FILTER_PARTS,()=>({file,...build()}));
 
   const printLogBook = () => {
     const body = `
-      ${buildLH('LOG BOOK — COMPLETE TRIP REGISTER',[
+      ${LH('LOG BOOK — TRIP REGISTER',[
         {l:'Total Revenue',v:pkr(totRev)},
         {l:'Trip Profit',v:pkr(totProf)},
         {l:'Live Trips',v:live},
@@ -3545,184 +3614,51 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,pa
         ℹ️ <strong>Halting Charges</strong> are paid by vehicle owners — not deducted from PGT profit. &nbsp;|&nbsp;
         <strong>Profit Formula:</strong> Client Freight + Weight Station − Vendor Freight + Munshiyana  (Local/Shift &amp; Halting = pass-through)
       </div>
-      <div class="tw"><table><thead><tr><th>#</th><th>Date</th><th>Vehicle</th><th>Client</th><th>Broker</th><th>Builty</th><th>Product</th><th>Route</th><th>Province</th><th class="r">Wt(T)</th><th class="r">Mode</th><th class="r">Co.Freight</th><th class="r">V.Freight</th><th class="r">Munsh.</th><th class="r">L/Shift</th><th class="r">Halting⚠</th><th class="r">Profit</th><th>Status</th></tr></thead><tbody>
-      ${fTrips.map((t,i)=>`<tr><td style="color:#94A3B8;font-size:10px">${i+1}</td><td style="color:#64748B;font-size:10px">${t.date}</td><td class="nv">${t.vehicle}</td><td style="max-width:100px;overflow:hidden;text-overflow:ellipsis">${t.client.split(',')[0]}</td><td style="font-size:10px;color:#64748B;max-width:70px;overflow:hidden;text-overflow:ellipsis">${(t.broker||'').split(' ').slice(0,2).join(' ')}</td><td style="font-family:monospace;font-size:10px">${t.builty||'—'}</td><td>${t.product}</td><td style="font-size:10px;color:#64748B;max-width:110px;overflow:hidden;text-overflow:ellipsis">${t.route}</td><td style="text-align:center"><span style="font-size:9.5px;font-weight:700;padding:2px 6px;border-radius:8px;background:${t.province==='Karachi'?'#FEF2F2':t.province==='Punjab'?'#EFF6FF':'#F3F4F6'};color:${t.province==='Karachi'?'#DC2626':t.province==='Punjab'?'#1D4ED8':'#6B7280'}">${t.province||'Punjab'}</span></td><td class="r">${t.weight||'—'}</td><td style="font-size:9px;color:#1D4ED8;text-align:center">${t.freightMode==='perTon'?'Per Ton':'Lump Sum'}</td><td class="r nv">${pkr(t.cFreight)}</td><td class="r" style="color:#64748B">${pkr(t.vFreight)}</td><td class="r" style="color:#166534">${pkr(t.munshiyana)}</td><td class="r" style="color:#64748B">${pkr(t.localShift)}</td><td class="r" style="color:#B45309;font-size:10px">${(t.haltingCharges||0)>0?pkr(t.haltingCharges):'—'}</td><td class="r ${(t.profit||0)>=0?'gn':'rd'}">${pkr(t.profit)}</td><td><span style="background:${(({Booked:'#EFF6FF',Paid:'#ECFDF5','In Transit':'#FFFBEB',Delivered:'#F0FDF4',Invoiced:'#F5F3FF'})[t.status]||'#F1F5F9')};color:${(({Booked:'#1D4ED8',Paid:'#065F46','In Transit':'#B45309',Delivered:'#15803D',Invoiced:'#6D28D9'})[t.status]||'#64748B')};padding:2px 7px;border-radius:20px;font-size:9.5px;font-weight:700">${t.status}</span></td></tr>`).join('')}
+      <div class="tw dense"><table><thead><tr><th>#</th><th>Date</th><th>Vehicle</th><th>Client</th><th>Broker</th><th>Builty</th><th>Product</th><th>Route</th><th>Province</th><th class="r">Wt(T)</th><th class="r">Mode</th><th class="r">Co.Freight</th><th class="r">V.Freight</th><th class="r">Munsh.</th><th class="r">L/Shift</th><th class="r">Halting⚠</th><th class="r">Profit</th><th>Status</th></tr></thead><tbody>
+      ${fTrips.map((t,i)=>`<tr><td class="nowrap" style="color:#94A3B8">${i+1}</td><td class="nowrap" style="color:#64748B">${t.date}</td><td class="nv nowrap">${t.vehicle}</td><td style="max-width:100px;overflow:hidden;text-overflow:ellipsis">${t.client.split(',')[0]}</td><td style="font-size:10px;color:#64748B;max-width:70px;overflow:hidden;text-overflow:ellipsis">${(t.broker||'').split(' ').slice(0,2).join(' ')}</td><td style="font-family:monospace;font-size:10px">${t.builty||'—'}</td><td>${t.product}</td><td style="font-size:10px;color:#64748B;max-width:110px;overflow:hidden;text-overflow:ellipsis">${t.route}</td><td style="text-align:center"><span style="font-size:9.5px;font-weight:700;padding:2px 6px;border-radius:8px;background:${t.province==='Karachi'?'#FEF2F2':t.province==='Punjab'?'#EFF6FF':'#F3F4F6'};color:${t.province==='Karachi'?'#DC2626':t.province==='Punjab'?'#1D4ED8':'#6B7280'}">${t.province||'Punjab'}</span></td><td class="r">${t.weight||'—'}</td><td style="font-size:9px;color:#1D4ED8;text-align:center">${t.freightMode==='perTon'?'Per Ton':'Lump Sum'}</td><td class="r nv">${pkr(t.cFreight)}</td><td class="r" style="color:#64748B">${pkr(t.vFreight)}</td><td class="r" style="color:#166534">${pkr(t.munshiyana)}</td><td class="r" style="color:#64748B">${pkr(t.localShift)}</td><td class="r" style="color:#B45309;font-size:10px">${(t.haltingCharges||0)>0?pkr(t.haltingCharges):'—'}</td><td class="r ${(t.profit||0)>=0?'gn':'rd'}">${pkr(t.profit)}</td><td><span style="background:${(({Booked:'#EFF6FF',Paid:'#ECFDF5','In Transit':'#FFFBEB',Delivered:'#F0FDF4',Invoiced:'#F5F3FF'})[t.status]||'#F1F5F9')};color:${(({Booked:'#1D4ED8',Paid:'#065F46','In Transit':'#B45309',Delivered:'#15803D',Invoiced:'#6D28D9'})[t.status]||'#64748B')};padding:2px 7px;border-radius:20px;font-size:9.5px;font-weight:700">${t.status}</span></td></tr>`).join('')}
       <tr class="tot"><td colspan="11" class="r">TOTALS, ALL TRIPS LISTED</td><td class="r am">${pkr(fTrips.reduce((s,t)=>s+(t.cFreight||0),0))}</td><td colspan="3"></td><td class="r" style="color:#FDE68A">${pkr(fTrips.reduce((s,t)=>s+(t.haltingCharges||0),0))}</td><td class="r gn">${pkr(fTrips.reduce((s,t)=>s+(t.profit||0),0))}</td><td></td></tr></tbody></table></div>
       <div class="wm">${CO.name} · Confidential</div>`;
     printHTML(body,'Log Book','landscape');
     toast('Log Book opened!');
   };
 
-  const printClientLedger = () => {
-    const cl = clients.find(c=>c.name===selClient)||clients[0];
-    if(!cl){toast('Select a client first');return;}
-    // Use ALL trips, as the vendor ledger does: the running balance includes every payment.
-    const clTrips = trips.filter(t=>t.client===cl.name);
-    const body = `
-      ${buildLH(`ACCOUNT LEDGER — ${cl.name.toUpperCase()}`,[
-        {l:'Outstanding',v:pkr(cl.balance)},
-        {l:'Credit Days',v:cl.creditDays},
-        {l:'Total Trips',v:clTrips.length},
-      ])}
-      <div class="kpig">
-        <div class="kpic"><div class="kpiv">${clTrips.length}</div><div class="kpil">Total Trips</div></div>
-        <div class="kpic" style="border-color:#D97706"><div class="kpiv" style="color:#D97706">${pkr(cl.ob)}</div><div class="kpil">Opening Balance</div></div>
-        <div class="kpic" style="border-color:#1B2A4A"><div class="kpiv">${pkr(clTrips.reduce((s,t)=>s+(t.cFreight||0),0))}</div><div class="kpil">Total Billed</div></div>
-        <div class="kpic" style="border-color:#166534"><div class="kpiv" style="color:#166534">${pkr(cl.balance)}</div><div class="kpil">Outstanding</div></div>
-      </div>
-      <div class="led-hdr">
-        <div>
-          <div class="led-party">📒 ${cl.name}</div>
-          <div style="font-size:10px;color:#94A3B8;margin-top:3px">${cl.phone||''} ${cl.contact?'· '+cl.contact:''}</div>
-        </div>
-        <div class="led-bal"><div class="led-bl">Outstanding Balance</div><div class="led-bv">${pkr(cl.balance)}</div></div>
-      </div>
-      <div class="tw"><table><thead><tr><th>Date</th><th>Voucher #</th><th>Description</th><th class="r">Debit (Rs)</th><th class="r">Credit (Rs)</th><th class="r">Running Balance</th></tr></thead><tbody>
-      ${(()=>{
-        // Build real ledger from trips + payments (no hardcoded data)
-        let runBal = cl.ob||0;
-        const rows = [];
-        if(cl.ob) rows.push({date:'',vno:'OB',desc:'Opening Balance',debit:Math.max(cl.ob,0),credit:Math.max(-cl.ob,0),balance:runBal});
-        // All billed trips sorted by date
-        clTrips.filter(t=>['Delivered','Invoiced','Paid'].includes(t.status))
-          .sort((a,b)=>a.date.localeCompare(b.date))
-          .forEach(t=>{
-            const halt  = (t.clientHalting||0);
-            const wsc   = t.weightStationCharges||0;
-            const baseAmt = (t.cFreight||0) + halt + wsc;
-            const isGST  = t.isGSTInvoice||false;
-            const totalDebit = tripClientBilled(t);
-            runBal += totalDebit;
-            let descParts = [t.vehicle, t.product, t.route];
-            if(wsc>0) descParts.push(`WSC: ${pkr(wsc)}`);
-            if(halt>0) descParts.push(`Halt: ${pkr(halt)}`);
-            let gstBreakdown = '';
-            if(isGST && t.invoiceTotal){
-              const tInv = (baseAmt||0)+(t.gstAmount||0);
-              gstBreakdown = ` | SubTotal: ${pkr(baseAmt)} + GST(${t.gstPct}%): +${pkr(t.gstAmount||0)} = Total: ${pkr(tInv)} − Tax(6%): −${pkr(t.incomeTax||0)}${t.gstDeduction>0?' − GSTDed(20%): −'+pkr(t.gstDeduction):''} = Net: ${pkr(t.invoiceTotal)}`;
-            }
-            rows.push({date:t.date, vno:'INV-'+(t.builty||t.id),
-              desc:descParts.join(' · ')+gstBreakdown+' ['+t.status+']',
-              debit:totalDebit, freightOnly:t.cFreight||0, halting:halt, wsc,
-              isGST, gstAmount:t.gstAmount||0, incomeTax:t.incomeTax||0,
-              invoiceTotal:t.invoiceTotal||0, baseAmt,
-              credit:0, balance:runBal});
-          });
-        // Manual payments
-        (cl._payments||[]).sort((a,b)=>a.date.localeCompare(b.date))
-          .forEach(p=>{runBal-=p.amount||0;rows.push({date:p.date,vno:'REC-'+p.id,desc:'Payment received · '+(p.method||'Bank Transfer')+(p.ref?' ('+p.ref+')':''),debit:0,credit:p.amount,balance:runBal});});
-        return chronological(rows);
-      })()
-      .map(l=>`<tr><td>${l.date||'—'}</td><td style="font-family:monospace;font-size:10px">${l.vno}</td><td>${l.desc}</td><td class="r ${l.debit>0?'nv':''}">${l.debit>0?pkr(l.debit):'—'}${l.isGST&&l.invoiceTotal>0?`<div style="font-size:8px;margin-top:2px;padding:2px 4px;background:#EFF6FF;border-radius:3px"><span style="color:#64748B">Base: ${pkr(l.baseAmt)}</span> <span style="color:#166534">+GST: +${pkr(l.gstAmount)}</span> <span style="color:#DC2626">−Tax: −${pkr(l.incomeTax)}</span></div>`:(l.halting>0||l.wsc>0)?`<div style="font-size:8px;color:#64748B;margin-top:1px">Freight: ${pkr(l.freightOnly)}${l.wsc>0?' + WSC: '+pkr(l.wsc):''}${l.halting>0?' + Halt: '+pkr(l.halting):''}</div>`:''}</td><td class="r ${l.credit>0?'gn':''}">${l.credit>0?pkr(l.credit):'—'}</td><td class="r" style="font-family:'Sora',sans-serif;font-weight:700;color:#1B2A4A">${pkr(l.balance)}</td></tr>`).join('')}
-      <tr class="tot"><td colspan="5" class="r">CLOSING BALANCE</td><td class="r am" style="font-size:14px">${pkr(cl.balance)}</td></tr></tbody></table></div>
-      <div style="margin-top:12px;padding:9px 13px;background:#EFF6FF;border:1px solid #BFDBFE;border-radius:7px;font-size:10px;color:#1e40af">
-        🏦 <strong>Payment to PGT:</strong> ${CO.bankName} &nbsp;·&nbsp; Account: <strong>${CO.bankAccount}</strong> &nbsp;·&nbsp; Acc# <strong>${CO.bankNum}</strong>
-      </div>
-      <div class="wm">${CO.name} · Confidential</div>`;
-    printHTML(body,`Ledger — ${cl.name}`,'landscape');
-    toast('Client ledger opened!');
+  // Ledgers, invoices, payment advice and vouchers are for one party, so it has to be chosen first.
+  const chosen = kind => {
+    const p=(kind==='client'?clients:vendors).find(x=>x.name===picked[kind]);
+    if(!p) toast(`Choose a ${kind} first`);
+    return p;
   };
-
-  const printVendorLedger = () => {
-    const vn = vendors.find(v=>v.name===selVendor)||vendors[0];
-    if(!vn){toast('Select a vendor first');return;}
-    // Use ALL trips for full ledger — payments must match full billing history
-    const entries    = buildVendorLedger(vn, trips, vn._payments||[]);
-    const vTrips     = trips.filter(t=>t.broker===vn.name);
-    const totFreight = vTrips.reduce((s,t)=>s+(t.vFreight||0),0);
-    const totHalting = vTrips.reduce((s,t)=>s+(t.vendorHalting||0),0);
-    const totVWSC    = vTrips.reduce((s,t)=>s+(t.vendorWeightStation||0),0);
-    const totMu      = vTrips.reduce((s,t)=>s+(t.munshiyana||0),0);
-    const totPaid    = (vn._payments||[]).reduce((s,p)=>s+(p.amount||0),0);
-    const totDebit   = totFreight + totHalting + totVWSC - totMu;
-    const body = `
-      ${buildLH(`VENDOR LEDGER — ${vn.name.toUpperCase()}`,[
-        {l:'Total Payable',v:pkr(totDebit)},
-        {l:'Total Paid',v:pkr(totPaid)},
-        {l:'Balance Due',v:pkr(vn.balance)},
-        {l:'Trips',v:vTrips.length},
-      ])}
-      <div class="kpig">
-        <div class="kpic"><div class="kpiv">${vTrips.length}</div><div class="kpil">Total Trips</div></div>
-        <div class="kpic" style="border-color:#B45309"><div class="kpiv" style="color:#B45309">${pkr(totDebit)}</div><div class="kpil">Total Payable</div></div>
-        <div class="kpic" style="border-color:#166534"><div class="kpiv" style="color:#166534">${pkr(totPaid)}</div><div class="kpil">Total Paid</div></div>
-        <div class="kpic" style="border-color:#DC2626"><div class="kpiv" style="color:#DC2626">${pkr(vn.balance)}</div><div class="kpil">Balance Due</div></div>
-      </div>
-      <div class="led-hdr">
-        <div>
-          <div class="led-party">🏠 ${vn.name}</div>
-          <div style="font-size:10px;color:#94A3B8;margin-top:3px">${vn.phone||''} ${vn.bank?'· Bank: '+vn.bank:''}</div>
-        </div>
-        <div class="led-bal"><div class="led-bl">Balance Due</div><div class="led-bv" style="color:#FCA5A5">${pkr(vn.balance)}</div></div>
-      </div>
-      <div class="tw"><table>
-        <thead><tr>
-          <th>#</th><th>Date</th><th>Voucher No.</th><th>Description</th>
-          <th class="r" style="color:#DC2626">Debit (Payable)</th>
-          <th class="r" style="color:#166534">Credit (Paid)</th>
-          <th class="r">Balance</th>
-        </tr></thead>
-        <tbody>
-        ${entries.map((e,i)=>{
-          const isPay=e.id.startsWith('p-');
-          return '<tr style="background:'+(isPay?'#F0FDF4':'#FFFFFF')+'">'
-           +'<td style="font-size:10px;color:#94A3B8">'+(i+1)+'</td>'
-           +'<td style="font-size:11px;white-space:nowrap">'+e.date+'</td>'
-           +'<td style="font-family:monospace;font-size:10px;color:#6B7280">'+e.vno+'</td>'
-           +'<td style="font-size:10px">'+e.desc+'</td>'
-           +'<td class="r" style="color:#DC2626;font-weight:'+(isPay?400:700)+'">'+(e.debit>0?pkr(e.debit):'—')+'</td>'
-           +'<td class="r" style="color:#166534;font-weight:'+(isPay?700:400)+'">'+(e.credit>0?'<strong>'+pkr(e.credit)+'</strong>':'—')+'</td>'
-           +'<td class="r" style="font-weight:800;color:'+(e.balance>0?'#DC2626':e.balance<0?'#166534':'#64748B')+'">'+pkr(e.balance)+'</td>'
-           +'</tr>';
-        }).join('')}
-        <tr class="tot">
-          <td colspan="4" class="r">TOTALS</td>
-          <td class="r" style="color:#DC2626">${pkr(totDebit)}</td>
-          <td class="r" style="color:#166534">${pkr(totPaid)}</td>
-          <td class="r am" style="font-size:14px;color:${vn.balance>0?'#DC2626':'#166534'}">${pkr(vn.balance)}</td>
-        </tr>
-        </tbody>
-      </table></div>
-      <div style="margin-top:16px;display:grid;grid-template-columns:1fr 1fr;gap:12px">
-        <div style="background:#F0FDF4;border:1px solid #BBF7D0;border-radius:8px;padding:12px 16px;font-size:11px">
-          <strong style="color:#166534">✅ Payments Made (${(vn._payments||[]).length})</strong><br/>
-          ${(vn._payments||[]).length===0
-            ?'<span style="color:#94A3B8">No payments recorded yet</span>'
-            :(vn._payments||[]).sort((a,b)=>a.date.localeCompare(b.date)).map(p=>
-              '<div style="margin-top:5px;padding:4px 0;border-bottom:1px solid #D1FAE5">'
-              +'<span style="font-weight:700">'+p.date+'</span> · '+pkr(p.amount)
-              +' · '+(p.method||'Bank Transfer')+' · '+(p.bank||'')+(p.ref?' · Ref: '+p.ref:'')
-              +'</div>'
-            ).join('')}
-        </div>
-        <div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;padding:12px 16px;font-size:11px">
-          <strong>Summary</strong><br/>
-          Total Trips: ${vTrips.length} · Total Freight: ${pkr(totFreight)}<br/>
-          Total Payable: ${pkr(totDebit)} · Total Paid: ${pkr(totPaid)}<br/>
-          <div style="margin-top:8px;font-size:13px;font-weight:800;color:${vn.balance>0?'#DC2626':'#166534'}">
-            ${vn.balance>0?'⚠️ Balance Due: '+pkr(vn.balance):'✅ Account Fully Settled'}
-          </div>
-        </div>
-      </div>
-      <div class="wm">${CO.name} · Confidential</div>`;
-    printHTML(body,`Vendor Ledger — ${vn.name}`,'landscape');
-    toast('Vendor ledger opened!');
+  const partyLedger = kind => {
+    const get = () => { const p=chosen(kind); return p&&(kind==='client'?cBal:vBal).find(l=>l.party.id===p.id); };
+    return {
+      uses:[kind],
+      action:()=>{
+        const led=get(); if(!led) return;
+        const waiting=trips.filter(t=>t[kind==='client'?'client':'broker']===led.party.name&&!isBilled(t)&&inReportPeriod(t.date)).length;
+        printLedger(kind,led.party,led,when,[
+          waiting&&`${waiting} more trip${waiting===1?' of this period is':'s of this period are'} booked or on the road. A trip joins the ledger when it is delivered.`,
+          rProv&&`The province filter (${rProv}) is not used in a ledger, because payments are not recorded by province.`,
+        ]);
+        toast(`${kind==='client'?'Client':'Vendor'} ledger opened!`);
+      },
+      excel:()=>{ const led=get(); if(led) toast('📥 Excel downloaded: '+downloadLedgerExcel(kind,led,when)); },
+    };
   };
 
   const printVendorPaymentSlip = () => {
-    const vn = vendors.find(v=>v.name===selVendor)||vendors[0];
-    if(!vn){toast('Select a vendor first');return;}
-    const vTrips = fTrips.filter(t=>t.broker===vn.name && ['Delivered','Invoiced','Paid'].includes(t.status));
+    const vn = chosen('vendor'); if(!vn) return;
+    const vTrips = bTrips.filter(t=>t.broker===vn.name);
+    if(!vTrips.length){toast(`No completed trips for ${vn.name}, ${scopeOf([])}`);return;}
     const totFreight = vTrips.reduce((s,t)=>s+(t.vFreight||0),0);
     const totHalting = vTrips.reduce((s,t)=>s+((t.vendorHalting||0)),0);
     const totMu      = vTrips.reduce((s,t)=>s+(t.munshiyana||0),0);
     const totVWSC    = vTrips.reduce((s,t)=>s+(t.vendorWeightStation||0),0);
     const netPayable = totFreight + totHalting + totVWSC - totMu;
     const body = `
-      ${buildLH(`VENDOR PAYMENT ADVICE — ${vn.name.toUpperCase()}`,[
+      ${buildLH(`VENDOR PAYMENT ADVICE — ${esc(vn.name.toUpperCase())}`,[
         {l:'Net Payable',v:pkr(netPayable)},
         {l:'Date',v:fmtDate(today())},
-      ])}
+      ],docScope)}
       <div style="display:flex;justify-content:space-between;margin:14px 0;gap:12px">
         <div style="flex:1;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:9px;padding:13px">
           <div style="font-size:9px;font-weight:800;color:#64748B;text-transform:uppercase;letter-spacing:.5px;margin-bottom:6px">FROM</div>
@@ -3750,13 +3686,15 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,pa
       ${vTrips.map((t,i)=>{
         const halt = (t.vendorHalting||0);
         const mu   = t.munshiyana||0;
-        const net  = (t.vFreight||0) + halt - mu;
+        const vwsc = t.vendorWeightStation||0;
+        const net  = (t.vFreight||0) + halt + vwsc - mu;
         return `<tr>
           <td>${i+1}</td><td>${t.date}</td><td class="nv">${t.vehicle}</td>
           <td style="font-family:monospace;font-size:10px">${t.builty||'—'}</td>
           <td>${t.product}</td><td style="font-size:10px;color:#64748B">${t.route}</td>
           <td class="r rd">${pkr(t.vFreight)}</td>
           <td class="r" style="color:#1D4ED8">${halt>0?'+'+pkr(halt):'—'}</td>
+          <td class="r" style="color:#0E7490">${vwsc>0?'+'+pkr(vwsc):'—'}</td>
           <td class="r" style="color:#B45309">${mu>0?'−'+pkr(mu):'—'}</td>
           <td class="r" style="font-weight:800;color:#1B2A4A">${pkr(net)}</td>
         </tr>`;
@@ -3764,14 +3702,16 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,pa
       <tr class="tot">
         <td colspan="6" class="r">TOTALS</td>
         <td class="r am">${pkr(totFreight)}</td>
-        <td class="r" style="color:#1D4ED8">${totHalting>0?'+'+pkr(totHalting):'—'}</td>
-        <td class="r" style="color:#B45309">${totMu>0?'−'+pkr(totMu):'—'}</td>
+        <td class="r am">${totHalting>0?'+'+pkr(totHalting):'—'}</td>
+        <td class="r am">${totVWSC>0?'+'+pkr(totVWSC):'—'}</td>
+        <td class="r am">${totMu>0?'−'+pkr(totMu):'—'}</td>
         <td class="r am" style="font-size:14px">${pkr(netPayable)}</td>
       </tr></tbody></table></div>
       <div style="margin-top:14px;max-width:320px;margin-left:auto;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:9px;padding:14px 18px">
         <div style="font-size:10px;font-weight:800;color:#1B2A4A;margin-bottom:8px;text-transform:uppercase">Payment Summary</div>
         <div style="display:flex;justify-content:space-between;margin-bottom:5px;font-size:11px"><span>Vendor Freight</span><span style="font-weight:700">${pkr(totFreight)}</span></div>
         ${totHalting>0?`<div style="display:flex;justify-content:space-between;margin-bottom:5px;font-size:11px"><span style="color:#1D4ED8">+ Halting Charges</span><span style="font-weight:700;color:#1D4ED8">+${pkr(totHalting)}</span></div>`:''}
+        ${totVWSC>0?`<div style="display:flex;justify-content:space-between;margin-bottom:5px;font-size:11px"><span style="color:#0E7490">+ Weigh Station</span><span style="font-weight:700;color:#0E7490">+${pkr(totVWSC)}</span></div>`:''}
         ${totMu>0?`<div style="display:flex;justify-content:space-between;margin-bottom:8px;font-size:11px"><span style="color:#B45309">− Munshiyana</span><span style="font-weight:700;color:#B45309">−${pkr(totMu)}</span></div>`:''}
         <div style="display:flex;justify-content:space-between;font-size:13px;font-weight:800;padding:8px 10px;background:#1B2A4A;color:#F59E0B;border-radius:7px"><span>NET PAYABLE</span><span>${pkr(netPayable)}</span></div>
       </div>
@@ -3789,20 +3729,19 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,pa
     const {salaries,runs,manualSalaries,directorRows,costs,office,officeRows,heldRows,held,net}=coProfit;
     const pct=v=>(rev>0?((v/rev)*100).toFixed(1):0)+'%';
     const cost=v=>v<0?`+${pkr(-v)}`:`(${pkr(v)})`;
-    const salNote=!canSeeCosts?'not visible to your role':[runs?`${runs} payroll run${runs===1?'':'s'}`:'no payroll recorded',manualSalaries?'plus manual entries':''].filter(Boolean).join(', ');
+    const salNote=[runs?`${runs} payroll run${runs===1?'':'s'}`:'no payroll recorded',manualSalaries?'plus manual entries':''].filter(Boolean).join(', ');
     const body = `
-      ${buildLH(`PROFIT & LOSS STATEMENT — ${PERIOD_LBL}`,[
+      ${LH('PROFIT & LOSS STATEMENT',[
         {l:'Revenue',v:pkr(rev)},
-        {l:'Company Profit',v:pkr(net)},
-        {l:'Margin',v:pct(net)},
+        tripOnly?{l:'Trip Profit',v:pkr(gross)}:{l:'Company Profit',v:pkr(net)},
+        {l:'Margin',v:pct(tripOnly?gross:net)},
       ])}
       <div class="kpig">
         <div class="kpic" style="border-color:#D97706"><div class="kpiv" style="color:#D97706">${pkr(rev)}</div><div class="kpil">Revenue</div></div>
         <div class="kpic" style="border-color:#166534"><div class="kpiv" style="color:#166534">${pkr(gross)}</div><div class="kpil">Trip Profit</div></div>
-        <div class="kpic" style="border-color:#DC2626"><div class="kpiv" style="color:#DC2626">${pkr(costs)}</div><div class="kpil">Salaries and Office</div></div>
-        <div class="kpic" style="border-color:#1B2A4A"><div class="kpiv">${pkr(net)}</div><div class="kpil">Company Profit</div></div>
+        ${tripOnly?`<div class="kpic"><div class="kpiv">${bTrips.length}</div><div class="kpil">Completed Trips</div></div><div class="kpic"><div class="kpiv">${pct(gross)}</div><div class="kpil">Trip Margin</div></div>`:`<div class="kpic" style="border-color:#DC2626"><div class="kpiv" style="color:#DC2626">${pkr(costs)}</div><div class="kpil">Salaries and Office</div></div>
+        <div class="kpic" style="border-color:#1B2A4A"><div class="kpiv">${pkr(net)}</div><div class="kpil">Company Profit</div></div>`}
       </div>
-      ${rProv?`<div style="background:#FEF3C7;border:1px solid #FDE68A;border-radius:6px;padding:6px 12px;margin-bottom:10px;font-size:10px;color:#92400E">Trips are for ${rProv} only. Salaries and office expenses are for the whole company, because they are not recorded by province.</div>`:''}
       <div class="sec-h">1. TRIP PROFIT (${bTrips.length} completed trips)</div>
       <table><thead><tr><th>Description</th><th class="r">Amount (Rs)</th><th class="r">% of Revenue</th></tr></thead><tbody>
       <tr><td>Client Freight</td><td class="r nv">${pkr(rev)}</td><td class="r">100%</td></tr>
@@ -3810,6 +3749,7 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,pa
       <tr><td>Munshiyana recovered from vendors</td><td class="r gn">+${pkr(mu)}</td><td class="r">${pct(mu)}</td></tr>
       ${other?`<tr><td>Weigh station and halting, client less vendor</td><td class="r ${other>0?'gn':'rd'}">${other>0?'+'+pkr(other):'('+pkr(-other)+')'}</td><td class="r">${pct(other)}</td></tr>`:''}
       <tr class="tot"><td>TRIP PROFIT</td><td class="r am">${pkr(gross)}</td><td class="r">${pct(gross)}</td></tr></tbody></table>
+      ${tripOnly?`<div style="background:#FEF3C7;border:1px solid #FDE68A;border-radius:6px;padding:7px 12px;margin-top:10px;font-size:10.5px;color:#92400E">${canSeeCosts?'Salaries and office expenses belong to the whole company, so company profit is shown only without a province, client or vendor filter.':'Salaries and company profit are visible to finance roles only.'}</div>`:`
       <div class="sec-h">2. COMPANY PROFIT</div>
       <table><thead><tr><th>Description</th><th class="r">Amount (Rs)</th></tr></thead><tbody>
       <tr><td>Staff Salaries (${salNote})</td><td class="r rd">(${pkr(salaries)})</td></tr>
@@ -3817,47 +3757,47 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,pa
       ${officeRows.map(r=>`<tr><td>${r.cat}</td><td class="r rd">${cost(r.amount)}</td></tr>`).join('')}
       <tr><td><strong>Total office expenses</strong></td><td class="r rd">(${pkr(office)})</td></tr>
       <tr class="tot" style="background:#0f1c34"><td>COMPANY PROFIT</td><td class="r" style="color:#F59E0B;font-size:15px">${pkr(net)} <span style="font-size:10px;opacity:.8">(${pct(net)} margin)</span></td></tr></tbody></table>
-      ${canSeeCosts&&missingPay?`<div style="background:#FEF3C7;border:1px solid #FDE68A;border-radius:6px;padding:7px 12px;margin-top:10px;font-size:10.5px;color:#92400E"><strong>${missingPay}</strong> The company profit above may be higher than it really is.</div>`:''}
+      ${missingPay?`<div style="background:#FEF3C7;border:1px solid #FDE68A;border-radius:6px;padding:7px 12px;margin-top:10px;font-size:10.5px;color:#92400E"><strong>${missingPay}</strong> The company profit above may be higher than it really is.</div>`:''}
       ${heldRows.length?`<div class="sec-h">NOT SUBTRACTED YET, WAITING FOR A DECISION</div>
       <table><tbody>${heldRows.map(r=>`<tr><td>${r.cat}</td><td class="r">${pkr(r.amount)}</td></tr>`).join('')}
-      <tr><td><strong>Total</strong></td><td class="r nv">${pkr(held)}</td></tr></tbody></table>`:''}
+      <tr><td><strong>Total</strong></td><td class="r nv">${pkr(held)}</td></tr></tbody></table>`:''}`}
       <div class="wm">${CO.name} · Confidential</div>`;
     printHTML(body,'P&L Statement','landscape');
     toast('P&L statement opened!');
   };
 
   const printFleet = () => {
+    const count = st => fleetHere.filter(f=>f.status===st).length;
     const body = `
-      ${buildLH('FLEET STATUS REPORT',[
-        {l:'Total Vehicles',v:fleet.length},
-        {l:'On Trip',v:fleet.filter(f=>f.status==='On Trip').length},
-        {l:'Available',v:fleet.filter(f=>f.status==='Available').length},
+      ${LH('FLEET STATUS REPORT',[
+        {l:'Vehicles',v:fleetHere.length},
+        {l:'Trips',v:fTrips.length},
       ])}
-      <div class="kpig">
-        ${[['Total',fleet.length,'#1B2A4A'],['Available',fleet.filter(f=>f.status==='Available').length,'#166534'],['On Trip',fleet.filter(f=>f.status==='On Trip').length,'#D97706'],['Maintenance',fleet.filter(f=>f.status==='Maintenance').length,'#DC2626']].map(([l,v,c])=>`<div class="kpic" style="border-color:${c}"><div class="kpiv" style="color:${c}">${v}</div><div class="kpil">${l}</div></div>`).join('')}
-      </div>
+      ${tilesHTML([[fleetHere.length,'Vehicles'],[count('Available'),'Available today','#166534'],[count('On Trip'),'On trip today','#D97706'],[count('Maintenance'),'Maintenance today','#DC2626']])}
       <div class="tw"><table><thead><tr><th>#</th><th>Reg #</th><th>Type</th><th>Year</th><th>Owner</th><th>Broker</th><th class="r">Trips</th><th>Insurance Expiry</th><th>Status</th><th>Notes</th></tr></thead><tbody>
-      ${fleet.map((v,i)=>{const vt=fTrips.filter(t=>t.vehicle===v.reg);const insDate=v.ins?new Date(v.ins):null;const insWarn=insDate&&insDate<new Date(Date.now()+60*86400000);return`<tr><td>${i+1}</td><td class="nv">${v.reg}</td><td>${v.type}</td><td>${v.yr||'—'}</td><td>${v.owner}</td><td>${v.broker||'—'}</td><td class="r">${vt.length}</td><td ${insWarn?'class="am"':''}>${v.ins||'—'}${insWarn?' ⚠':''}</td><td><span style="font-weight:700;color:${v.status==='On Trip'?'#B45309':v.status==='Available'?'#166534':v.status==='Maintenance'?'#DC2626':'#64748B'}">${v.status}</span></td><td style="font-size:10px;color:#64748B">${v.notes||''}</td></tr>`}).join('')}
+      ${fleetHere.map((v,i)=>{const vt=fTrips.filter(t=>t.vehicle===v.reg);const insDate=v.ins?new Date(v.ins):null;const insWarn=insDate&&insDate<new Date(Date.now()+60*86400000);return`<tr><td>${i+1}</td><td class="nv">${v.reg}</td><td>${v.type}</td><td>${v.yr||'—'}</td><td>${v.owner}</td><td>${v.broker||'—'}</td><td class="r">${vt.length}</td><td ${insWarn?'class="am"':''}>${v.ins||'—'}${insWarn?' ⚠':''}</td><td><span style="font-weight:700;color:${v.status==='On Trip'?'#B45309':v.status==='Available'?'#166534':v.status==='Maintenance'?'#DC2626':'#64748B'}">${v.status}</span></td><td style="font-size:10px;color:#64748B">${v.notes||''}</td></tr>`}).join('')}
       </tbody></table></div>
       <div class="wm">${CO.name} · Confidential</div>`;
     printHTML(body,'Fleet Status Report','landscape');
     toast('Fleet report opened!');
   };
 
-  const printStaff = () => {
+  const printStaff = async () => {
+    const runs=(payroll||[]).filter(r=>r.date&&inReportPeriod(salaryDate(r))).sort((a,b)=>String(a.date).localeCompare(String(b.date)));
+    // Each person's slip is printed when a period is chosen. Runs made before slips were saved have only their totals.
+    const slips=when==='All time'?[]:await Promise.all(runs.filter(r=>r.staffCount).map(r=>API.fetchPayrollLines(r.id).then(x=>[r,x.data||[]]).catch(()=>[r,null])));
     const gross=staff.reduce((s,e)=>s+(e.salary||0),0), ded=staff.reduce((s,e)=>s+(e.deduction||0),0), adv=staff.reduce((s,e)=>s+(e.advance||0),0);
     const body = `
-      ${buildLH('STAFF & PAYROLL REPORT',[
-        {l:'Active Staff',v:staff.filter(e=>e.status==='Active').length},
-        {l:'Gross Payroll',v:pkr(gross)},
-        {l:'Net Payroll',v:pkr(gross-ded)},
-      ])}
-      <div class="kpig">
-        <div class="kpic"><div class="kpiv">${staff.filter(e=>e.status==='Active').length}</div><div class="kpil">Active Staff</div></div>
-        <div class="kpic" style="border-color:#D97706"><div class="kpiv" style="color:#D97706">${pkr(gross)}</div><div class="kpil">Monthly Gross</div></div>
-        <div class="kpic" style="border-color:#DC2626"><div class="kpiv" style="color:#DC2626">${pkr(adv)}</div><div class="kpil">Total Advances</div></div>
-        <div class="kpic" style="border-color:#166534"><div class="kpiv" style="color:#166534">${pkr(gross-ded)}</div><div class="kpil">Net Payroll</div></div>
-      </div>
+      ${LH('STAFF & PAYROLL REPORT',[
+        {l:'Payrolls',v:runs.length},
+        {l:'Gross Salaries',v:pkr(sumOf(runs,'gross'))},
+        {l:'Net Paid',v:pkr(sumOf(runs,'net'))},
+      ],[])}
+      <div class="sec-h">SALARIES PAID, ${when.toUpperCase()}</div>
+      ${tableHTML({cols:[['Salary Month','b'],['Paid On','t'],['Staff','n'],['Gross','m'],['Advances Cut','m'],['Net Paid','m']],rows:runs.map(r=>[r.month,r.date,r.staffCount||null,r.gross,r.advances,r.net]),total:['TOTAL','','',sumOf(runs,'gross'),sumOf(runs,'advances'),sumOf(runs,'net')]})}
+      ${slips.map(([r,lines])=>`<div class="sec-h">SALARY SLIPS, ${r.month.toUpperCase()}</div>${lines?tableHTML({cols:[['Name','b'],['Position','t'],['Gross','m'],['Advance Cut','m'],['Other Deduction','m'],['Net Paid','m'],['Bank','s'],['Account','s']],rows:lines.map(l=>[l.staffName,l.position,l.gross,l.advanceDeducted,l.otherDeduction,l.net,l.bank,l.acc]),total:['TOTAL','',...['gross','advanceDeducted','otherDeduction','net'].map(k=>sumOf(lines,k)),'','']}):'<div style="font-size:11px;color:#B91C1C">These slips could not be loaded. Please print again.</div>'}`).join('')}
+      <div class="sec-h">STAFF LIST TODAY</div>
+      ${tilesHTML([[staff.filter(e=>e.status==='Active').length,'Active Staff'],[pkr(gross),'Monthly Gross','#D97706'],[pkr(adv),'Total Advances','#DC2626'],[pkr(gross-ded),'Net Payroll','#166534']])}
       <div class="tw"><table><thead><tr><th>ID</th><th>Name</th><th>Position</th><th>Dept</th><th>Phone</th><th class="r">Gross</th><th class="r">Advance Bal.</th><th class="r">Deduction</th><th class="r">Net Pay</th><th>Bank</th><th>Status</th></tr></thead><tbody>
       ${staff.map((e,i)=>`<tr><td style="font-family:monospace;font-size:10px">${e.id}</td><td class="nv">${e.name}</td><td style="font-size:10px">${e.pos||'—'}</td><td style="font-size:10px">${e.dept||'—'}</td><td style="font-family:monospace;font-size:10px">${e.phone||'—'}</td><td class="r nv">${pkr(e.salary)}</td><td class="r ${(e.advance||0)>(e.salary||0)?'rd':'am'}">${pkr(e.advance)}</td><td class="r" style="color:#64748B">${e.deduction?pkr(e.deduction):'—'}</td><td class="r gn">${pkr((e.salary||0)-(e.deduction||0))}</td><td style="font-size:10px">${e.bank||'—'}</td><td style="font-weight:700;color:${e.status==='Active'?'#166534':'#DC2626'}">${e.status}</td></tr>`).join('')}
       <tr class="tot"><td colspan="5" class="r">TOTALS</td><td class="r am">${pkr(gross)}</td><td class="r">${pkr(adv)}</td><td class="r">${pkr(ded)}</td><td class="r gn">${pkr(gross-ded)}</td><td colspan="2"></td></tr></tbody></table></div>
@@ -3872,34 +3812,29 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,pa
   };
 
   const printExpenses = () => {
-    // Expenses carry no province, so this report follows the period filters only.
-    const exp = withRunningBalance((expenses||[]).filter(e=>e.date&&inReportPeriod(e.date)));
-    const totIn=exp.filter(e=>e.type==='in').reduce((s,e)=>s+(e.amt||0),0);
-    const totOut=exp.filter(e=>e.type==='out').reduce((s,e)=>s+(e.amt||0),0);
+    // The register starts from the cash that was there before the period, so its balance is the real one.
+    const opening = from ? -paidOut((expenses||[]).filter(e=>e.date&&e.date<from)) : 0;
+    const exp = withRunningBalance((expenses||[]).filter(e=>e.date&&inReportPeriod(e.date)),opening);
+    const totIn=sumOf(exp.filter(e=>e.type==='in'),'amt'), totOut=sumOf(exp.filter(e=>e.type==='out'),'amt');
     const body = `
-      ${buildLH('OFFICE EXPENSES — CASH REGISTER',[
-        {l:'Cash In',v:pkr(totIn)},
-        {l:'Cash Out',v:pkr(totOut)},
-        {l:'Net Balance',v:pkr(totIn-totOut)},
-      ])}
-      <div class="kpig">
-        <div class="kpic"><div class="kpiv">${exp.length}</div><div class="kpil">Total Entries</div></div>
-        <div class="kpic" style="border-color:#166534"><div class="kpiv" style="color:#166534">${pkr(totIn)}</div><div class="kpil">Total Cash In</div></div>
-        <div class="kpic" style="border-color:#DC2626"><div class="kpiv" style="color:#DC2626">${pkr(totOut)}</div><div class="kpil">Total Cash Out</div></div>
-        <div class="kpic" style="border-color:#D97706"><div class="kpiv" style="color:#D97706">${pkr(totIn-totOut)}</div><div class="kpil">Closing Balance</div></div>
-      </div>
+      ${LH('OFFICE EXPENSES — CASH REGISTER',[
+        {l:'Entries',v:exp.length},
+        {l:'Closing Balance',v:pkr(opening+totIn-totOut)},
+      ],[])}
+      ${tilesHTML([[pkr(opening),'Opening balance'],[pkr(totIn),'Cash in','#166534'],[pkr(totOut),'Cash out','#DC2626'],[pkr(opening+totIn-totOut),'Closing balance','#D97706']])}
       <div class="tw"><table><thead><tr><th>#</th><th>Date</th><th>Office</th><th>Category</th><th>Description</th><th class="r">Cash In</th><th class="r">Cash Out</th><th class="r">Running Balance</th></tr></thead><tbody>
+      ${from?`<tr style="background:#FFFBEB"><td></td><td>${from}</td><td></td><td></td><td><strong>Opening balance</strong></td><td class="r">—</td><td class="r">—</td><td class="r nv">${pkr(opening)}</td></tr>`:''}
       ${exp.map((e,i)=>`<tr><td style="color:#94A3B8;font-size:10px">${i+1}</td><td>${e.date}</td><td style="font-weight:700">${e.office||'SWL'}</td><td>${e.cat}</td><td style="color:#64748B">${e.desc}</td><td class="r gn">${e.type==='in'?pkr(e.amt):'—'}</td><td class="r rd">${e.type==='out'?pkr(e.amt):'—'}</td><td class="r nv">${pkr(e.balance||0)}</td></tr>`).join('')}
-      <tr class="tot"><td colspan="5" class="r">TOTALS</td><td class="r gn">${pkr(totIn)}</td><td class="r rd">${pkr(totOut)}</td><td class="r am">${pkr(totIn-totOut)}</td></tr></tbody></table></div>
+      <tr class="tot"><td colspan="5" class="r">TOTALS</td><td class="r am">${pkr(totIn)}</td><td class="r am">${pkr(totOut)}</td><td class="r am">${pkr(opening+totIn-totOut)}</td></tr></tbody></table></div>
       <div class="wm">${CO.name} · Confidential</div>`;
     printHTML(body,'Office Expenses Report','landscape');
     toast('Expenses report opened!');
   };
 
   const printInvoice = async () => {
-    const cl = clients.find(c=>c.name===selClient)||clients[0];
-    if(!cl){toast('Select a client first');return;}
+    const cl = chosen('client'); if(!cl) return;
     const clTrips = fTrips.filter(t=>t.client===cl.name&&t.status==='Invoiced');
+    if(!clTrips.length){toast(`No trips with status Invoiced for ${cl.name}, ${when}`);return;}
     let fbrRows = [];
     let sellerProfile = null;
     try {
@@ -3932,7 +3867,8 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,pa
     const baseTotal = baseFrt + totalWSC + totalCH;   // subtotal before GST
 
     // Worked out trip by trip, exactly as the ledger does: GST on freight + halting of GST trips only.
-    const taxes = clTrips.filter(t=>t.isGSTInvoice).map(t=>computeGstInvoice(t));
+    const whtPct = whtLabel(clTrips); // '7%', or '6% / 7%' when the trips differ
+    const taxes = clTrips.filter(t=>t.isGSTInvoice).map(t=>computeGstInvoice({...t,whtPct:tripWhtRate(t)}));
     const gstRaw       = taxes.reduce((s,x)=>s+x.gstAmount,0);
     const totalInvoice = baseTotal + gstRaw;
     const incomeTx     = taxes.reduce((s,x)=>s+x.incomeTax,0);
@@ -3946,12 +3882,12 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,pa
     const gstColSpan = isGST ? 10 : (hasExtras ? 10 : 9);
 
     const body = `
-      ${buildLH(`${isGST?'GST ':''}INVOICE — ${cl.name.toUpperCase()}`,[
+      ${buildLH(`${isGST?'GST ':''}INVOICE — ${esc(cl.name.toUpperCase())}`,[
         {l:isGST?'Invoice (incl. GST)':'Invoice Total',v:pkr(grandTotal)},
         {l:'Date',v:fmtDate(today())},
-      ])}
+      ],docScope)}
       ${isGST?`<div style="background:linear-gradient(135deg,#1D4ED8,#2563EB);color:#fff;padding:6px 16px;font-size:10px;font-weight:700;letter-spacing:.5px">
-        🧾 GST INVOICE &nbsp;·&nbsp; GST: ${gstPct}%${ded20?' (20% deduction applied)':''} &nbsp;·&nbsp; Income Tax Deducted: 6%
+        🧾 GST INVOICE &nbsp;·&nbsp; GST: ${gstPct}%${ded20?' (20% deduction applied)':''} &nbsp;·&nbsp; Withholding Tax Deducted: ${whtPct}
       </div>`:''}
       <div style="display:flex;justify-content:space-between;margin:14px 0;gap:12px">
         <div style="flex:1;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:9px;padding:13px">
@@ -3974,16 +3910,16 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,pa
           <div style="font-family:'Sora',sans-serif;font-size:24px;font-weight:800;color:#F59E0B">${pkr(grandTotal)}</div>
           <div style="font-size:10px;color:#94A3B8;margin-top:4px">Invoiced Trips: ${clTrips.length}</div>
           ${isGST?`<div style="font-size:10px;color:#94A3B8">SubTotal: ${pkr(baseTotal)} + GST: ${pkr(gstRaw)} = Total: ${pkr(totalInvoice)}</div>`:''}
-          <div style="font-size:10px;color:#94A3B8">Outstanding: ${pkr(cl.balance)}</div>
+          <div style="font-size:10px;color:#94A3B8">Outstanding today: ${pkr(cl.balance)}</div>
         </div>
       </div>
 
-      <div class="tw"><table><thead><tr>
+      <div class="tw dense"><table><thead><tr>
         <th>#</th><th>Date</th><th>Vehicle</th><th>Builty #</th><th>BL #</th><th>Product</th><th>Route</th><th class="r">Weight (T)</th>
         ${totalWSC>0?'<th class="r">Wt.Station</th>':''}
         ${totalCH>0?'<th class="r">Halting</th>':''}
         <th class="r">Freight</th>
-        ${isGST?`<th class="r">Sub Total</th><th class="r">GST (${gstPct}%)</th><th class="r">Total (incl.GST)</th><th class="r">Inc.Tax 6%</th>${ded20?'<th class="r">GST Ded 20%</th>':''}<th class="r" style="color:#166534">Net Receivable</th>`:''}
+        ${isGST?`<th class="r">Sub Total</th><th class="r">GST (${gstPct}%)</th><th class="r">Total (incl.GST)</th><th class="r">Tax ${whtPct}</th>${ded20?'<th class="r">GST Ded 20%</th>':''}<th class="r" style="color:#166534">Net Receivable</th>`:''}
       </tr></thead><tbody>
       ${clTrips.length?clTrips.map((t,i)=>{
         const tWsc    = t.weightStationCharges||0;
@@ -3991,13 +3927,14 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,pa
         const tSub    = (t.cFreight||0) + tCH;                                          // Step 1: sub total = freight + halting
         const tGstFull= t.isGSTInvoice ? Math.round(tSub*parseFloat(t.gstPct||16)/100) : 0; // Step 2: full GST on sub total
         const tTotal  = tSub + tGstFull;                                                 // Step 3: total incl GST
-        const tTax    = t.isGSTInvoice ? Math.round(tTotal*0.06) : 0;                  // Step 4: 6% on total
+        const tRate   = tripWhtRate(t);
+        const tTax    = t.isGSTInvoice ? Math.round(tTotal*tRate/100) : 0;             // Step 4: withholding tax on total
         const tGstDed = t.isGSTInvoice && t.gstDeduct20 ? Math.round(tGstFull*0.20) : 0; // Step 5: 20% of GST
         const tNet    = tTotal - tTax - tGstDed;                                         // Step 6: net receivable
         return `<tr>
-          <td>${i+1}</td><td>${t.date}</td><td class="nv">${t.vehicle}</td>
-          <td style="font-family:monospace;font-size:10px">${t.builty||'—'}</td>
-          <td style="font-family:monospace;font-size:10px">${t.bl||'—'}</td>
+          <td class="nowrap">${i+1}</td><td class="nowrap">${t.date}</td><td class="nv nowrap">${t.vehicle}</td>
+          <td style="font-family:monospace;font-size:9.5px">${t.builty||'—'}</td>
+          <td style="font-family:monospace;font-size:9.5px">${t.bl||'—'}</td>
           <td>${t.product}</td>
           <td style="font-size:10px;color:#64748B">${t.route}</td>
           <td class="r">${t.weight||'—'}</td>
@@ -4007,7 +3944,7 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,pa
           ${isGST?`<td class="r" style="color:#1B2A4A">${t.isGSTInvoice?pkr(tSub):'—'}</td>
             <td class="r" style="color:#166534">${t.isGSTInvoice?pkr(tGstFull):'—'}</td>
             <td class="r" style="color:#1D4ED8">${t.isGSTInvoice?pkr(tTotal):'—'}</td>
-            <td class="r" style="color:#DC2626">${t.isGSTInvoice?'('+pkr(tTax)+')':'—'}</td>
+            <td class="r" style="color:#DC2626">${t.isGSTInvoice?'('+pkr(tTax)+')'+(whtPct.includes('/')?` ${tRate}%`:''):'—'}</td>
             ${ded20?`<td class="r" style="color:#DC2626">${t.isGSTInvoice&&t.gstDeduct20?'('+pkr(tGstDed)+')':'—'}</td>`:''}
             <td class="r" style="font-weight:800;color:#166534">${t.isGSTInvoice?pkr(tNet):pkr(tSub)}</td>`:''}
         </tr>`;
@@ -4024,7 +3961,7 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,pa
         ${isGST?`
         <div style="display:flex;justify-content:space-between;margin-bottom:4px;font-size:11px"><span style="color:#166534">+ GST @ ${gstPct}%</span><span style="font-weight:700;color:#166534">+${pkr(gstRaw)}</span></div>
         <div style="display:flex;justify-content:space-between;margin-bottom:6px;font-size:11px;padding-top:5px;border-top:1px solid #E2E8F0"><span style="color:#1D4ED8;font-weight:700">Total Invoice (incl. GST)</span><span style="font-weight:800;color:#1D4ED8">${pkr(totalInvoice)}</span></div>
-        <div style="display:flex;justify-content:space-between;margin-bottom:4px;font-size:11px"><span style="color:#DC2626">− Income Tax (6%)</span><span style="font-weight:700;color:#DC2626">(${pkr(incomeTx)})</span></div>
+        <div style="display:flex;justify-content:space-between;margin-bottom:4px;font-size:11px"><span style="color:#DC2626">− Withholding Tax (${whtPct})</span><span style="font-weight:700;color:#DC2626">(${pkr(incomeTx)})</span></div>
         ${ded20?`<div style="display:flex;justify-content:space-between;margin-bottom:4px;font-size:11px"><span style="color:#DC2626">− GST Deduction (20%)</span><span style="font-weight:700;color:#DC2626">(${pkr(gstDed20)})</span></div>`:''}
         <div style="display:flex;justify-content:space-between;font-size:13px;font-weight:800;padding:9px 11px;background:#1B2A4A;color:#F59E0B;border-radius:7px;margin-top:6px"><span>NET RECEIVABLE</span><span>${pkr(grandTotal)}</span></div>`
         :`<div style="display:flex;justify-content:space-between;font-size:13px;font-weight:800;padding:9px 11px;background:#1B2A4A;color:#F59E0B;border-radius:7px;margin-top:6px"><span>TOTAL PAYABLE</span><span>${pkr(grandTotal)}</span></div>`}
@@ -4040,237 +3977,148 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,pa
     toast(`${isGST?'GST invoice':'Invoice'} opened for printing!`);
   };
 
+  const printVoucher = () => {
+    const vn=chosen('vendor'); if(!vn) return;
+    const amount=pkr(vBal.find(l=>l.party.id===vn.id).closing);
+    const body=`${buildLH('PAYMENT VOUCHER',[{l:'Amount',v:amount},{l:'Date',v:fmtDate(today())}])}
+    <div class="vch">
+    ${[['Paid To:',esc(vn.name)],['Bank Name:',esc(vn.bank||'—')],['Account Type:','Current Account'],['Payment Method:','Online Bank Transfer'],['From Account:','Faysal Bank · FAF-Fays#5130 (Faiz Ahmad Fayyaz)'],['Reference:',ended?`Balance up to ${fmtDate(to)}`:'As per agreement']].map(([l,v])=>`<div class="vch-row"><div class="vch-l">${l}</div><div class="vch-v">${v}</div></div>`).join('')}
+    <div class="vch-row" style="background:#1B2A4A;padding:10px;border-radius:6px;margin-top:8px"><div class="vch-l" style="color:#94A3B8">AMOUNT PAID:</div><div class="vch-v" style="color:#F59E0B;font-family:'Sora',sans-serif;font-size:16px;font-weight:800">${amount}</div></div>
+    </div>
+    <div class="sig-row"><div class="sig"><div class="sig-line">Prepared By</div></div><div class="sig"><div class="sig-line">Authorised By — Management</div></div><div class="sig"><div class="sig-line">Received By (Vendor)</div></div></div>`;
+    printHTML(body,'Payment Voucher');toast('Payment voucher opened!');
+  };
+
+  const months = [...new Set([...trips,...(expenses||[])].map(x=>x.date?.slice(0,7)).filter(Boolean))].sort().reverse();
+  const monthPick = style => <select className="fsel" aria-label="Month" style={{marginBottom:0,...style}} value={rMo} onChange={e=>pickPeriod(e.target.value)}>
+    <option value="">{rMo||when==='All time'?'All months':when}</option>{months.map(m=><option key={m} value={m}>{monthLabel(m)}</option>)}
+  </select>;
+  const partyPick = (kind,style,none) => <select className="fsel" aria-label={kind==='client'?'Client':'Vendor'} style={{marginBottom:0,...style}} value={picked[kind]} onChange={e=>pickParty(kind,e.target.value)}>
+    <option value="">{none}</option>{(kind==='client'?clients:vendors).map(p=><option key={p.id} value={p.name}>{p.name}{p.isGSTClient?' (GST)':''}</option>)}
+  </select>;
+  // Ledger, invoice and voucher cards repeat the party and month boxes of the filter, so both can be set right there.
+  const forOne = kind => <div style={{display:'grid',gap:6}}>{partyPick(kind,{width:'100%'},`Choose ${kind}…`)}{monthPick({width:'100%'})}</div>;
+
   // Report card definitions
   const REPORT_SECTIONS = [
     {
       title:'Financial Reports', icon:'💰', color:'#1B2A4A',
       reports:[
-        {em:'📈',t:'P&L Statement',d:'Full profit & loss with cost breakdown, GST & pass-through',accent:'#D97706',iconBg:'#FFF7ED',
-          action:printPnL,excel:()=>{downloadFullExcel({trips,clients,vendors,fleet,staff,expenses,payroll});toast('Full Excel downloaded!')}},
-        {em:'👥',t:'Parties Balance',d:'All client outstanding balances & receivables',accent:'#1D4ED8',iconBg:'#EFF6FF',
-          action:printPartiesBalance,excel:()=>downloadClientsExcel(clients,fTrips)},
-        {em:'🏠',t:'Brokers Payable',d:'All vendor & broker outstanding payable accounts',accent:'#6D28D9',iconBg:'#F5F3FF',
-          action:printBrokersPayable,excel:()=>downloadVendorsExcel(vendors,fTrips)},
-        {em:'⏰',t:'Receivables Aging',d:'Overdue analysis by credit days — identify late payers',accent:'#B45309',iconBg:'#FFFBEB',
-          action:()=>{printPartiesBalance();toast('Aging shown in Parties Balance report!')},excel:()=>downloadClientsExcel(clients,trips)},
+        {em:'📈',t:'P&L Statement',d:'Full profit & loss with cost breakdown, GST & pass-through',accent:'#D97706',
+          action:printPnL,excel:excelFile(['pnl'],'Profit_and_Loss')},
+        {em:'👥',t:'Parties Balance',d:'Opening, billed, received and closing balance of clients',accent:'#1D4ED8',...balanceReport('client')},
+        {em:'🏠',t:'Brokers Payable',d:'Opening, payable, paid and closing balance of vendors',accent:'#6D28D9',...balanceReport('vendor')},
+        {em:'⏰',t:'Receivables Aging',d:'Overdue analysis by credit days — identify late payers',accent:'#B45309',...agingReport()},
       ]
     },
     {
       title:'Invoices & Ledgers', icon:'📒', color:'#166534',
       reports:[
-        {em:'🧾',t:'Client Invoice',d:'GST or standard invoice on PGT letterhead with full breakdown',accent:'#166534',iconBg:'#F0FDF4',
-          action:printInvoice,
-          extra:<><select className="fsel" style={{marginBottom:0,width:'100%'}} value={selClient} onChange={e=>setSelClient(e.target.value)}>
-            <option value="">Select client…</option>{clients.map(c=><option key={c.id} value={c.name}>{c.name.split(',')[0]}{c.isGSTClient?' 🧾 GST':''}</option>)}</select></>,
-          excel:()=>{toast('Use the PDF to print invoice.')}},
-        {em:'📒',t:'Client Ledger',d:'Full account statement with GST breakdown & running balance',accent:'#1B2A4A',iconBg:'#EFF6FF',
-          action:printClientLedger,
-          extra:<><select className="fsel" style={{marginBottom:0,width:'100%'}} value={selClient} onChange={e=>setSelClient(e.target.value)}>
-            <option value="">Select client…</option>{clients.map(c=><option key={c.id} value={c.name}>{c.name.split(',')[0]}</option>)}</select></>,
-          excel:()=>downloadClientsExcel(clients,trips)},
-        {em:'📋',t:'Vendor Ledger',d:'Broker payment history, halting & munshiyana detail',accent:'#6D28D9',iconBg:'#F5F3FF',
-          action:printVendorLedger,
-          extra:<><select className="fsel" style={{marginBottom:0,width:'100%'}} value={selVendor} onChange={e=>setSelVendor(e.target.value)}>
-            <option value="">Select vendor…</option>{vendors.map(v=><option key={v.id} value={v.name}>{v.name}</option>)}</select></>,
-          excel:()=>downloadVendorsExcel(vendors,trips)},
-        {em:'💳',t:'Vendor Payment Advice',d:'Net payable slip: Freight + Halting − Munshiyana',accent:'#B45309',iconBg:'#FFFBEB',
-          action:printVendorPaymentSlip,
-          extra:<><select className="fsel" style={{marginBottom:0,width:'100%'}} value={selVendor} onChange={e=>setSelVendor(e.target.value)}>
-            <option value="">Select vendor…</option>{vendors.map(v=><option key={v.id} value={v.name}>{v.name}</option>)}</select></>,
-          excel:()=>{toast('Use the PDF for vendor payment advice.')}},
+        {em:'🧾',t:'Client Invoice',d:'GST or standard invoice on PGT letterhead with full breakdown',accent:'#166534',
+          uses:['province','client'],action:printInvoice,extra:forOne('client')},
+        {em:'📒',t:'Client Ledger',d:'One client’s trips and payments with running balance',accent:'#1B2A4A',extra:forOne('client'),...partyLedger('client')},
+        {em:'📋',t:'Vendor Ledger',d:'One vendor’s trips and payments with running balance',accent:'#6D28D9',extra:forOne('vendor'),...partyLedger('vendor')},
+        {em:'💳',t:'Vendor Payment Advice',d:'Net payable slip: Freight + Halting + Weigh Station − Munshiyana',accent:'#B45309',
+          uses:['province','vendor'],action:printVendorPaymentSlip,extra:forOne('vendor')},
       ]
     },
     {
       title:'Operations Reports', icon:'🚛', color:'#B45309',
       reports:[
-        {em:'📦',t:'Monthly Log Book',d:'Complete trip register with GST, halting & all charges',accent:'#166534',iconBg:'#F0FDF4',
-          action:printLogBook,excel:()=>downloadTripsExcel(fTrips)},
-        {em:'🚛',t:'Fleet Status',d:'Vehicle utilization, insurance expiry & on-trip status',accent:'#DC2626',iconBg:'#FEF2F2',
-          action:printFleet,excel:()=>{downloadFullExcel({trips,clients,vendors,fleet,staff,expenses:expenses||[],payroll:payroll||[]});toast('Fleet in Full Excel!');}},
-        {em:'🗺',t:'Route Profitability',d:'Best & worst routes by revenue, cost & margin %',accent:'#6D28D9',iconBg:'#F5F3FF',
-          action:()=>{
-            const routes=Object.entries(bTrips.reduce((a,t)=>{const k=(t.province?`[${t.province}] `:'')+t.route;if(!a[k])a[k]={cnt:0,rev:0,vc:0,prof:0};a[k].cnt++;a[k].rev+=(t.cFreight||0);a[k].vc+=(t.vFreight||0);a[k].prof+=(t.profit||0);return a},{})).sort((a,b)=>b[1].prof-a[1].prof);
-            const body=`${buildLH('ROUTE PROFITABILITY ANALYSIS',[{l:'Routes',v:routes.length},{l:'Best Route Profit',v:pkr(routes[0]?.[1]?.prof||0)}])}
-            <div class="tw"><table><thead><tr><th>#</th><th>Route</th><th class="r">Trips</th><th class="r">Revenue</th><th class="r">Vendor Cost</th><th class="r">Trip Profit</th><th class="r">Margin %</th></tr></thead><tbody>
-            ${routes.map(([r,d],i)=>`<tr><td>${i+1}</td><td>${r}</td><td class="r">${d.cnt}</td><td class="r nv">${pkr(d.rev)}</td><td class="r" style="color:#64748B">${pkr(d.vc)}</td><td class="r gn">${pkr(d.prof)}</td><td class="r am">${d.rev?((d.prof/d.rev)*100).toFixed(1):0}%</td></tr>`).join('')}
-            <tr class="tot"><td colspan="2">TOTALS</td><td class="r">${bTrips.length}</td><td class="r am">${pkr(totRev)}</td><td></td><td class="r gn">${pkr(totProf)}</td><td class="r am">${totRev>0?((totProf/totRev)*100).toFixed(1):0}%</td></tr></tbody></table></div>`;
-            printHTML(body,'Route Profitability Analysis','landscape');toast('Route report opened!');},
-          excel:()=>downloadTripsExcel(fTrips)},
-        {em:'📊',t:'Client Wise Revenue',d:'Revenue, trips & outstanding per client ranked',accent:'#1D4ED8',iconBg:'#EFF6FF',
-          action:()=>{
-            const cm={};bTrips.forEach(t=>{if(!cm[t.client])cm[t.client]={t:0,rev:0,prof:0};cm[t.client].t++;cm[t.client].rev+=(t.cFreight||0);cm[t.client].prof+=(t.profit||0);});
-            const rows=Object.entries(cm).sort((a,b)=>b[1].rev-a[1].rev);
-            const body=`${buildLH('CLIENT-WISE REVENUE ANALYSIS',[{l:'Clients',v:rows.length},{l:'Total Revenue',v:pkr(totRev)}])}
-            <div class="tw"><table><thead><tr><th>#</th><th>Client</th><th class="r">Trips</th><th class="r">Revenue</th><th class="r">Trip Profit</th><th class="r">Margin%</th><th class="r">Outstanding</th></tr></thead><tbody>
-            ${rows.map(([nm,d],i)=>{const cl=clients.find(c=>c.name===nm);return`<tr><td>${i+1}</td><td class="nv">${nm.split(',')[0]}</td><td class="r">${d.t}</td><td class="r nv">${pkr(d.rev)}</td><td class="r gn">${pkr(d.prof)}</td><td class="r am">${d.rev>0?((d.prof/d.rev)*100).toFixed(1):0}%</td><td class="r rd">${pkr(cl?.balance||0)}</td></tr>`;}).join('')}
-            </tbody></table></div>`;
-            printHTML(body,'Client Revenue Analysis','landscape');toast('Client revenue report opened!');},
-          excel:()=>downloadClientsExcel(clients,trips)},
-        {em:'🗺',t:'Province-wise Report',d:'Revenue, profit & trips breakdown by Punjab / Karachi / Sindh etc.',accent:'#0E7490',iconBg:'#ECFEFF',
-          action:()=>{
-            const PROVS = ['Punjab','Karachi','Sindh','KPK','Balochistan','AJK','Other'];
-            const pm = {};
-            PROVS.forEach(p=>{ pm[p]={trips:0,rev:0,vCost:0,profit:0,halting:0,wsc:0}; });
-            bTrips.forEach(t=>{
-              const p = t.province||'Punjab';
-              if(!pm[p]) pm[p]={trips:0,rev:0,vCost:0,profit:0,halting:0,wsc:0};
-              pm[p].trips++;
-              pm[p].rev    += (t.cFreight||0);
-              pm[p].vCost  += (t.vFreight||0);
-              pm[p].profit += (t.profit||0);
-              pm[p].halting+= (t.clientHalting||0);
-              pm[p].wsc    += (t.weightStationCharges||0);
-            });
-            const rows = Object.entries(pm).filter(([,d])=>d.trips>0).sort((a,b)=>b[1].rev-a[1].rev);
-            const grandRev = rows.reduce((s,[,d])=>s+d.rev,0);
-            const grandPrf = rows.reduce((s,[,d])=>s+d.profit,0);
-            const grandTr  = rows.reduce((s,[,d])=>s+d.trips,0);
-            const PCOLORS  = {Punjab:'#1D4ED8',Karachi:'#DC2626',Sindh:'#D97706',KPK:'#166534',Balochistan:'#6D28D9',AJK:'#0E7490',Other:'#64748B'};
-            const body=`${buildLH('PROVINCE-WISE REVENUE & PROFIT REPORT',[
-              {l:'Total Trips',v:grandTr},
-              {l:'Total Revenue',v:pkr(grandRev)},
-              {l:'Trip Profit',v:pkr(grandPrf)},
-              {l:'Period',v:PERIOD_LBL},
-            ])}
-            <div class="kpig">
-              ${rows.map(([prov,d])=>`
-                <div class="kpic" style="border-color:${PCOLORS[prov]||'#64748B'}">
-                  <div class="kpiv" style="color:${PCOLORS[prov]||'#64748B'}">${d.trips}</div>
-                  <div class="kpil">${prov} — Trips</div>
-                  <div style="font-size:11px;color:#1B2A4A;font-weight:700;margin-top:4px">${pkr(d.rev)}</div>
-                </div>`).join('')}
-            </div>
-            <div class="tw"><table>
-              <thead><tr>
-                <th>#</th><th>Province</th>
-                <th class="r">Trips</th>
-                <th class="r">Share %</th>
-                <th class="r">Total Revenue</th>
-                <th class="r">Vendor Cost</th>
-                <th class="r">Halting (Client)</th>
-                <th class="r">Wt. Station</th>
-                <th class="r">Trip Profit</th>
-                <th class="r">Margin %</th>
-              </tr></thead>
-              <tbody>
-              ${rows.map(([prov,d],i)=>`
-                <tr>
-                  <td>${i+1}</td>
-                  <td><span style="font-weight:800;color:${PCOLORS[prov]||'#64748B'};font-size:13px">${prov}</span></td>
-                  <td class="r">${d.trips}</td>
-                  <td class="r am">${grandTr>0?((d.trips/grandTr)*100).toFixed(1):0}%</td>
-                  <td class="r nv">${pkr(d.rev)}</td>
-                  <td class="r" style="color:#64748B">${pkr(d.vCost)}</td>
-                  <td class="r" style="color:#B45309">${d.halting>0?pkr(d.halting):'—'}</td>
-                  <td class="r" style="color:#0E7490">${d.wsc>0?pkr(d.wsc):'—'}</td>
-                  <td class="r gn">${pkr(d.profit)}</td>
-                  <td class="r am">${d.rev>0?((d.profit/d.rev)*100).toFixed(1):0}%</td>
-                </tr>`).join('')}
-              <tr class="tot">
-                <td colspan="2">TOTAL ALL PROVINCES</td>
-                <td class="r">${grandTr}</td>
-                <td class="r">100%</td>
-                <td class="r am">${pkr(grandRev)}</td>
-                <td class="r">${pkr(rows.reduce((s,[,d])=>s+d.vCost,0))}</td>
-                <td class="r">${pkr(rows.reduce((s,[,d])=>s+d.halting,0))}</td>
-                <td class="r">${pkr(rows.reduce((s,[,d])=>s+d.wsc,0))}</td>
-                <td class="r gn">${pkr(grandPrf)}</td>
-                <td class="r am">${grandRev>0?((grandPrf/grandRev)*100).toFixed(1):0}%</td>
-              </tr>
-              </tbody>
-            </table></div>
-            <div class="wm">${CO.name} · Province-wise Analysis · ${PERIOD_LBL}</div>`;
-            printHTML(body,'Province-wise Revenue Report','landscape');
-            toast('Province-wise report opened!');},
-          excel:()=>downloadTripsExcel(fTrips)},
-        {em:'🧭',t:'Province × Route Matrix',d:'Margin by province and route — where to push more loads',accent:'#0F766E',iconBg:'#CCFBF1',
-          action:()=>{
-            const rows=buildProvinceRouteMatrix(bTrips);
-            const prov=buildProvinceSummary(bTrips);
-            const body=`${buildLH('PROVINCE × ROUTE PROFITABILITY MATRIX',[
-              {l:'Routes',v:rows.length},{l:'Provinces',v:prov.length},{l:'Trip Profit',v:pkr(totProf)},{l:'Period',v:PERIOD_LBL},
-            ])}
-            <div class="sec-h">Province Summary</div>
-            <div class="tw"><table><thead><tr><th>Province</th><th class="r">Trips</th><th class="r">Revenue</th><th class="r">Profit</th><th class="r">Margin %</th></tr></thead><tbody>
-            ${prov.map(p=>`<tr><td class="nv">${p.province}</td><td class="r">${p.trips}</td><td class="r">${pkr(p.rev)}</td><td class="r gn">${pkr(p.prof)}</td><td class="r am">${p.margin.toFixed(1)}%</td></tr>`).join('')}
-            </tbody></table></div>
-            <div class="sec-h">Route Detail</div>
-            <div class="tw"><table><thead><tr><th>#</th><th>Province</th><th>Route</th><th class="r">Trips</th><th class="r">Revenue</th><th class="r">Cost</th><th class="r">Profit</th><th class="r">Margin %</th></tr></thead><tbody>
-            ${rows.map((r,i)=>`<tr><td>${i+1}</td><td>${r.province}</td><td>${r.route}</td><td class="r">${r.trips}</td><td class="r nv">${pkr(r.rev)}</td><td class="r" style="color:#64748B">${pkr(r.cost)}</td><td class="r ${r.prof>=0?'gn':'rd'}">${pkr(r.prof)}</td><td class="r am">${r.margin.toFixed(1)}%</td></tr>`).join('')}
-            </tbody></table></div>`;
-            printHTML(body,'Province × Route Matrix','landscape');
-            toast('Province × Route matrix opened!');
-          },
-          excel:()=>downloadTripsExcel(fTrips)},
-        {em:'🏅',t:'Vehicle Scorecard',d:'Trips, profit, margin & insurance days per vehicle',accent:'#B45309',iconBg:'#FFFBEB',
-          action:()=>{
-            const rows=buildVehicleScorecard(fleet,bTrips);
-            const body=`${buildLH('VEHICLE SCORECARD',[
-              {l:'Fleet',v:rows.length},{l:'Period',v:PERIOD_LBL},{l:'Top Profit',v:pkr(rows[0]?.prof||0)},
-            ])}
-            <div class="tw"><table><thead><tr><th>#</th><th>Reg</th><th>Type</th><th>Status</th><th class="r">Trips</th><th class="r">Revenue</th><th class="r">Profit</th><th class="r">Avg/Trip</th><th class="r">Margin %</th><th class="r">Ins. Days</th></tr></thead><tbody>
-            ${rows.map((r,i)=>`<tr><td>${i+1}</td><td class="nv">${r.reg}</td><td>${r.type}</td><td>${r.status}</td><td class="r">${r.trips}</td><td class="r">${pkr(r.rev)}</td><td class="r gn">${pkr(r.prof)}</td><td class="r">${pkr(r.avgProfit)}</td><td class="r am">${r.margin.toFixed(1)}%</td><td class="r" style="color:${r.insDays!=null&&r.insDays<60?'#DC2626':'#64748B'}">${r.insDays==null?'—':r.insDays}</td></tr>`).join('')}
-            </tbody></table></div>`;
-            printHTML(body,'Vehicle Scorecard','landscape');
-            toast('Vehicle scorecard opened!');
-          },
-          excel:()=>{downloadFullExcel({trips,clients,vendors,fleet,staff,expenses:expenses||[],payroll:payroll||[]});toast('Fleet included in Full Excel!');}},
-        {em:'👷',t:'Driver Scorecard',d:'Trips, revenue & profit by assigned driver',accent:'#1D4ED8',iconBg:'#EFF6FF',
-          action:()=>{
-            const rows=buildDriverScorecard(staff||[],bTrips);
-            const body=`${buildLH('DRIVER SCORECARD',[
-              {l:'Drivers',v:rows.length},{l:'Period',v:PERIOD_LBL},{l:'Top Profit',v:pkr(rows[0]?.prof||0)},
-            ])}
-            <div class="tw"><table><thead><tr><th>#</th><th>Driver</th><th>Role</th><th class="r">Trips</th><th class="r">Revenue</th><th class="r">Profit</th><th class="r">Avg/Trip</th><th class="r">Margin %</th></tr></thead><tbody>
-            ${rows.length?rows.map((r,i)=>`<tr><td>${i+1}</td><td class="nv">${r.name}</td><td>${r.pos||'—'}</td><td class="r">${r.trips}</td><td class="r">${pkr(r.rev)}</td><td class="r gn">${pkr(r.prof)}</td><td class="r">${pkr(r.avgProfit)}</td><td class="r am">${r.margin.toFixed(1)}%</td></tr>`).join(''):`<tr><td colspan="8" style="text-align:center;padding:20px;color:#64748B">No driver assignments on trips in this period</td></tr>`}
-            </tbody></table></div>`;
-            printHTML(body,'Driver Scorecard','landscape');
-            toast('Driver scorecard opened!');
-          },
-          excel:()=>{downloadFullExcel({trips,clients,vendors,fleet,staff,expenses:expenses||[],payroll:payroll||[]});toast('Staff included in Full Excel!');}},
-        {em:'⚠',t:'Low-Margin Trips',d:`Active trips under ${MARGIN_WARN_PCT}% margin — review before invoicing`,accent:'#DC2626',iconBg:'#FEF2F2',
-          action:()=>{
-            const rows=lowMarginActiveTrips(fTrips);
-            const body=`${buildLH('LOW-MARGIN TRIP EARLY WARNING',[
-              {l:'At Risk',v:rows.length},{l:'Threshold',v:`< ${MARGIN_WARN_PCT}%`},{l:'Period',v:PERIOD_LBL},
-            ])}
-            <div class="tw"><table><thead><tr><th>#</th><th>Date</th><th>Vehicle</th><th>Client</th><th>Route</th><th>Status</th><th class="r">Revenue</th><th class="r">Profit</th><th class="r">Margin %</th></tr></thead><tbody>
-            ${rows.length?rows.map((t,i)=>`<tr><td>${i+1}</td><td>${t.date}</td><td class="nv">${t.vehicle}</td><td>${(t.client||'').split(',')[0]}</td><td style="font-size:10px">${t.route||'—'}</td><td>${t.status}</td><td class="r">${pkr(t.cFreight)}</td><td class="r ${t.profit>=0?'gn':'rd'}">${pkr(t.profit)}</td><td class="r" style="color:#DC2626;font-weight:800">${tripMarginPct(t).toFixed(1)}%</td></tr>`).join(''):`<tr><td colspan="9" style="text-align:center;padding:20px;color:#166534">✅ No low-margin active trips in this period</td></tr>`}
-            </tbody></table></div>`;
-            printHTML(body,'Low-Margin Early Warning','landscape');
-            toast(rows.length?`${rows.length} low-margin trips flagged`:'No low-margin trips');
-          },
-          excel:()=>downloadTripsExcel(lowMarginActiveTrips(fTrips))},
+        {em:'📦',t:'Monthly Log Book',d:'Complete trip register with GST, halting & all charges',accent:'#166534',
+          action:printLogBook,excel:()=>toast('📥 Excel downloaded: '+downloadTripsExcel(fTrips,scopeOf()))},
+        {em:'🚛',t:'Fleet Status',d:'Vehicle utilization, insurance expiry & on-trip status',accent:'#DC2626',
+          action:printFleet,excel:excelFile(['fleet'],'Fleet')},
+        {em:'🗺',t:'Route Profitability',d:'Best & worst routes by revenue, cost & margin %',accent:'#6D28D9',...tripReport('ROUTE PROFITABILITY ANALYSIS','Routes',()=>{
+          const by={};
+          bTrips.forEach(t=>{const k=(t.province?`[${t.province}] `:'')+t.route,r=by[k]??={k,trips:0,rev:0,cost:0,prof:0};r.trips++;r.rev+=t.cFreight||0;r.cost+=t.vFreight||0;r.prof+=t.profit||0;});
+          const list=Object.values(by).sort((a,b)=>b.prof-a.prof);
+          return {
+            kpis:[{l:'Routes',v:list.length},{l:'Best Route Profit',v:pkr(list[0]?.prof||0)}],
+            cols:[['Route','b'],['Trips','n'],['Revenue','m'],['Vendor Freight','m'],['Trip Profit','g'],['Margin %','p']],
+            rows:list.map(r=>[r.k,r.trips,r.rev,r.cost,r.prof,marginOf(r.prof,r.rev)]),
+            total:['TOTAL',bTrips.length,totRev,sumOf(list,'cost'),totProf,marginOf(totProf,totRev)],
+          };
+        })},
+        {em:'📊',t:'Client Wise Revenue',d:'Revenue, trips & balance per client ranked',accent:'#1D4ED8',...tripReport('CLIENT-WISE REVENUE ANALYSIS','Client_Revenue',()=>{
+          const by={};
+          bTrips.forEach(t=>{const r=by[t.client]??={k:t.client,trips:0,rev:0,prof:0};r.trips++;r.rev+=t.cFreight||0;r.prof+=t.profit||0;});
+          const list=Object.values(by).sort((a,b)=>b.rev-a.rev), owed=new Map(cBal.map(l=>[l.party.name,l.closing])), bal=list.map(r=>owed.get(r.k)||0);
+          return {
+            kpis:[{l:'Clients',v:list.length},{l:'Total Revenue',v:pkr(totRev)}],
+            cols:[['Client','b'],['Trips','n'],['Revenue','m'],['Trip Profit','g'],['Margin %','p'],[`Client Balance${ended?`, ${fmtDate(to)}`:''}`,'d']],
+            rows:list.map((r,i)=>[r.k,r.trips,r.rev,r.prof,marginOf(r.prof,r.rev),bal[i]]),
+            total:['TOTAL',bTrips.length,totRev,totProf,marginOf(totProf,totRev),bal.reduce((a,b)=>a+b,0)],
+          };
+        })},
+        {em:'🗺',t:'Province-wise Report',d:'Revenue, profit & trips breakdown by Punjab / Karachi / Sindh etc.',accent:'#0E7490',...tripReport('PROVINCE-WISE REVENUE & PROFIT REPORT','Provinces',()=>{
+          const by={}, COLORS={Punjab:'#1D4ED8',Karachi:'#DC2626',Sindh:'#D97706',KPK:'#166534',Balochistan:'#6D28D9',AJK:'#0E7490'};
+          bTrips.forEach(t=>{const k=t.province||'Punjab',r=by[k]??={k,trips:0,rev:0,cost:0,halt:0,wsc:0,prof:0};r.trips++;r.rev+=t.cFreight||0;r.cost+=t.vFreight||0;r.halt+=t.clientHalting||0;r.wsc+=t.weightStationCharges||0;r.prof+=t.profit||0;});
+          const list=Object.values(by).sort((a,b)=>b.rev-a.rev);
+          return {
+            kpis:[{l:'Total Trips',v:bTrips.length},{l:'Total Revenue',v:pkr(totRev)},{l:'Trip Profit',v:pkr(totProf)}],
+            top:list.length?tilesHTML(list.map(r=>[r.trips,`${r.k} trips · ${pkr(r.rev)}`,COLORS[r.k]||'#64748B'])):'',
+            cols:[['Province','b'],['Trips','n'],['Share %','p'],['Total Revenue','m'],['Vendor Freight','m'],['Halting (Client)','m'],['Weigh Station','m'],['Trip Profit','g'],['Margin %','p']],
+            rows:list.map(r=>[r.k,r.trips,marginOf(r.trips,bTrips.length),r.rev,r.cost,r.halt,r.wsc,r.prof,marginOf(r.prof,r.rev)]),
+            total:['TOTAL',bTrips.length,100,totRev,...['cost','halt','wsc'].map(k=>sumOf(list,k)),totProf,marginOf(totProf,totRev)],
+          };
+        })},
+        {em:'🧭',t:'Province × Route Matrix',d:'Margin by province and route — where to push more loads',accent:'#0F766E',...tripReport('PROVINCE × ROUTE PROFITABILITY MATRIX','Province_Routes',()=>{
+          const rows=buildProvinceRouteMatrix(bTrips), prov=buildProvinceSummary(bTrips);
+          return {
+            kpis:[{l:'Routes',v:rows.length},{l:'Provinces',v:prov.length},{l:'Trip Profit',v:pkr(totProf)}],
+            top:`<div class="sec-h">Province Summary</div>${tableHTML({cols:[['Province','b'],['Trips','n'],['Revenue','m'],['Profit','g'],['Margin %','p']],rows:prov.map(p=>[p.province,p.trips,p.rev,p.prof,p.margin])})}<div class="sec-h">Route Detail</div>`,
+            cols:[['Province','t'],['Route','b'],['Trips','n'],['Revenue','m'],['Cost','m'],['Profit','g'],['Margin %','p']],
+            rows:rows.map(r=>[r.province,r.route,r.trips,r.rev,r.cost,r.prof,r.margin]),
+            total:['TOTAL','',bTrips.length,totRev,sumOf(rows,'cost'),totProf,marginOf(totProf,totRev)],
+          };
+        })},
+        {em:'🏅',t:'Vehicle Scorecard',d:'Trips, profit, margin & insurance days per vehicle',accent:'#B45309',...tripReport('VEHICLE SCORECARD','Vehicle_Scorecard',()=>{
+          const rows=buildVehicleScorecard(fleetHere,bTrips);
+          return {
+            kpis:[{l:'Vehicles',v:rows.length},{l:'Top Profit',v:pkr(rows[0]?.prof||0)}],
+            cols:[['Reg','b'],['Type','t'],['Status Today','t'],['Trips','n'],['Revenue','m'],['Profit','g'],['Avg/Trip','m'],['Margin %','p'],['Insurance Days','i']],
+            rows:rows.map(r=>[r.reg,r.type,r.status,r.trips,r.rev,r.prof,r.avgProfit,r.margin,r.insDays]),
+          };
+        })},
+        {em:'👷',t:'Driver Scorecard',d:'Trips, revenue & profit by assigned driver',accent:'#1D4ED8',...tripReport('DRIVER SCORECARD','Driver_Scorecard',()=>{
+          const rows=buildDriverScorecard(staff||[],bTrips).filter(r=>r.trips||!narrowed);
+          return {
+            kpis:[{l:'Drivers',v:rows.length},{l:'Top Profit',v:pkr(rows[0]?.prof||0)}],
+            cols:[['Driver','b'],['Role','t'],['Trips','n'],['Revenue','m'],['Profit','g'],['Avg/Trip','m'],['Margin %','p']],
+            rows:rows.map(r=>[r.name,r.pos,r.trips,r.rev,r.prof,r.avgProfit,r.margin]),
+          };
+        })},
+        {em:'⚠',t:'Low-Margin Trips',d:`Active trips under ${MARGIN_WARN_PCT}% margin — review before invoicing`,accent:'#DC2626',...tripReport('LOW-MARGIN TRIP EARLY WARNING','Low_Margin_Trips',()=>{
+          const rows=lowMarginActiveTrips(fTrips);
+          return {
+            kpis:[{l:'At Risk',v:rows.length},{l:'Threshold',v:`Under ${MARGIN_WARN_PCT}%`}],
+            cols:[['Date','t'],['Vehicle','b'],['Client','t'],['Route','s'],['Status','t'],['Revenue','m'],['Profit','g'],['Margin %','p']],
+            rows:rows.map(t=>[t.date,t.vehicle,t.client,t.route,t.status,t.cFreight,t.profit,tripMarginPct(t)]),
+          };
+        })},
       ]
     },
     {
       title:'HR & Admin', icon:'👤', color:'#065F46',
       reports:[
-        {em:'👤',t:'Staff & Payroll',d:'Employee salary, advances & payroll history',accent:'#065F46',iconBg:'#ECFDF5',
-          action:printStaff,excel:()=>{downloadFullExcel({trips,clients,vendors,fleet,staff,expenses,payroll});toast('Staff in Full Excel!')}},
-        {em:'💰',t:'Cash Register',d:'Office expenses — cash in/out with running balance',accent:'#166534',iconBg:'#F0FDF4',
-          action:printExpenses,excel:()=>{downloadFullExcel({trips,clients,vendors,fleet,staff,expenses,payroll});toast('Expenses in Full Excel!')}},
-        {em:'🧾',t:'Payment Voucher',d:'Vendor payment receipt for records',accent:'#1B2A4A',iconBg:'#F8FAFC',
-          action:()=>{
-            const vn=vendors.find(v=>v.name===selVendor)||vendors[0];
-            const body=`${buildLH('PAYMENT VOUCHER',[{l:'Amount',v:pkr(vn?.balance||0)},{l:'Date',v:fmtDate(today())}])}
-            <div class="vch">
-            ${[['Paid To:',vn?.name||'—'],['Bank Name:',vn?.bank||'—'],['Account Type:','Current Account'],['Payment Method:','Online Bank Transfer'],['From Account:','Faysal Bank · FAF-Fays#5130 (Faiz Ahmad Fayyaz)'],['Reference:','As per agreement']].map(([l,v])=>`<div class="vch-row"><div class="vch-l">${l}</div><div class="vch-v">${v}</div></div>`).join('')}
-            <div class="vch-row" style="background:#1B2A4A;padding:10px;border-radius:6px;margin-top:8px"><div class="vch-l" style="color:#94A3B8">AMOUNT PAID:</div><div class="vch-v" style="color:#F59E0B;font-family:'Sora',sans-serif;font-size:16px;font-weight:800">${pkr(vn?.balance||0)}</div></div>
-            </div>
-            <div class="sig-row"><div class="sig"><div class="sig-line">Prepared By</div></div><div class="sig"><div class="sig-line">Authorised By — Management</div></div><div class="sig"><div class="sig-line">Received By (Vendor)</div></div></div>`;
-            printHTML(body,'Payment Voucher');toast('Payment voucher opened!');},
-          extra:<><select className="fsel" style={{marginBottom:0,width:'100%'}} value={selVendor} onChange={e=>setSelVendor(e.target.value)}>
-            <option value="">Select vendor…</option>{vendors.map(v=><option key={v.id} value={v.name}>{v.name}</option>)}</select></>,
-          excel:()=>{toast('Use Vendors page for payment records.')}},
+        {em:'👤',t:'Staff & Payroll',d:'Salaries paid, salary slips, advances & staff list',accent:'#065F46',
+          uses:[],action:printStaff,excel:excelFile(['staff'],'Staff_Payroll',[])},
+        {em:'💰',t:'Cash Register',d:'Office expenses — cash in/out with running balance',accent:'#166534',
+          uses:[],action:printExpenses,excel:excelFile(['cash'],'Cash_Register',[])},
+        {em:'🧾',t:'Payment Voucher',d:'Vendor payment receipt for records',accent:'#1B2A4A',
+          uses:['vendor'],action:printVoucher,extra:forOne('vendor')},
       ]
     },
   ];
 
+  // With a client, vendor or province chosen, the workbook holds only the sheets that can follow it.
+  const fullSheets = narrowed?['log',...(selClient?['clients','clientLedger']:[]),...(selVendor?['vendors','vendorLedger']:[]),'fleet','pnl']:null;
+
   const insightProv = buildProvinceSummary(bTrips).slice(0, 4);
-  const insightVeh = buildVehicleScorecard(fleet, bTrips).slice(0, 3);
+  const insightVeh = buildVehicleScorecard(fleetHere, bTrips).slice(0, 3);
   const insightLow = lowMarginActiveTrips(fTrips);
-  const insightHeat = buildClientCreditHeat(clients, trips).filter(r => r.band === 'critical' || r.band === 'late').slice(0, 3);
+  const insightHeat = buildClientCreditHeat(clients.filter(c=>!selClient||c.name===selClient), trips).filter(r => r.band === 'critical' || r.band === 'late').slice(0, 3);
 
   return (
     <div>
@@ -4284,65 +4132,60 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,pa
           <div style={{fontSize:11,color:'#94A3B8'}}>{CO.name} · NTN: {CO.ntn}</div>
           <div style={{fontSize:10,color:'#64748B',marginTop:2}}>{CO.address} · {CO.phone}</div>
         </div>
-        <div style={{display:'flex',flexDirection:'column',alignItems:'flex-end',gap:8}}>
-          <button className="btn" onClick={doFullExcel} disabled={downloading}
+        <div className="rep-dl" style={{display:'flex',flexDirection:'column',alignItems:'flex-end',gap:8}}>
+          <button className="btn" onClick={excelFile(fullSheets,'International_ERP')} disabled={loaded!=='yes'}
             style={{background:'#FFB020',color:'#1B1300',border:'none',padding:'12px 20px',borderRadius:12,fontWeight:700,fontSize:13,cursor:'pointer',display:'flex',alignItems:'center',gap:8,whiteSpace:'nowrap'}}>
-            <span style={{fontSize:18}}>📥</span>{downloading?'Generating…':'Download Full Excel'}
+            <span style={{fontSize:18}}>📥</span>Download Full Excel
           </button>
-          <div style={{fontSize:10,color:'#64748B',textAlign:'right'}}>10 sheets · All modules · GST + Halting included</div>
+          <div style={{fontSize:10,color:'#94A3B8',textAlign:'right',maxWidth:280}}>{fullSheets?.length||10} sheets for: {scopeOf()}</div>
         </div>
       </div>
 
-      {/* ── PERIOD FILTER BAR ── */}
-      <div style={{background:"#fff",border:"1px solid var(--bd)",borderRadius:16,padding:"12px 16px",marginBottom:16,display:"flex",flexWrap:"wrap",gap:10,alignItems:"center"}}>
-        <div style={{fontSize:11,fontWeight:700,color:"var(--nv)",letterSpacing:".5px",marginRight:4}}>Period</div>
-        {/* Month */}
-        <select value={rMo} onChange={e=>{setRMo(e.target.value);setRYr('');setRFrom('');setRTo('');}}
-          style={{padding:"6px 12px",borderRadius:8,border:"1.5px solid var(--bd)",fontSize:12,background:"var(--bg)",color:"var(--tx)",cursor:"pointer",fontFamily:"inherit",minWidth:130}}>
-          <option value="">All Months</option>
-          {[...new Set(trips.map(t=>t.date?.slice(0,7)).filter(Boolean))].sort().reverse().map(m=>{
-            const [yr,mo]=m.split('-');
-            const mn=["","Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][parseInt(mo)];
-            return <option key={m} value={m}>{mn} {yr}</option>;
-          })}
-        </select>
-        {/* Year */}
-        <select value={rYr} onChange={e=>{setRYr(e.target.value);setRMo('');setRFrom('');setRTo('');}}
-          style={{padding:"6px 12px",borderRadius:8,border:"1.5px solid var(--bd)",fontSize:12,background:"var(--bg)",color:"var(--tx)",cursor:"pointer",fontFamily:"inherit",minWidth:100}}>
-          <option value="">All Years</option>
-          {[...new Set(trips.map(t=>t.date?.slice(0,4)).filter(Boolean))].sort().reverse().map(y=><option key={y} value={y}>{y}</option>)}
-        </select>
-        {/* Date range */}
-        <input type="date" value={rFrom} onChange={e=>{setRFrom(e.target.value);setRMo('');setRYr('');}}
-          style={{padding:"6px 10px",borderRadius:8,border:"1.5px solid var(--bd)",fontSize:12,background:"var(--bg)",color:"var(--tx)",fontFamily:"inherit"}}/>
-        <span style={{fontSize:11,color:"var(--mu)"}}>to</span>
-        <input type="date" value={rTo} onChange={e=>{setRTo(e.target.value);setRMo('');setRYr('');}}
-          style={{padding:"6px 10px",borderRadius:8,border:"1.5px solid var(--bd)",fontSize:12,background:"var(--bg)",color:"var(--tx)",fontFamily:"inherit"}}/>
-        {hasFilter&&<button onClick={()=>{setRMo('');setRYr('');setRFrom('');setRTo('');setRProv('');}}
-          style={{padding:"6px 14px",borderRadius:8,border:"1.5px solid var(--rd)",background:"#FEF2F2",color:"var(--rd)",fontSize:11,cursor:"pointer",fontWeight:700}}>✕ Clear</button>}
-        {/* Active filter badge */}
-        {hasFilter&&<div style={{marginLeft:"auto",background:"#0D1A33",borderRadius:20,padding:"4px 14px",fontSize:11,fontWeight:700,color:"#fff"}}>
-          Showing: {PERIOD_LBL} · {fTrips.length} trips
+      {/* ── FILTER BAR ── */}
+      <div className="rep-filter" style={{background:"#fff",border:"1px solid var(--bd)",borderRadius:16,padding:"14px 16px",marginBottom:16}}>
+        <div style={{display:"flex",flexWrap:"wrap",gap:8,alignItems:"baseline",marginBottom:10}}>
+          <div style={{fontFamily:"'Sora',sans-serif",fontSize:13,fontWeight:700,color:"var(--nv)"}}>Filter</div>
+          <div style={{fontSize:11.5,color:"var(--mu)"}}>Every report and Excel file below follows it.</div>
+        </div>
+        <div style={{display:"flex",flexWrap:"wrap",gap:8,alignItems:"center"}}>
+          {monthPick({flex:"1 1 140px"})}
+          <select className="fsel" aria-label="Year" style={{marginBottom:0,flex:"1 1 105px"}} value={rYr} onChange={e=>pickPeriod('',e.target.value)}>
+            <option value="">All years</option>{[...new Set(months.map(m=>m.slice(0,4)))].map(y=><option key={y} value={y}>{y}</option>)}
+          </select>
+          <span style={{display:"flex",flex:"2 1 270px",gap:6,alignItems:"center"}}>
+            <input type="date" aria-label="From date" className="fsel" style={{marginBottom:0,flex:"1 1 0",minWidth:0}} value={rFrom} onChange={e=>pickPeriod('','',e.target.value,rTo)}/>
+            <span style={{fontSize:11,color:"var(--mu)"}}>to</span>
+            <input type="date" aria-label="To date" className="fsel" style={{marginBottom:0,flex:"1 1 0",minWidth:0}} value={rTo} onChange={e=>pickPeriod('','',rFrom,e.target.value)}/>
+          </span>
+        </div>
+        <div style={{display:"flex",flexWrap:"wrap",gap:8,alignItems:"center",marginTop:8}}>
+          <select className="fsel" aria-label="Province" style={{marginBottom:0,flex:"1 1 130px"}} value={rProv} onChange={e=>setRProv(e.target.value)}>
+            <option value="">All provinces</option>{["Punjab","Karachi","Sindh","KPK","Balochistan","AJK","Other"].map(p=><option key={p} value={p}>{p}</option>)}
+          </select>
+          {partyPick('client',{flex:"1 1 170px"},'All clients')}
+          {partyPick('vendor',{flex:"1 1 170px"},'All vendors')}
+        </div>
+        {hasFilter&&<div style={{display:"flex",flexWrap:"wrap",gap:8,alignItems:"center",marginTop:10}}>
+          <div style={{background:"#0D1A33",borderRadius:20,padding:"6px 14px",fontSize:11.5,fontWeight:600,color:"#fff"}}>Showing: {scopeOf()} · {fTrips.length} trip{fTrips.length===1?'':'s'}</div>
+          <button onClick={()=>{pickPeriod();setRProv('');pickParty('','');}}
+            style={{padding:"6px 14px",borderRadius:20,border:"1.5px solid var(--rd)",background:"#FEF2F2",color:"var(--rd)",fontSize:11.5,cursor:"pointer",fontWeight:700}}>✕ Clear filter</button>
         </div>}
-        {/* Province filter */}
-        <select value={rProv} onChange={e=>setRProv(e.target.value)}
-          style={{padding:"6px 12px",borderRadius:8,border:"1.5px solid var(--bd)",fontSize:12,background:"var(--bg)",color:"var(--tx)",cursor:"pointer",fontFamily:"inherit"}}>
-          <option value="">All Provinces</option>
-          {["Punjab","Karachi","Sindh","KPK","Balochistan","AJK","Other"].map(p=><option key={p} value={p}>{p}</option>)}
-        </select>
-        {!hasFilter&&<div style={{marginLeft:"auto",fontSize:11,color:"var(--mu)"}}>Showing all data — select a period or province to filter reports</div>}
       </div>
+      {loaded!=='yes'&&<div role="status" style={{background:loaded?"#FEF2F2":"#FFFBEB",border:`1px solid ${loaded?"#FECACA":"#FDE68A"}`,borderRadius:12,padding:"10px 14px",marginBottom:16,fontSize:12.5,color:loaded?"#B91C1C":"#92400E",display:"flex",gap:10,alignItems:"center",flexWrap:"wrap"}}>
+        {loaded?'Could not load all trips, so reports are paused. Please check the internet.':'Loading all trips. Reports open in a moment.'}
+        {loaded&&<button className="btn b-o b-sm" onClick={()=>setAttempt(n=>n+1)}>Try again</button>}
+      </div>}
 
       {/* ── KPI BAR ── */}
       <div style={{display:'grid',gridTemplateColumns:'repeat(4,1fr)',gap:12,marginBottom:24}} className="resp-kpi5">
         {[
-          {l:hasFilter?`Revenue (${PERIOD_LBL})`:'Total Revenue',v:pkr(totRev),c:'#D97706',ic:'💰',bg:'linear-gradient(135deg,#FFFBEB,#FEF3C7)'},
-          {l:'Company Profit'+(!canSeeCosts?' (finance roles only)':rProv?' (all provinces only)':''),v:canSeeCosts&&!rProv?pkr(coProfit.net):'—',c:'#1D4ED8',ic:'🏦'},
-          {l:hasFilter?`Trip Profit (${PERIOD_LBL})`:'Trip Profit',v:pkr(totProf),c:'#166534',ic:'📈',bg:'linear-gradient(135deg,#F0FDF4,#DCFCE7)'},
-          {l:'Salaries and Office'+(canSeeCosts?'':' (finance roles only)'),v:canSeeCosts?pkr(coProfit.costs):'—',c:'#C8323C',ic:'👥'},
+          {l:hasFilter?'Revenue':'Total Revenue',v:pkr(totRev),c:'#D97706',ic:'💰',bg:'linear-gradient(135deg,#FFFBEB,#FEF3C7)'},
+          {l:'Company Profit'+(!canSeeCosts?' (finance roles only)':narrowed?' (whole company only)':''),v:tripOnly?'—':pkr(coProfit.net),c:'#1D4ED8',ic:'🏦'},
+          {l:'Trip Profit',v:pkr(totProf),c:'#166534',ic:'📈',bg:'linear-gradient(135deg,#F0FDF4,#DCFCE7)'},
+          {l:'Salaries and Office'+(!canSeeCosts?' (finance roles only)':narrowed?' (whole company only)':''),v:tripOnly?'—':pkr(coProfit.costs),c:'#C8323C',ic:'👥'},
           {l:'Expected Profit',v:pkr(expProf),c:'#B45309',ic:'⏱'},
-          {l:hasFilter?'Receivable (today)':'Receivable',v:pkr(totRecv),c:'#1B2A4A',ic:'👥',bg:'linear-gradient(135deg,#EFF6FF,#DBEAFE)'},
-          {l:hasFilter?'Payable (today)':'Payable',v:pkr(totPay),c:'#DC2626',ic:'🏠',bg:'linear-gradient(135deg,#FEF2F2,#FECACA)'},
+          {l:ended?`Receivable, ${fmtDate(to)}`:'Receivable',v:selVendor?'—':pkr(totRecv),c:'#1B2A4A',ic:'👥',bg:'linear-gradient(135deg,#EFF6FF,#DBEAFE)'},
+          {l:ended?`Payable, ${fmtDate(to)}`:'Payable',v:selClient?'—':pkr(totPay),c:'#DC2626',ic:'🏠',bg:'linear-gradient(135deg,#FEF2F2,#FECACA)'},
           {l:'Live Trips',v:live,c:'#B45309',ic:'🚛',bg:'linear-gradient(135deg,#FFFBEB,#FED7AA)'},
         ].map((k,i)=>(
           <div key={i} className="stat">
@@ -4389,7 +4232,7 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,pa
         <div style={{background:'#fff',border:'1px solid var(--bd)',borderRadius:18,overflow:'hidden'}}>
           <div style={{padding:'10px 14px',borderBottom:'1px solid var(--bd)',display:'flex',justifyContent:'space-between'}}>
             <div style={{fontFamily:"'Sora',sans-serif",fontSize:12,fontWeight:700,color:'var(--nv)'}}>🔥 Credit Pressure</div>
-            <span style={{fontSize:10,color:'#B45309',fontWeight:700}}>late / critical</span>
+            <span style={{fontSize:10,color:'#B45309',fontWeight:700}}>late / critical today</span>
           </div>
           <div style={{padding:12}}>
             {!insightHeat.length && <div style={{fontSize:11,color:'#166534'}}>No late / critical receivables.</div>}
@@ -4440,11 +4283,12 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,pa
                     </div>
                   </div>
                   {r.extra&&<div style={{marginBottom:10}}>{r.extra}</div>}
+                  {hasFilter&&<div className="rep-scope" style={{fontSize:10.5,fontWeight:600,color:'#9A5B00',marginBottom:8,lineHeight:1.35}}>For: {scopeOf(r.uses)}</div>}
                   <div style={{display:'flex',gap:6}}>
-                    <button className="btn b-p b-xs" style={{flex:1,justifyContent:'center'}} onClick={r.action}>
+                    <button className="btn b-p b-xs" style={{flex:1,justifyContent:'center'}} disabled={loaded!=='yes'} onClick={r.action}>
                       🖨 Print PDF
                     </button>
-                    {r.excel&&<button className="btn b-o b-xs" style={{flex:1,justifyContent:'center'}} onClick={r.excel}>
+                    {r.excel&&<button className="btn b-o b-xs" style={{flex:1,justifyContent:'center'}} disabled={loaded!=='yes'} onClick={r.excel}>
                       📊 Excel
                     </button>}
                   </div>
@@ -4697,9 +4541,9 @@ const SettingsPage = ({company,setCompany,users,setUsers,currentUser,toast,trips
                     <div style={{fontWeight:800,fontSize:14,color:"#1D4ED8"}}>Full Excel file</div>
                     <div style={{fontSize:11,color:"#1D4ED8",marginTop:2}}>All sheets: Trips, Clients, Vendors, Fleet, Staff, Expenses, Payroll</div>
                   </div>
-                  <button className="btn b-p" style={{marginLeft:"auto"}} onClick={()=>{
-                    downloadFullExcel({trips,clients,vendors,fleet,staff,expenses,payroll});
-                    toast("✅ Full Excel downloaded!");
+                  <button className="btn b-p" style={{marginLeft:"auto"}} onClick={async()=>{
+                    try{ const all=await API.fetchTrips({all:"1"}); downloadFullExcel({trips:all.data||[],clients,vendors,fleet,staff,expenses,payroll}); toast("✅ Full Excel downloaded!"); }
+                    catch(e){ toast("❌ Excel not made: "+e.message); }
                   }}>📊 Download Excel</button>
                 </div>
                 <div style={{fontSize:11,color:"#1D4ED8",background:"#DBEAFE",borderRadius:7,padding:"7px 11px"}}>
@@ -4869,7 +4713,8 @@ export default function App() {
   const [customProducts,sCPR]=useState([]);     // user-defined products
   const [customDests,sCDST]=useState([]);       // user-defined destinations/routes
   _setPrintDoc = setPrintDoc;
-  const toast=m=>{setToast(m);setTimeout(()=>setToast(""),3000)};
+  const toastTimer=useRef(null); // a new message must not be wiped by the timer of the one before it
+  const toast=m=>{setToast(m);clearTimeout(toastTimer.current);toastTimer.current=setTimeout(()=>setToast(""),3000)};
   const closeSb=()=>setSbOpen(false);
 
   // Load all data from API after login
@@ -4920,13 +4765,18 @@ export default function App() {
   const landedFor = useRef(null);
   useEffect(() => {
     if (!user) return;
-    if (!['dashboard', 'clients', 'vendors'].includes(page)) return;
+    if (!['dashboard', 'clients', 'vendors', 'reports'].includes(page)) return;
     let live = true;
     API.fetchParties().then(p => {
       if (!live) return;
       sc(p.clients);
       sv(p.vendors);
     }).catch(() => {});
+    // The profit and cash reports must include what others entered since this user signed in.
+    if (page === 'reports') {
+      API.fetchExpenses().then(r => { if (live && r.data) sExp(r.data); }).catch(() => {});
+      if (['Super Admin', 'Manager Finance', 'Accounts Manager'].includes(user.role)) API.fetchPayrollHistory().then(r => { if (live && r.data) sPay(r.data); }).catch(() => {});
+    }
     return () => { live = false; };
   }, [page, user]);
   useEffect(() => {

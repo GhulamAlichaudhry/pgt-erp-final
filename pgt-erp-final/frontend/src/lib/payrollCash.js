@@ -1,6 +1,6 @@
 /** Register entries in date order with a running balance worked out afresh, so back-dated and deleted entries stay correct. */
-export function withRunningBalance(expenses = []) {
-  let run = 0;
+export function withRunningBalance(expenses = [], opening = 0) {
+  let run = opening;
   return [...(expenses || [])]
     .sort((a, b) => String(a.date).localeCompare(String(b.date)) || (Number(a.id) || 0) - (Number(b.id) || 0))
     .map(e => { run += e.type === 'in' ? (e.amt || 0) : -(e.amt || 0); return { ...e, balance: run }; });
