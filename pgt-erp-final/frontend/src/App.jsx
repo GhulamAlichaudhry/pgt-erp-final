@@ -15,8 +15,10 @@ import {
 import { computeGstInvoice, tripWhtRate, whtLabel, whtRateOn, WHT_RATES } from './lib/tax.js';
 import { amountParts, partsTotal, buildClientLedger, buildVendorLedger, ledgerForPeriod, partyLedgers, periodName, periodRange, receivablesAging } from './lib/statement.js';
 import NavIcon from './lib/NavIcon.jsx';
+import { assetNo, assetTable, assetTotals, dayText, isHere } from './lib/assets.js';
 import { companyProfit } from './lib/companyProfit.js';
 import { payrollRunsNotInExpenses, withRunningBalance, paidOut } from './lib/payrollCash.js';
+import AssetsPage from './pages/AssetsPage.jsx';
 import DashboardView from './pages/DashboardView.jsx';
 import FieldPage from './pages/FieldPage.jsx';
 import AuditPanel from './pages/AuditPanel.jsx';
@@ -137,7 +139,6 @@ const PrintModal = ({doc, onClose}) => null;
 // ─── SEED DATA (cleared for fresh start) ──────────────────
 const SEED_CLIENTS = [];
 const SEED_VENDORS = [];
-const SEED_FLEET = [];
 const SEED_TRIPS = [];
 
 const SEED_EXPENSES = [];
@@ -161,7 +162,6 @@ const DEFAULT_BANKS = [
   "Cash Payment",
 ];
 const ST = {"Booked":{bg:"#EFF6FF",c:"#1D4ED8",d:"#3B82F6"},"In Transit":{bg:"#FFFBEB",c:"#B45309",d:"#F59E0B"},"Delivered":{bg:"#F0FDF4",c:"#15803D",d:"#22C55E"},"Invoiced":{bg:"#F5F3FF",c:"#6D28D9",d:"#8B5CF6"},"Paid":{bg:"#ECFDF5",c:"#065F46",d:"#10B981"}};
-const FST = {"Available":{bg:"#F0FDF4",c:"#15803D",d:"#22C55E"},"On Trip":{bg:"#FFFBEB",c:"#B45309",d:"#F59E0B"},"Maintenance":{bg:"#FEF2F2",c:"#DC2626",d:"#EF4444"},"Inactive":{bg:"#F1F5F9",c:"#64748B",d:"#94A3B8"}};
 const BASE_VTYPES = ["Flat Bed","20 Ft Container","40 Ft Container","40 Ft Half Body","Double 20 Ft","Other"];
 const BASE_PRODUCTS = ["Cotton Bales","Lactose","Feed","Pumice Stone","Soyabean Meal","Natural Rubber","Paper Reels","Crockery","Chemicals","Other"];
 const ROLES = ["Super Admin","Manager Finance","Accounts Manager","Operations","Data Entry","Report Viewer"];
@@ -294,9 +294,6 @@ tbody tr:last-child td{border-bottom:none}
 .tog::after{content:"";position:absolute;width:15px;height:15px;border-radius:50%;background:#fff;top:3px;left:3px;transition:transform .2s;box-shadow:0 1px 3px #0003}
 .tog.on{background:var(--gn)}.tog.on::after{transform:translateX(17px)}
 .tog.off{background:#CBD5E1}
-.fgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:13px}
-.fcard{background:#fff;border:1px solid var(--bd);border-radius:18px;padding:15px;transition:all .15s;cursor:pointer}
-.fcard:hover{box-shadow:0 4px 14px #0000001a;transform:translateY(-1px)}
 .pp{display:inline-flex;align-items:center;gap:6px;border-radius:8px;padding:5px 11px;margin-bottom:12px;font-size:13px;font-weight:700}
 .lw{min-height:100vh;display:flex;align-items:center;justify-content:center;background:radial-gradient(80% 90% at 85% 0%,#23457F 0%,transparent 60%),#0D1A33}
 .lc{background:#fff;border-radius:20px;padding:42px;width:420px;box-shadow:0 32px 80px #0000004d}
@@ -415,8 +412,6 @@ hr.dv{border:none;border-top:1px solid var(--bd);margin:14px 0}
   div[style*="grid-template-columns:repeat(3,1fr)"]{grid-template-columns:repeat(2,1fr) !important}
   div[style*="grid-template-columns:1fr 1fr 1fr"]{grid-template-columns:1fr !important}
 
-  /* Fleet card grid */
-  .fgrid{grid-template-columns:1fr}
   .resp-kpi5,.resp-5col{grid-template-columns:repeat(2,1fr) !important}
   .resp-3col{grid-template-columns:1fr !important}
   .resp-6col{grid-template-columns:repeat(2,1fr) !important}
@@ -467,9 +462,6 @@ hr.dv{border:none;border-top:1px solid var(--bd);margin:14px 0}
 
   /* Sidebar overlay backdrop */
   .sb-backdrop{display:block}
-
-  /* Fleet filter bar */
-  .fleet-bar{flex-direction:column}
 
   /* Trip filter bar: stack inputs */
   input[type="date"]{min-width:0;flex:1}
@@ -537,7 +529,7 @@ const Choices = ({label,options,value,onPick,faded=false}) => (
 // Freight modes: lumpSum (direct Rs amount) | perTon (weight × rate)
 // Profit = cFreight - vFreight + munshiyana - localShift
 // Halting charges: recorded but NOT deducted from PGT profit (paid by vehicle owner)
-const TripModal = ({init,clients,vendors,fleet,staff=[],trips=[],customVtypes,setCVT,customProducts,setCPR,customDests,setCDST,onClose,onSave}) => {
+const TripModal = ({init,clients,vendors,vehicles,staff=[],trips=[],customVtypes,setCVT,customProducts,setCPR,customDests,setCDST,onClose,onSave}) => {
   const isEdit = !!init?.id;
   const VTYPES   = [...BASE_VTYPES,  ...(customVtypes ||[]).map(x=>x.value)];
   const PRODUCTS = [...BASE_PRODUCTS,...(customProducts||[]).map(x=>x.value)];
@@ -789,7 +781,7 @@ const TripModal = ({init,clients,vendors,fleet,staff=[],trips=[],customVtypes,se
           <div className="fg fg3 mb14">
             <div className="fgp"><label className="flab">Vehicle # *</label>
               <input className="fc" list="vlist" placeholder="JW-6444" value={f.vehicle} onChange={e=>upd("vehicle",e.target.value)}/>
-              <datalist id="vlist">{fleet.map(v=><option key={v.id} value={v.reg}/>)}</datalist>
+              <datalist id="vlist">{vehicles.map(v=><option key={v.id} value={v.reg}/>)}</datalist>
             </div>
             <div className="fgp"><label className="flab">Driver</label>
               {!addingDriver ? (
@@ -1362,45 +1354,6 @@ const LedgerModal = ({party,entries,type,onClose,onPayment,canPay=true,onEditPay
   );
 };
 
-// ─── FLEET MODAL ──────────────────────────────────────────
-const FleetModal = ({init,onClose,onSave}) => {
-  const isEdit=!!init?.id;
-  const [f,sf]=useState(init||{reg:"",type:"40 Ft Container",owner:"Owner Driver",broker:"",status:"Available",ins:"",yr:2022,notes:""});
-  return (
-    <div className="mov"><div className="mod">
-      <div className="mh"><span className="mt">{isEdit?"✏ Edit Vehicle":"🚛 Add Vehicle"}</span><MX onClick={onClose}/></div>
-      <div className="mb">
-        <div className="fg fg3 mb14">
-          <div className="fgp"><label className="flab">Registration # *</label><input className="fc" placeholder="JW-6444" value={f.reg} onChange={e=>sf(p=>({...p,reg:e.target.value}))}/></div>
-          <div className="fgp"><label className="flab">Type</label>
-            <select className="fc" value={f.type} onChange={e=>sf(p=>({...p,type:e.target.value}))}>{BASE_VTYPES.map(v=><option key={v}>{v}</option>)}</select>
-          </div>
-          <div className="fgp"><label className="flab">Year</label><input className="fc" type="number" min="2000" max="2030" value={f.yr} onChange={e=>sf(p=>({...p,yr:parseInt(e.target.value)||2022}))}/></div>
-        </div>
-        <div className="fg fg2 mb14">
-          <div className="fgp"><label className="flab">Owner Type</label>
-            <select className="fc" value={f.owner} onChange={e=>sf(p=>({...p,owner:e.target.value}))}>
-              {["Self","Owner Driver","Rental","Leased"].map(o=><option key={o}>{o}</option>)}
-            </select>
-          </div>
-          <div className="fgp"><label className="flab">Assigned Broker</label><input className="fc" placeholder="Shahi Cargo" value={f.broker} onChange={e=>sf(p=>({...p,broker:e.target.value}))}/></div>
-        </div>
-        <div className="fg fg2 mb14">
-          <div className="fgp"><label className="flab">Status</label>
-            <select className="fc" value={f.status} onChange={e=>sf(p=>({...p,status:e.target.value}))}>{Object.keys(FST).map(s=><option key={s}>{s}</option>)}</select>
-          </div>
-          <div className="fgp"><label className="flab">Insurance Expiry</label><input className="fc" type="date" value={f.ins} onChange={e=>sf(p=>({...p,ins:e.target.value}))}/></div>
-        </div>
-        <div className="fgp"><label className="flab">Notes</label><textarea className="fc" rows={2} style={{resize:"vertical"}} value={f.notes} onChange={e=>sf(p=>({...p,notes:e.target.value}))}/></div>
-      </div>
-      <div className="mft">
-        <button className="btn b-o" onClick={onClose}>Cancel</button>
-        <button className="btn b-p" onClick={()=>{if(!f.reg.trim()){alert("Enter registration");return;} onSave({...f,id:isEdit?f.id:uid()});onClose();}}>✓ {isEdit?"Update":"Add Vehicle"}</button>
-      </div>
-    </div></div>
-  );
-};
-
 // ─── ADVANCED SVG CHART COMPONENTS ────────────────────────
 const mkPath = (pts, W, H, minV, maxV) => {
   const x = (i) => (i/(pts.length-1))*W;
@@ -1499,7 +1452,7 @@ const Sparkline = ({data, color="#1B2A4A", h=28}) => {
 
 // ─── PAGES ───────────────────────────────────────────────
 const DashStatus = ({s}) => <Bdg s={s} cfg={ST}/>;
-const Dashboard = ({trips: recentTrips,clients,vendors,fleet,expenses=[],payroll=[],staff=[],go,userRole="Super Admin"}) => {
+const Dashboard = ({trips: recentTrips,clients,vendors,assetBook,expenses=[],payroll=[],staff=[],go,userRole="Super Admin"}) => {
   // App state holds only the newest 50 trips; the period filter needs every month.
   const [trips, setDashTrips] = useState(recentTrips);
   useEffect(() => {
@@ -1551,8 +1504,7 @@ const Dashboard = ({trips: recentTrips,clients,vendors,fleet,expenses=[],payroll
   // Live balances computed from trips
   const recv=overview ? overview.totalReceivables : clients.reduce((s,c)=>s+(c.balance||0),0);
   const pay=overview ? overview.totalPayables : vendors.reduce((s,v)=>s+(v.balance||0),0);
-  const onTrip=fleet.filter(f=>f.status==="On Trip").length;
-  const fStat=s=>fleet.filter(f=>f.status===s).length;
+  const owned=assetTotals(assetBook.data);
 
   // Latest 3 calendar months ending this month (e.g. Oct 2026 → Aug, Sep, Oct 2026)
   const MN_SHORT = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
@@ -1633,26 +1585,22 @@ const Dashboard = ({trips: recentTrips,clients,vendors,fleet,expenses=[],payroll
         profit:{value:pkr(coProfit.net),neg:coProfit.net<0,trip:pkr(prof),costs:[["Staff salaries",coProfit.salaries],["Directors’ salaries",coProfit.directors],["Office expenses",coProfit.office]],noPayroll:!coProfit.salaries,missing:payrollNote(due),margin:rev?((prof/rev)*100).toFixed(1):0},
         receivable:{label:"Total receivable",value:pkr(recv),sub:clients.filter(c=>c.balance>0).length+" clients outstanding"+(dHasFilter?", as of today":""),pg:"clients"},
         payable:{label:"Total payable",value:pkr(pay),sub:vendors.filter(v=>v.balance>0).length+" vendors pending"+(dHasFilter?", as of today":""),pg:"vendors"},
-        fleet:{value:onTrip+" of "+fleet.length},
       }}
       chartMonths={chartMonths}
       monthData={stripMonths}
       statuses={statuses} tripTotal={tripTotal}
       periodLbl={dPeriodLbl} rev={rev} avgTrip={billedTrips.length?pkr(Math.round(prof/billedTrips.length)):"—"}
       expected={expectedProfit(fdTrips)} billedCount={billedTrips.length}
-      fleetRows={[{l:"On Trip",c:"#F59E0B"},{l:"Available",c:"#22C55E"},{l:"Maintenance",c:"#EF4444"}].map(f=>({...f,n:fStat(f.l)}))}
-      onTripPct={Math.round(fStat("On Trip")/fleet.length*100)||0}
+      assets={{items:owned.items,cost:owned.cost,rows:owned.byStatus.map((s,i)=>({l:s.name,n:s.items,c:["#22C55E","#3B82F6","#F59E0B"][i]}))}}
       topClients={topC}
       alerts={[
         ...agentAlerts.map(a => ({ t: a.level === 'err' ? 'err' : 'warn', m: a.message, pg: a.page })),
         {t:lowMarginN?"err":"ok",m:lowMarginN?`${lowMarginN} low-margin trips (<${MARGIN_WARN_PCT}%), review before invoice`:"No low-margin active trips",pg:"trips"},
         {t:"err",m:clients.filter(c=>c.balance>500000).length+" clients over Rs 500K",pg:"clients"},
         {t:"warn",m:vendors.filter(v=>v.balance>500000).length+" brokers over Rs 500K",pg:"vendors"},
-        {t:"err",m:fleet.filter(f=>f.ins&&f.status!=="Inactive"&&new Date(f.ins)<new Date()).length+" vehicles with expired insurance",pg:"fleet"},
-        {t:"info",m:fleet.filter(f=>{const d=(new Date(f.ins)-new Date())/86400000;return f.ins&&f.status!=="Inactive"&&d<60&&d>0;}).length+" vehicles insurance expiring",pg:"fleet"},
         {t:"info",m:(overview?.liveTrips ?? trips.filter(t=>t.status==="In Transit").length)+" trips In Transit",pg:"trips"},
       ]}
-      quick={[{l:"New trip",pg:"trips"},{l:"Clients",pg:"clients"},{l:"Vendors",pg:"vendors"},{l:"Fleet",pg:"fleet"},{l:"Reports",pg:"reports"}].filter(q=>canAccess(userRole,q.pg))}
+      quick={[{l:"New trip",pg:"trips"},{l:"Clients",pg:"clients"},{l:"Vendors",pg:"vendors"},{l:"Assets",pg:"assets"},{l:"Reports",pg:"reports"}].filter(q=>canAccess(userRole,q.pg))}
       recentTrips={[...fdTrips].sort((a,b)=>b.id-a.id).slice(0,6)}
       StatusBadge={DashStatus}
       can={pg=>canAccess(userRole,pg)} go={go} pkr={pkr} fmtAmt={fmtAmt}
@@ -1661,7 +1609,7 @@ const Dashboard = ({trips: recentTrips,clients,vendors,fleet,expenses=[],payroll
 };
 
 
-const TripsPage = ({trips,setTrips,clients,setClients,vendors,setVendors,fleet,staff=[],toast,customVtypes,setCVT,customProducts,setCPR,customDests,setCDST,addOnly=false,canRecordPayments=false,customBanks=[]}) => {
+const TripsPage = ({trips,setTrips,clients,setClients,vendors,setVendors,vehicles,staff=[],toast,customVtypes,setCVT,customProducts,setCPR,customDests,setCDST,addOnly=false,canRecordPayments=false,customBanks=[]}) => {
   const [paying,setPaying]=useState(null);
   const [copied,setCopied]=useState(null);
   const [q,sq]=useState(""); const [fCl,sCl]=useState(""); const [fSt,sSt]=useState(""); const [fMo,sFMo]=useState(""); const [fYr,sFYr]=useState(""); const [fFrom,sFFrom]=useState(""); const [fTo,sFTo]=useState("");
@@ -1872,7 +1820,7 @@ const TripsPage = ({trips,setTrips,clients,setClients,vendors,setVendors,fleet,s
           <span>Profit: <strong className="c-gn">{pkr(totP)}</strong></span>
         </div>}
       </div>
-      {modal==="form"&&<TripModal init={edit||copied} clients={clients} vendors={vendors} fleet={fleet} staff={staff} trips={trips} customVtypes={customVtypes} setCVT={setCVT} customProducts={customProducts} setCPR={setCPR} customDests={customDests} setCDST={setCDST} onClose={()=>{sm(null);se(null);setCopied(null);}} onSave={async t=>{
+      {modal==="form"&&<TripModal init={edit||copied} clients={clients} vendors={vendors} vehicles={vehicles} staff={staff} trips={trips} customVtypes={customVtypes} setCVT={setCVT} customProducts={customProducts} setCPR={setCPR} customDests={customDests} setCDST={setCDST} onClose={()=>{sm(null);se(null);setCopied(null);}} onSave={async t=>{
         // Paid is set in the next step, together with the money received.
         const askPayment=canRecordPayments&&t.status==="Paid"&&edit?.status!=="Paid";
         if(askPayment) t={...t,status:edit?.status||"Invoiced"};
@@ -1973,126 +1921,6 @@ const TripsPage = ({trips,setTrips,clients,setClients,vendors,setVendors,fleet,s
           <div className="mft"><button className="btn b-o" onClick={()=>setBin(false)}>Close</button></div>
         </div></div>
       )}
-    </div>
-  );
-};
-
-const FleetPage = ({fleet,setFleet,trips,toast,addOnly=false}) => {
-  const [q,sq]=useState(""); const [fSt,sSt]=useState(""); const [view,sv]=useState("table"); const [fMo,sFMo]=useState(""); const [fYr,sFYr]=useState(""); const [fFrom,sFFrom]=useState(""); const [fTo,sFTo]=useState("");
-  const [modal,sm]=useState(null); const [edit,se]=useState(null); const [del,sd]=useState(null);
-  // Filter trips by selected period
-  const fleetTripsInPeriod=(reg)=>trips.filter(t=>{if(t.vehicle!==reg)return false;if(fFrom&&t.date<fFrom)return false;if(fTo&&t.date>fTo)return false;if(fMo&&t.date?.slice(0,7)!==fMo)return false;if(fYr&&t.date?.slice(0,4)!==fYr)return false;return true;});
-  const list=fleet.filter(v=>(v.reg+v.type+v.broker).toLowerCase().includes(q.toLowerCase())&&(!fSt||v.status===fSt));
-  const stats={trip:list.filter(f=>f.status==="On Trip").length,avail:list.filter(f=>f.status==="Available").length,maint:list.filter(f=>f.status==="Maintenance").length};
-  const insWarn=ins=>{if(!ins)return false;const d=(new Date(ins)-new Date())/86400000;return d<30;}; // includes already expired
-  const [insAlerts, setInsAlerts] = useState([]);
-  useEffect(() => { API.fetchInsuranceAlerts().then(r => setInsAlerts(r.data || [])).catch(() => {}); }, []);
-  return (
-    <div>
-      {insAlerts.length > 0 && (
-        <div style={{background:"#FFFBEB",border:"1px solid #FDE68A",borderRadius:10,padding:"10px 12px",marginBottom:12,fontSize:12,color:"#92400E"}}>
-          Insurance due within 60 days: {insAlerts.map(v => v.reg).join(', ')}
-        </div>
-      )}
-      {/* Fleet filter bar */}
-      <div style={{background:"var(--card)",borderRadius:12,padding:"12px 16px",marginBottom:14,border:"1px solid var(--bd)",display:"flex",flexWrap:"wrap",gap:10,alignItems:"center"}}>
-        <Srch v={q} oc={sq} ph="Reg, type, broker…"/>
-        {/* Status */}
-        <select value={fSt} onChange={e=>sSt(e.target.value)}
-          style={{padding:"7px 12px",borderRadius:8,border:"1.5px solid var(--bd)",fontSize:12,background:"var(--bg)",color:"var(--tx)",cursor:"pointer",fontFamily:"inherit",minWidth:120}}>
-          <option value="">All Status</option>{Object.keys(FST).map(s=><option key={s}>{s}</option>)}
-        </select>
-        {/* Month */}
-        <select value={fMo} onChange={e=>{sFMo(e.target.value);sFYr("");sFFrom?.("");sFTo?.("")}}
-          style={{padding:"7px 12px",borderRadius:8,border:"1.5px solid var(--bd)",fontSize:12,background:"var(--bg)",color:"var(--tx)",cursor:"pointer",fontFamily:"inherit",minWidth:130}}>
-          <option value="">All Months</option>
-          {[...new Set(trips.map(t=>t.date?.slice(0,7)).filter(Boolean))].sort().reverse().map(m=>{
-            const [yr,mo]=m.split("-");
-            const mn=["","Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][parseInt(mo)];
-            return <option key={m} value={m}>{mn} {yr}</option>;
-          })}
-        </select>
-        {/* Year */}
-        <select value={fYr} onChange={e=>{sFYr(e.target.value);sFMo("");sFFrom("");sFTo("");}}
-          style={{padding:"7px 12px",borderRadius:8,border:"1.5px solid var(--bd)",fontSize:12,background:"var(--bg)",color:"var(--tx)",cursor:"pointer",fontFamily:"inherit",minWidth:100}}>
-          <option value="">All Years</option>
-          {[...new Set(trips.map(t=>t.date?.slice(0,4)).filter(Boolean))].sort().reverse().map(y=><option key={y} value={y}>{y}</option>)}
-        </select>
-        {/* Date range */}
-        <input type="date" value={fFrom||""} onChange={e=>{sFFrom(e.target.value);sFMo("");sFYr("");}}
-          style={{padding:"6px 10px",borderRadius:8,border:"1.5px solid var(--bd)",fontSize:12,background:"var(--bg)",color:"var(--tx)",cursor:"pointer",fontFamily:"inherit"}}/>
-        <span style={{fontSize:11,color:"var(--mu)"}}>to</span>
-        <input type="date" value={fTo||""} onChange={e=>{sFTo(e.target.value);sFMo("");sFYr("");}}
-          style={{padding:"6px 10px",borderRadius:8,border:"1.5px solid var(--bd)",fontSize:12,background:"var(--bg)",color:"var(--tx)",cursor:"pointer",fontFamily:"inherit"}}/>
-        {(fMo||fYr||fSt||fFrom||fTo)&&<button onClick={()=>{sFMo("");sFYr("");sSt("");sFFrom("");sFTo("");}}
-          style={{padding:"6px 12px",borderRadius:8,border:"1.5px solid var(--rd)",background:"#FEF2F2",color:"var(--rd)",fontSize:11,cursor:"pointer",fontWeight:700}}>✕ Clear All</button>}
-        <div style={{display:"flex",gap:8,marginLeft:"auto"}}>
-          <button className="btn b-o b-sm" onClick={()=>sv(v=>v==="table"?"cards":"table")}>{view==="table"?"⊞ Cards":"≡ Table"}</button>
-          {!addOnly&&<button className="btn b-p" onClick={()=>{se(null);sm("form");}}>🚛 Add Vehicle</button>}
-        </div>
-      </div>
-      <div className="ss">
-        {[["Total",list.length],["On Trip",stats.trip,"var(--am)"],["Available",stats.avail,"var(--gn)"],["Maintenance",stats.maint,"var(--rd)"],["Utilization",`${list.length?Math.round((stats.trip/list.length)*100):0}%`,"var(--nv)"]].map(([l,v,c],i)=>(
-          <div key={i} className="sp"><div className="spl">{l}</div><div className="spv" style={{color:c||"var(--nv)"}}>{v}</div></div>
-        ))}
-      </div>
-      {view==="table"?(
-        <div className="card">
-          <div className="tw">
-            <table>
-              <thead><tr><th>Reg #</th><th>Type</th><th>Year</th><th>Owner</th><th>Broker</th><th>Trips</th><th>Insurance Expiry</th><th>Status</th><th>Actions</th></tr></thead>
-              <tbody>
-                {list.map(v=>{
-                  const vTrips=fleetTripsInPeriod(v.reg), warn=insWarn(v.ins);
-                  return (<tr key={v.id}>
-                    <td className="sf c-nv fw8" style={{letterSpacing:"1px"}}>{v.reg}</td>
-                    <td><span style={{fontSize:10,background:"var(--bg)",padding:"2px 8px",borderRadius:5,color:"var(--mu)",fontWeight:700}}>{v.type}</span></td>
-                    <td className="c-mu">{v.yr}</td><td>{v.owner}</td><td className="c-mu">{v.broker||"—"}</td>
-                    <td style={{textAlign:"center",fontWeight:700}}>{vTrips.length}{(fMo||fYr)&&<div style={{fontSize:9,color:"var(--mu)"}}>{fMo||fYr}</div>}</td>
-                    <td style={{color:warn?"var(--rd)":"var(--mu)",fontWeight:warn?700:400}}>
-                      {v.ins?<>{v.ins}{warn&&<span style={{fontSize:10,background:"#FEF2F2",color:"var(--rd)",borderRadius:4,padding:"1px 5px",marginLeft:5}}>⚠ {new Date(v.ins)<new Date()?"expired":"expiring"}</span>}</>:"—"}
-                    </td>
-                    <td><Bdg s={v.status} cfg={FST}/></td>
-                    <td><div style={{display:"flex",gap:4}}>
-                      {!addOnly&&<button className="btn b-o b-xs" onClick={()=>{se(v);sm("form");}} title="Edit" aria-label="Edit">✏</button>}
-                      {!addOnly&&<button className="btn b-r b-xs" onClick={()=>sd(v.id)} title="Delete" aria-label="Delete">🗑</button>}
-                    </div></td>
-                  </tr>);
-                })}
-                {!list.length&&<tr><td colSpan={9} style={{textAlign:"center",padding:30,color:"var(--mu)"}}>No vehicles found</td></tr>}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      ):(
-        <div className="fgrid">
-          {list.map(v=>{
-            const vT=fleetTripsInPeriod(v.reg);
-            return (<div key={v.id} className="fcard" onClick={()=>{if(!addOnly){se(v);sm("form");}}}>  
-              <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:10}}>
-                <div><div className="sf fw8" style={{fontSize:17,color:"var(--nv)",letterSpacing:"1px"}}>{v.reg}</div>
-                <div style={{fontSize:11,color:"var(--mu)",marginTop:1,textTransform:"uppercase",letterSpacing:".4px"}}>{v.type} · {v.yr}</div></div>
-                <Bdg s={v.status} cfg={FST}/>
-              </div>
-              <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:8,padding:"10px 0",borderTop:"1px solid var(--bd)"}} className="resp-3col">
-                {[["Trips",vT.length],["Revenue",pkr(vT.filter(isBilled).reduce((s,t)=>s+(t.cFreight||0),0))],["Profit",pkr(vT.filter(isBilled).reduce((s,t)=>s+(t.profit||0),0))]].map(([l,val],i)=>(
-                  <div key={i} style={{textAlign:"center"}}>
-                    <div className="sf fw8" style={{fontSize:12,color:"var(--nv)"}}>{val}</div>
-                    <div style={{fontSize:10,color:"var(--mu)",textTransform:"uppercase"}}>{l}</div>
-                  </div>
-                ))}
-              </div>
-              <div style={{marginTop:8,fontSize:12,color:"var(--mu)"}}>Broker: {v.broker||"—"}</div>
-              {v.ins&&<div style={{fontSize:11,color:insWarn(v.ins)?"var(--rd)":"var(--mu)",marginTop:3}}>🛡 {v.ins}</div>}
-            </div>);
-          })}
-          <div className="fcard" style={{border:"2px dashed var(--bd)",display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",gap:8,cursor:"pointer",minHeight:150}} onClick={()=>{se(null);sm("form");}}>
-            <div style={{fontSize:32}}>+</div><div style={{fontSize:13,color:"var(--mu)",fontWeight:600}}>Add Vehicle</div>
-          </div>
-        </div>
-      )}
-      {modal==="form"&&<FleetModal init={edit} onClose={()=>{sm(null);se(null);}} onSave={async v=>{try{if(edit){const r=await API.updateVehicle(v.id,v);setFleet(p=>p.map(x=>x.id===v.id?(r.data||v):x));toast("Vehicle updated: "+v.reg);}else{const r=await API.createVehicle(v);setFleet(p=>[...p,r.data||v]);toast("Vehicle added: "+v.reg);}}catch(e){toast("Error: "+e.message);}}}/>}
-      {del&&<ConfirmDel msg="Remove this vehicle from fleet?" onYes={async()=>{try{await API.deleteVehicle(del);setFleet(p=>p.filter(x=>x.id!==del));sd(null);toast("Vehicle removed");}catch(e){toast("Error: "+e.message);}}} onNo={()=>sd(null)}/>}
     </div>
   );
 };
@@ -3462,8 +3290,8 @@ function buildLH(title, kpis=[], scope='') {
 
 // One-table reports. Column kinds: t text, b bold, s small, n number, m rupees, g profit, d amount owed, p percent, i days left.
 const CELL = {
-  t:v=>`<td>${esc(v||'—')}</td>`, b:v=>`<td class="nv">${esc(v||'—')}</td>`, s:v=>`<td${/^[\d\s+-]+$/.test(v||'')?' class="nowrap"':''} style="font-size:10px;color:#64748B">${esc(v||'—')}</td>`,
-  n:v=>`<td class="r">${v??'—'}</td>`, m:v=>`<td class="r nowrap">${pkr(v)}</td>`, g:v=>`<td class="r nowrap ${v<0?'rd':'gn'}">${pkr(v)}</td>`,
+  t:v=>`<td${/^(PGT-\d+|\d\d? \w{3} \d{4})$/.test(v)?' class="nowrap"':''}>${esc(v||'—')}</td>`, b:v=>`<td class="nv">${esc(v||'—')}</td>`, s:v=>`<td${/^[\d\s+-]+$/.test(v||'')?' class="nowrap"':''} style="font-size:10px;color:#64748B">${esc(v||'—')}</td>`,
+  n:v=>`<td class="r">${v??'—'}</td>`, m:v=>`<td class="r nowrap">${v===null?'—':pkr(v)}</td>`, g:v=>`<td class="r nowrap ${v<0?'rd':'gn'}">${pkr(v)}</td>`,
   d:v=>`<td class="r nowrap ${v>0?'rd':''}">${pkr(v)}</td>`, p:v=>`<td class="r am">${(v||0).toFixed(1)}%</td>`,
   i:v=>`<td class="r ${v!=null&&v<60?'rd':''}">${v??'—'}</td>`, // days left, red under 60
 };
@@ -3474,7 +3302,27 @@ const sumOf = (list,k) => list.reduce((s,x)=>s+(Number(x[k])||0),0);
 const marginOf = (profit,revenue) => revenue>0?(profit/revenue)*100:0;
 const FILTER_PARTS = ['province','client','vendor']; // what the reports filter holds besides the dates
 
-const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,payroll,toast,userRole="Super Admin"}) => {
+// ─── ASSET PAPERS ──────────────────────────────────────────
+// The register, and the slip a person signs when a thing is given to them.
+const signFor = (text,person) => `<p style="margin:22px 0 46px;font-size:12px;line-height:1.7">${text}</p>
+  <div class="sig-row"><div class="sig" style="min-width:200px"><div class="sig-line">Received by: ${esc(person)}</div></div><div class="sig" style="min-width:200px"><div class="sig-line">Given by, for PGT International</div></div></div>`;
+const printAssetList = (list,scope='',person='') => {
+  const t=assetTotals(list), here=list.some(isHere);
+  printHTML(`${buildLH('PGT ASSETS',here?[{l:'Items',v:t.items},{l:'Bought For',v:pkr(t.cost)}]:[{l:'Records',v:list.length},{l:'Money Received',v:pkr(sumOf(list,'goneAmount'))}],`Position on ${fmtDate(today())}${scope?` · ${esc(scope)}`:''}`)}
+    ${here?tilesHTML([[t.items,'Items'],...t.byStatus.map((s,i)=>[s.items,s.name,['#166534','#1D4ED8','#B45309'][i]])]):''}
+    <div class="dense">${tableHTML(assetTable(list))}</div>
+    ${person&&here?signFor('I have received the things listed above from PGT International (Private) Limited. I will take care of them and return them when the company asks.',person):''}
+    <div class="wm">${CO.name} · Confidential</div>`,'PGT Assets','landscape');
+};
+const printAssetSlip = a => {
+  const row=(l,v)=>v?`<div class="vch-row"><div class="vch-l">${l}</div><div class="vch-v">${esc(v)}</div></div>`:'';
+  printHTML(`${buildLH('ASSET HANDOVER SLIP',[{l:'Asset No.',v:assetNo(a.id)}],`Given to: ${esc(a.holder)}`)}
+    <div class="vch">${row('Asset',a.name+(a.qty>1?` × ${a.qty}`:''))}${row('Brand and model',a.details)}${row('Number',a.serial)}${row('Condition',a.condition)}${row('Place',a.location)}${row('Date',dayText(today()))}</div>
+    ${signFor('I have received this from PGT International (Private) Limited. I will take care of it and return it when the company asks.',a.holder)}`,'Asset Handover Slip');
+};
+const saveAssetExcel = (list,scope='') => downloadTableExcel({title:'PGT ASSETS',file:'Assets',scope:[`Position on ${fmtDate(today())}`,scope].filter(Boolean).join(' · '),...assetTable(list)});
+
+const ReportsPage = ({trips: recentTrips,clients,vendors,assets,staff,expenses,payroll,toast,userRole="Super Admin"}) => {
   const [trips, setReportTrips] = useState(recentTrips);
   // Nothing can be printed until every trip is here, so a report is never short.
   const [loaded,setLoaded] = useState(''); // '' while loading, then 'yes' or 'failed'
@@ -3538,13 +3386,11 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,pa
   const coProfit = companyProfit({ tripProfit: totProf, payroll, expenses, due, inPeriod: inReportPeriod });
   const missingPay = payrollNote(due);
   const live     = fTrips.filter(t=>t.status==='In Transit').length;
-  // For one client, vendor or province, only the vehicles that carried its trips.
-  const fleetHere = narrowed?fleet.filter(v=>fTrips.some(t=>t.vehicle===v.reg)):fleet;
 
   // The full workbook, or only the sheets a report needs. The same filter as the printed reports.
   const excelFile = (sheets,name,uses) => () => {
     try {
-      const fn = downloadFullExcel({trips,logTrips:fTrips,clients:cBal.map(l=>l.party),vendors:vBal.map(l=>l.party),fleet:fleetHere,staff,expenses:expenses||[],payroll:payroll||[],range,scope:scopeOf(uses),tripOnly,...(sheets&&{sheets,name})});
+      const fn = downloadFullExcel({trips,logTrips:fTrips,clients:cBal.map(l=>l.party),vendors:vBal.map(l=>l.party),assets,staff,expenses:expenses||[],payroll:payroll||[],range,scope:scopeOf(uses),tripOnly,...(sheets&&{sheets,name})});
       toast('📥 Excel downloaded: '+fn);
     } catch(e) {
       toast('❌ Excel export error: '+e.message);
@@ -3763,22 +3609,6 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,pa
       <div class="wm">${CO.name} · Confidential</div>`;
     printHTML(body,'P&L Statement','landscape');
     toast('P&L statement opened!');
-  };
-
-  const printFleet = () => {
-    const count = st => fleetHere.filter(f=>f.status===st).length;
-    const body = `
-      ${LH('FLEET STATUS REPORT',[
-        {l:'Vehicles',v:fleetHere.length},
-        {l:'Trips',v:fTrips.length},
-      ])}
-      ${tilesHTML([[fleetHere.length,'Vehicles'],[count('Available'),'Available today','#166534'],[count('On Trip'),'On trip today','#D97706'],[count('Maintenance'),'Maintenance today','#DC2626']])}
-      <div class="tw"><table><thead><tr><th>#</th><th>Reg #</th><th>Type</th><th>Year</th><th>Owner</th><th>Broker</th><th class="r">Trips</th><th>Insurance Expiry</th><th>Status</th><th>Notes</th></tr></thead><tbody>
-      ${fleetHere.map((v,i)=>{const vt=fTrips.filter(t=>t.vehicle===v.reg);const insDate=v.ins?new Date(v.ins):null;const insWarn=insDate&&insDate<new Date(Date.now()+60*86400000);return`<tr><td>${i+1}</td><td class="nv">${v.reg}</td><td>${v.type}</td><td>${v.yr||'—'}</td><td>${v.owner}</td><td>${v.broker||'—'}</td><td class="r">${vt.length}</td><td ${insWarn?'class="am"':''}>${v.ins||'—'}${insWarn?' ⚠':''}</td><td><span style="font-weight:700;color:${v.status==='On Trip'?'#B45309':v.status==='Available'?'#166534':v.status==='Maintenance'?'#DC2626':'#64748B'}">${v.status}</span></td><td style="font-size:10px;color:#64748B">${v.notes||''}</td></tr>`}).join('')}
-      </tbody></table></div>
-      <div class="wm">${CO.name} · Confidential</div>`;
-    printHTML(body,'Fleet Status Report','landscape');
-    toast('Fleet report opened!');
   };
 
   const printStaff = async () => {
@@ -4026,8 +3856,6 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,pa
       reports:[
         {em:'📦',t:'Monthly Log Book',d:'Complete trip register with GST, halting & all charges',accent:'#166534',
           action:printLogBook,excel:()=>toast('📥 Excel downloaded: '+downloadTripsExcel(fTrips,scopeOf()))},
-        {em:'🚛',t:'Fleet Status',d:'Vehicle utilization, insurance expiry & on-trip status',accent:'#DC2626',
-          action:printFleet,excel:excelFile(['fleet'],'Fleet')},
         {em:'🗺',t:'Route Profitability',d:'Best & worst routes by revenue, cost & margin %',accent:'#6D28D9',...tripReport('ROUTE PROFITABILITY ANALYSIS','Routes',()=>{
           const by={};
           bTrips.forEach(t=>{const k=(t.province?`[${t.province}] `:'')+t.route,r=by[k]??={k,trips:0,rev:0,cost:0,prof:0};r.trips++;r.rev+=t.cFreight||0;r.cost+=t.vFreight||0;r.prof+=t.profit||0;});
@@ -4072,12 +3900,12 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,pa
             total:['TOTAL','',bTrips.length,totRev,sumOf(rows,'cost'),totProf,marginOf(totProf,totRev)],
           };
         })},
-        {em:'🏅',t:'Vehicle Scorecard',d:'Trips, profit, margin & insurance days per vehicle',accent:'#B45309',...tripReport('VEHICLE SCORECARD','Vehicle_Scorecard',()=>{
-          const rows=buildVehicleScorecard(fleetHere,bTrips);
+        {em:'🏅',t:'Vehicle Scorecard',d:'Trips, revenue, profit & margin per hired vehicle',accent:'#B45309',...tripReport('VEHICLE SCORECARD','Vehicle_Scorecard',()=>{
+          const rows=buildVehicleScorecard(bTrips);
           return {
             kpis:[{l:'Vehicles',v:rows.length},{l:'Top Profit',v:pkr(rows[0]?.prof||0)}],
-            cols:[['Reg','b'],['Type','t'],['Status Today','t'],['Trips','n'],['Revenue','m'],['Profit','g'],['Avg/Trip','m'],['Margin %','p'],['Insurance Days','i']],
-            rows:rows.map(r=>[r.reg,r.type,r.status,r.trips,r.rev,r.prof,r.avgProfit,r.margin,r.insDays]),
+            cols:[['Vehicle','b'],['Type','t'],['Trips','n'],['Revenue','m'],['Profit','g'],['Avg/Trip','m'],['Margin %','p']],
+            rows:rows.map(r=>[r.reg,r.type,r.trips,r.rev,r.prof,r.avgProfit,r.margin]),
           };
         })},
         {em:'👷',t:'Driver Scorecard',d:'Trips, revenue & profit by assigned driver',accent:'#1D4ED8',...tripReport('DRIVER SCORECARD','Driver_Scorecard',()=>{
@@ -4103,6 +3931,8 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,pa
       reports:[
         {em:'👤',t:'Staff & Payroll',d:'Salaries paid, salary slips, advances & staff list',accent:'#065F46',
           uses:[],action:printStaff,excel:excelFile(['staff'],'Staff_Payroll',[])},
+        {em:'📦',t:'Asset Register',d:'Things PGT owns: who has them, cost, repairs & status',accent:'#2456B8',
+          now:true,action:()=>{printAssetList(assets);toast('Asset register opened!');},excel:()=>toast('📥 Excel downloaded: '+saveAssetExcel(assets))},
         {em:'💰',t:'Cash Register',d:'Office expenses — cash in/out with running balance',accent:'#166534',
           uses:[],action:printExpenses,excel:excelFile(['cash'],'Cash_Register',[])},
         {em:'🧾',t:'Payment Voucher',d:'Vendor payment receipt for records',accent:'#1B2A4A',
@@ -4112,10 +3942,10 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,pa
   ];
 
   // With a client, vendor or province chosen, the workbook holds only the sheets that can follow it.
-  const fullSheets = narrowed?['log',...(selClient?['clients','clientLedger']:[]),...(selVendor?['vendors','vendorLedger']:[]),'fleet','pnl']:null;
+  const fullSheets = narrowed?['log',...(selClient?['clients','clientLedger']:[]),...(selVendor?['vendors','vendorLedger']:[]),'pnl']:null;
 
   const insightProv = buildProvinceSummary(bTrips).slice(0, 4);
-  const insightVeh = buildVehicleScorecard(fleetHere, bTrips).slice(0, 3);
+  const insightVeh = buildVehicleScorecard(bTrips).slice(0, 3);
   const insightLow = lowMarginActiveTrips(fTrips);
   const insightHeat = buildClientCreditHeat(clients.filter(c=>!selClient||c.name===selClient), trips).filter(r => r.band === 'critical' || r.band === 'late').slice(0, 3);
 
@@ -4282,7 +4112,7 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,pa
                     </div>
                   </div>
                   {r.extra&&<div style={{marginBottom:10}}>{r.extra}</div>}
-                  {hasFilter&&<div className="rep-scope" style={{fontSize:10.5,fontWeight:600,color:'#9A5B00',marginBottom:8,lineHeight:1.35}}>For: {scopeOf(r.uses)}</div>}
+                  {hasFilter&&<div className="rep-scope" style={{fontSize:10.5,fontWeight:600,color:'#9A5B00',marginBottom:8,lineHeight:1.35}}>{r.now?'Position today':`For: ${scopeOf(r.uses)}`}</div>}
                   <div style={{display:'flex',gap:6}}>
                     <button className="btn b-p b-xs" style={{flex:1,justifyContent:'center'}} disabled={loaded!=='yes'} onClick={r.action}>
                       🖨 Print PDF
@@ -4301,7 +4131,7 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,fleet,staff,expenses,pa
   );
 };
 
-const SettingsPage = ({company,setCompany,users,setUsers,currentUser,toast,trips=[],clients=[],vendors=[],fleet=[],staff=[],expenses=[],payroll=[]}) => {
+const SettingsPage = ({company,setCompany,users,setUsers,currentUser,toast,trips=[],clients=[],vendors=[],assets=[],staff=[],expenses=[],payroll=[]}) => {
   const [tab,st]=useState("company");
   const [f,sf]=useState(company);
   const [showForm,sF]=useState(false);
@@ -4354,7 +4184,7 @@ const SettingsPage = ({company,setCompany,users,setUsers,currentUser,toast,trips
           {/* Role permissions hint */}
           <div style={{background:"#F8FAFC",border:"1px solid var(--bd)",borderRadius:8,padding:"9px 12px",fontSize:11,color:"var(--mu)"}}>
             <strong style={{color:"var(--nv)"}}>Permissions for {uf.role}: </strong>
-            {{"Super Admin":"Full access to all modules, users, and settings.","Accounts Manager":"Finance, ledgers, payroll, and the audit trail.","Operations":"Trips, field desk, and fleet.","Data Entry":"Can add trips and expenses. Cannot edit or delete.","Report Viewer":"Read-only access to reports."}[uf.role]}
+            {{"Super Admin":"Full access to all modules, users, and settings.","Accounts Manager":"Finance, ledgers, payroll, and the audit trail.","Operations":"Trips, field desk, and assets.","Data Entry":"Can add trips, expenses and assets. Cannot edit or delete.","Report Viewer":"Read-only access to reports."}[uf.role]}
           </div>
         </div>
         <div className="mft">
@@ -4503,8 +4333,8 @@ const SettingsPage = ({company,setCompany,users,setUsers,currentUser,toast,trips
                 {[
                   {role:"Super Admin",color:"#DC2626",bg:"#FEF2F2",perms:["All modules","User management","System settings","Delete records","Process payroll"]},
                   {role:"Accounts Manager",color:"#1D4ED8",bg:"#EFF6FF",perms:["Clients & vendors","Ledgers & payments","Expenses","Payroll","Reports"]},
-                  {role:"Operations",color:"#B45309",bg:"#FFFBEB",perms:["Trips (full)","Fleet (full)","View dashboard","View reports","No finance"]},
-                  {role:"Data Entry",color:"#166534",bg:"#F0FDF4",perms:["Add trips only","Add expenses","No edit/delete","No finance","No settings"]},
+                  {role:"Operations",color:"#B45309",bg:"#FFFBEB",perms:["Trips (full)","Assets","View dashboard","View reports","No finance"]},
+                  {role:"Data Entry",color:"#166534",bg:"#F0FDF4",perms:["Add trips","Add expenses and assets","No edit/delete","No finance","No settings"]},
                   {role:"Report Viewer",color:"#6D28D9",bg:"#F5F3FF",perms:["Dashboard view","Reports only","No data entry","No finance","Read only"]},
                 ].map((r,i)=>(
                   <div key={i} style={{background:r.bg,borderRadius:9,padding:"11px 12px",border:"1px solid "+r.color+"22"}}>
@@ -4538,15 +4368,15 @@ const SettingsPage = ({company,setCompany,users,setUsers,currentUser,toast,trips
                   <div style={{width:38,height:38,background:"#1D4ED8",borderRadius:9,display:"flex",alignItems:"center",justifyContent:"center",fontSize:18,flexShrink:0}}>📊</div>
                   <div>
                     <div style={{fontWeight:800,fontSize:14,color:"#1D4ED8"}}>Full Excel file</div>
-                    <div style={{fontSize:11,color:"#1D4ED8",marginTop:2}}>All sheets: Trips, Clients, Vendors, Fleet, Staff, Expenses, Payroll</div>
+                    <div style={{fontSize:11,color:"#1D4ED8",marginTop:2}}>All sheets: Trips, Clients, Vendors, Assets, Staff, Expenses, Payroll</div>
                   </div>
                   <button className="btn b-p" style={{marginLeft:"auto"}} onClick={async()=>{
-                    try{ const all=await API.fetchTrips({all:"1"}); downloadFullExcel({trips:all.data||[],clients,vendors,fleet,staff,expenses,payroll}); toast("✅ Full Excel downloaded!"); }
+                    try{ const all=await API.fetchTrips({all:"1"}); downloadFullExcel({trips:all.data||[],clients,vendors,assets,staff,expenses,payroll}); toast("✅ Full Excel downloaded!"); }
                     catch(e){ toast("❌ Excel not made: "+e.message); }
                   }}>📊 Download Excel</button>
                 </div>
                 <div style={{fontSize:11,color:"#1D4ED8",background:"#DBEAFE",borderRadius:7,padding:"7px 11px"}}>
-                  📋 Downloads a complete Excel workbook with 10 sheets: Summary, Log Book, Clients, Client Ledger, Vendors, Vendor Ledger, Fleet, Staff, Expenses, P&L — all new fields included.
+                  📋 Downloads a complete Excel workbook with 10 sheets: Summary, Log Book, Clients, Client Ledger, Vendors, Vendor Ledger, Assets, Staff, Expenses, P&L — all new fields included.
                 </div>
               </div>
 
@@ -4661,27 +4491,27 @@ const NAV = [
   {id:"dashboard",l:"Dashboard",em:"📊",g:"MAIN"},
   {id:"trips",l:"Log Book / Trips",em:"📦",g:"OPERATIONS"},
   {id:"field",l:"Field desk",em:"📱",g:"OPERATIONS"},
-  {id:"fleet",l:"Fleet Management",em:"🚛",g:"OPERATIONS"},
   {id:"clients",l:"Clients (Receivable)",em:"👥",g:"ACCOUNTS"},
   {id:"vendors",l:"Vendors (Payable)",em:"🏠",g:"ACCOUNTS"},
   {id:"expenses",l:"Cash Flow",em:"💵",g:"ACCOUNTS"},
   {id:"staff",l:"Staff & Payroll",em:"👤",g:"HR & ADMIN"},
+  {id:"assets",l:"Asset Management",em:"📦",g:"HR & ADMIN"},
   {id:"reports",l:"Reports & Docs",em:"📋",g:"MANAGEMENT"},
   {id:"fbr",l:"FBR invoices",em:"🧾",g:"ACCOUNTS"},
   {id:"settings",l:"Settings",em:"⚙",g:"SYSTEM"},
 ];
 const NAV_GROUP={MAIN:"Overview",OPERATIONS:"Operations",ACCOUNTS:"Accounts","HR & ADMIN":"HR and admin",MANAGEMENT:"Management",SYSTEM:"System"};
-const PT={dashboard:"Operations Dashboard",trips:"Log Book & Trip Management",field:"Field desk",fleet:"Fleet Management",clients:"Client Receivables",vendors:"Vendor Payables",expenses:"Cash Flow Management",staff:"Staff & Payroll Management",reports:"Reports & Documents",fbr:"FBR Digital Invoicing",settings:"System Settings"};
+const PT={dashboard:"Operations Dashboard",trips:"Log Book & Trip Management",field:"Field desk",assets:"Asset Management",clients:"Client Receivables",vendors:"Vendor Payables",expenses:"Cash Flow Management",staff:"Staff & Payroll Management",reports:"Reports & Documents",fbr:"FBR Digital Invoicing",settings:"System Settings"};
 
 // ─── ROLE-BASED ACCESS CONTROL ─────────────────────────────
 // Each role defines which pages it can reach and where it lands after login.
 // addOnly:true means user can add new records but cannot edit or delete existing ones.
 const ROLE_ACCESS = {
-  "Super Admin":      { pages:["dashboard","trips","field","fleet","clients","vendors","expenses","staff","reports","fbr","settings"], default:"dashboard" },
-  "Manager Finance":  { pages:["dashboard","trips","field","fleet","clients","vendors","expenses","staff","reports","fbr","settings"], default:"dashboard" },
-  "Accounts Manager": { pages:["dashboard","clients","vendors","expenses","staff","reports","fbr","settings"],                           default:"clients"   },
-  "Operations":       { pages:["trips","field","fleet","clients","vendors"],                                                     default:"trips"     },
-  "Data Entry":       { pages:["trips","field","expenses"],                                                                       default:"trips", addOnly:true },
+  "Super Admin":      { pages:["dashboard","trips","field","clients","vendors","expenses","staff","assets","reports","fbr","settings"], default:"dashboard" },
+  "Manager Finance":  { pages:["dashboard","trips","field","clients","vendors","expenses","staff","assets","reports","fbr","settings"], default:"dashboard" },
+  "Accounts Manager": { pages:["dashboard","clients","vendors","expenses","staff","assets","reports","fbr","settings"],                  default:"clients"   },
+  "Operations":       { pages:["trips","field","clients","vendors","assets"],                                                     default:"trips"     },
+  "Data Entry":       { pages:["trips","field","expenses","assets"],                                                                      default:"trips", addOnly:true },
   "Report Viewer":    { pages:["reports"],                                                                                default:"reports"   },
 };
 const canAccess = (role, pageId) => ROLE_ACCESS[role]?.pages.includes(pageId) ?? false;
@@ -4700,7 +4530,8 @@ export default function App() {
   const [user,su]=useState(() => API.readSession()); const [page,sp]=useState("dashboard");  // overridden by handleLogin
   const [trips,st]=useState([]); const [clients,sc]=useState([]);
   const [customBanks,setCustomBanks]=useState([]);
-  const [vendors,sv]=useState([]); const [fleet,sf]=useState([]);
+  const [vendors,sv]=useState([]); const [vehicles,setVehicles]=useState([]);
+  const [assetBook,setAssetBook]=useState({data:[],people:[],within:60}); // things PGT owns, and what their form suggests
   const [staff,ss]=useState([]); const [expenses,sExp]=useState([]);
   const [payroll,sPay]=useState([]); const [company,sco]=useState(CO);
   const [sysUsers,setSysUsers]=useState([]);
@@ -4724,7 +4555,7 @@ export default function App() {
       const trips = d.trips || [];
       const clients = d.clients || [];
       const vendors = d.vendors || [];
-      st(trips); sc(clients); sv(vendors); sf(d.fleet);
+      st(trips); sc(clients); sv(vendors); setVehicles(d.vehicles); setAssetBook(b=>({...b,...d.assets}));
       // The first load brings only the newest 50 trips so the app opens fast.
       // Bring the rest in the background so every page's filters and totals see all months.
       if ((d.tripTotal || 0) > trips.length) {
@@ -4764,8 +4595,9 @@ export default function App() {
   const landedFor = useRef(null);
   useEffect(() => {
     if (!user) return;
-    if (!['dashboard', 'clients', 'vendors', 'reports'].includes(page)) return;
     let live = true;
+    if (['dashboard', 'reports', 'assets'].includes(page)) API.fetchAssets().then(r => { if (live && r.data) setAssetBook(b => ({ ...b, ...r })); }).catch(() => {});
+    if (!['dashboard', 'clients', 'vendors', 'reports'].includes(page)) return () => { live = false; };
     API.fetchParties().then(p => {
       if (!live) return;
       sc(p.clients);
@@ -4817,7 +4649,7 @@ export default function App() {
         <div className={`sb ${sbOpen?"open":""}`}>
           <div className="sb-head">
             <div className="sb-logo">
-              <div className="sb-icon"><NavIcon id="fleet"/></div>
+              <div className="sb-icon"><NavIcon id="truck"/></div>
               <div><div className="sb-name">PGT Int'l</div><div className="sb-sub">(Private) Limited</div></div>
             </div>
           </div>
@@ -4875,17 +4707,18 @@ export default function App() {
                 </button>
               </div>
             ) : (<>
-            {page==="dashboard"&&<Dashboard trips={trips} clients={clients} vendors={vendors} fleet={fleet} expenses={expenses} payroll={payroll} staff={staff} go={sp} userRole={user.role}/>}
-            {page==="trips"&&<TripsPage canRecordPayments={["Super Admin","Manager Finance","Accounts Manager"].includes(user.role)} customBanks={customBanks} trips={trips} setTrips={st} clients={clients} setClients={sc} vendors={vendors} setVendors={sv} fleet={fleet} staff={staff} toast={toast} customVtypes={customVtypes} setCVT={sCVT} customProducts={customProducts} setCPR={sCPR} customDests={customDests} setCDST={sCDST} addOnly={isAddOnly(user.role)}/>}
+            {page==="dashboard"&&<Dashboard trips={trips} clients={clients} vendors={vendors} assetBook={assetBook} expenses={expenses} payroll={payroll} staff={staff} go={sp} userRole={user.role}/>}
+            {page==="trips"&&<TripsPage canRecordPayments={["Super Admin","Manager Finance","Accounts Manager"].includes(user.role)} customBanks={customBanks} trips={trips} setTrips={st} clients={clients} setClients={sc} vendors={vendors} setVendors={sv} vehicles={vehicles} staff={staff} toast={toast} customVtypes={customVtypes} setCVT={sCVT} customProducts={customProducts} setCPR={sCPR} customDests={customDests} setCDST={sCDST} addOnly={isAddOnly(user.role)}/>}
             {page==="field"&&<FieldPage toast={toast}/>}
-            {page==="fleet"&&<FleetPage fleet={fleet} setFleet={sf} trips={trips} toast={toast} addOnly={isAddOnly(user.role)}/>}
             {page==="clients"&&<ClientsPage clients={clients} setClients={sc} trips={trips} toast={toast} addOnly={isPageAddOnly(user.role,"clients")} customBanks={customBanks} setCustomBanks={setCustomBanks}/>}
             {page==="vendors"&&<VendorsPage vendors={vendors} setVendors={sv} trips={trips} toast={toast} addOnly={isPageAddOnly(user.role,"vendors")} customBanks={customBanks} setCustomBanks={setCustomBanks}/>}
             {page==="expenses"&&<ExpensesPage expenses={expenses} setExpenses={sExp} trips={trips} clients={clients} vendors={vendors} staff={staff} payroll={payroll} toast={toast} addOnly={isAddOnly(user.role)}/>}
             {page==="staff"&&<StaffPage staff={staff} setStaff={ss} payroll={payroll} setPayroll={sPay} expenses={expenses} setExpenses={sExp} trips={trips} toast={toast} addOnly={isAddOnly(user.role)} userRole={user.role}/>}
-            {page==="reports"&&<ReportsPage trips={trips} clients={clients} vendors={vendors} fleet={fleet} staff={staff} expenses={expenses} payroll={payroll} toast={toast} userRole={user.role}/>}
+            {page==="assets"&&<AssetsPage book={assetBook} setBook={setAssetBook} toast={toast} can={{edit:!isAddOnly(user.role),remove:["Super Admin","Manager Finance"].includes(user.role)}}
+              printList={printAssetList} printSlip={printAssetSlip} saveExcel={(list,scope)=>toast("📥 Excel downloaded: "+saveAssetExcel(list,scope))}/>}
+            {page==="reports"&&<ReportsPage trips={trips} clients={clients} vendors={vendors} assets={assetBook.data} staff={staff} expenses={expenses} payroll={payroll} toast={toast} userRole={user.role}/>}
             {page==="fbr"&&<FbrDesk toast={toast} section="queue"/>}
-            {page==="settings"&&<SettingsPage company={company} setCompany={sco} users={sysUsers} setUsers={setSysUsers} currentUser={user} toast={toast} trips={trips} clients={clients} vendors={vendors} fleet={fleet} staff={staff} expenses={expenses} payroll={payroll}/>}
+            {page==="settings"&&<SettingsPage company={company} setCompany={sco} users={sysUsers} setUsers={setSysUsers} currentUser={user} toast={toast} trips={trips} clients={clients} vendors={vendors} assets={assetBook.data} staff={staff} expenses={expenses} payroll={payroll}/>}
             </>)}
           </div>
         </div>
@@ -4897,7 +4730,6 @@ export default function App() {
 
 // ─── API INTEGRATION NOTES ────────────────────────────────────
 // Vendor save/delete: VendorsPage uses same pattern as ClientsPage
-// Fleet save/delete: FleetPage uses setFleet which is passed from App
 // Staff/Payroll: Uses setStaff and setPayroll from App state
 // Expenses: Uses setExpenses from App state
 // All mutations call API first, then update local React state on success

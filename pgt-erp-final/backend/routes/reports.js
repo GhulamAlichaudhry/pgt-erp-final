@@ -93,7 +93,7 @@ router.get('/overview', async (req, res, next) => {
     let lte = to || '2099-12-31';
     if (month) { gte = `${month}-01`; lte = `${month}-31`; }
     else if (year) { gte = `${year}-01-01`; lte = `${year}-12-31`; }
-    const [trips, expenses, clientsRaw, vendorsRaw, fleetOnTrip] = await Promise.all([
+    const [trips, expenses, clientsRaw, vendorsRaw] = await Promise.all([
       prisma.trip.findMany({
         where: { date: { gte, lte } },
         select: {
@@ -108,7 +108,6 @@ router.get('/overview', async (req, res, next) => {
       }),
       prisma.client.findMany({ where: { isActive: true } }),
       prisma.vendor.findMany({ where: { isActive: true } }),
-      prisma.fleet.count({ where: { status: 'On Trip' } }),
     ]);
     const statusCounts = {};
     for (const t of trips) statusCounts[t.status] = (statusCounts[t.status] || 0) + 1;
@@ -148,7 +147,6 @@ router.get('/overview', async (req, res, next) => {
       netProfit: billed.reduce((s, t) => s + (t.profit || 0), 0),
       totalReceivables: clients.reduce((s, c) => s + (c.balance || 0), 0),
       totalPayables: vendors.reduce((s, v) => s + (v.balance || 0), 0),
-      fleetOnTrip,
       lowMarginCount: trips.filter(t => ['Booked', 'In Transit', 'Delivered'].includes(t.status) && isLowMarginTrip(t)).length,
       months,
       topClients,
@@ -159,12 +157,11 @@ router.get('/overview', async (req, res, next) => {
 // GET /v1/reports/dashboard — live AR/AP
 router.get('/dashboard', async (req, res, next) => {
   try {
-    const [tripCount, liveTrips, clientsRaw, vendorsRaw, fleet, trips] = await Promise.all([
+    const [tripCount, liveTrips, clientsRaw, vendorsRaw, trips] = await Promise.all([
       prisma.trip.count(),
       prisma.trip.count({ where: { status: 'In Transit' } }),
       prisma.client.findMany({ where: { isActive: true } }),
       prisma.vendor.findMany({ where: { isActive: true } }),
-      prisma.fleet.count(),
       prisma.trip.findMany({ where: { status: { in: BILLED_STATUSES } } }),
     ]);
     const clients = await withLiveClientBalances(prisma, clientsRaw);
@@ -175,7 +172,6 @@ router.get('/dashboard', async (req, res, next) => {
       tripCount, liveTrips, revenue, netProfit,
       totalReceivables: clients.reduce((s, c) => s + (c.balance || 0), 0),
       totalPayables:    vendors.reduce((s, v) => s + (v.balance || 0), 0),
-      fleetCount: fleet,
     }});
   } catch (e) { next(e); }
 });

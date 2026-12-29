@@ -34,8 +34,8 @@ function BriefingBody({ summary }) {
         Aging {pkr(buckets['0-30'])} · 31–60 {pkr(buckets['31-60'])} · 61–90 {pkr(buckets['61-90'])} · 90+ {pkr(buckets['90+'])}
       </div>
       <div>FBR failed {summary.fbr?.failed || 0} · queued {summary.fbr?.queued || 0} · uncertain {summary.fbr?.uncertain || 0}</div>
-      {(summary.fleet?.maintenance || []).length > 0 && (
-        <div>Maintenance: {summary.fleet.maintenance.map(v => v.reg).join(', ')}</div>
+      {(summary.assets?.attention || []).length > 0 && (
+        <div>Assets needing attention: {summary.assets.attention.map(a => `${a.name} (${a.why})`).join(', ')}</div>
       )}
       {(summary.anomalies?.lowMargin || []).length > 0 && (
         <div>Low-margin: {summary.anomalies.lowMargin.map(t => `#${t.id} ${t.marginPct}%`).join(', ')}</div>
@@ -216,7 +216,7 @@ export function AgentKeysPanel({ toast }) {
             <label style={{ fontSize: 12 }}>Overdue more than (days)
               <input className="fc" type="number" value={rule('overdue_days').threshold} onChange={e => setRule('overdue_days', { threshold: Number(e.target.value) })} />
             </label>
-            <label style={{ fontSize: 12 }}>Insurance / maintenance window (days)
+            <label style={{ fontSize: 12 }}>Asset reminders: how many days before the date
               <input className="fc" type="number" value={rule('maintenance_due').threshold} onChange={e => setRule('maintenance_due', { threshold: Number(e.target.value) })} />
             </label>
             <label style={{ fontSize: 12, display: 'flex', gap: 8, alignItems: 'center' }}>

@@ -7,6 +7,7 @@ import { tripWhtRate, whtLabel } from './lib/tax.js';
 import { companyProfit } from './lib/companyProfit.js';
 import { withRunningBalance } from './lib/payrollCash.js';
 import { monthsText, payrollNote, salariesDue, salaryDate } from './lib/payrollMonth.js';
+import { assetTable, assetTotals } from './lib/assets.js';
 import XLSXStyle from 'xlsx-js-style';
 
 const CO = {
@@ -143,7 +144,7 @@ function footer(ws, r, NC) {
 // ══════════════════════════════════════════════════════════════
 // SHEET 1 — EXECUTIVE SUMMARY
 // ══════════════════════════════════════════════════════════════
-function sheetSummary(trips,clients,vendors,fleet,staff,expenses) {
+function sheetSummary(trips,clients,vendors,assets,staff,expenses) {
   const ws={}, NC=8;
   let r=header(ws,'EXECUTIVE SUMMARY — BUSINESS OVERVIEW',NC);
 
@@ -152,6 +153,7 @@ function sheetSummary(trips,clients,vendors,fleet,staff,expenses) {
   const totProf = done.reduce((s,t)=>s+n(t.profit),0);
   const totRecv = clients.reduce((s,c)=>s+n(c.balance),0);
   const totPay  = vendors.reduce((s,v)=>s+n(v.balance),0);
+  const own     = assetTotals(assets);
 
   r=kpis(ws,r,[{l:'Total Revenue (Rs)',v:totRev},{l:'Trip Profit (Rs)',v:totProf},{l:'Receivable (Rs)',v:totRecv},{l:'Payable (Rs)',v:totPay}],NC);
 
@@ -166,7 +168,7 @@ function sheetSummary(trips,clients,vendors,fleet,staff,expenses) {
     ['Trip Profit (Rs)',totProf,`${totRev?((totProf/totRev)*100).toFixed(1):0}% profit margin, completed trips`],
     ['Expected Profit (Rs)',expectedProfit(trips),'Booked and in-transit trips'],
     ['Vendor / Broker Cost',done.reduce((s,t)=>s+n(t.vFreight),0),'Total freight paid to brokers'],
-    ['Fleet Size',fleet.length,`Available:${fleet.filter(f=>f.status==='Available').length} | On Trip:${fleet.filter(f=>f.status==='On Trip').length} | Maintenance:${fleet.filter(f=>f.status==='Maintenance').length}`],
+    ['Things PGT Owns',own.items,`Bought for Rs ${own.cost.toLocaleString('en-PK')} | Under repair: ${own.byStatus.find(x=>x.name==='Under repair').items}`],
   ].forEach(([lbl,val,note],i)=>{
     const a=i%2!==0;
     wc(ws,r,0,lbl,S.dLB(a)); mg(ws,r,0,r,2);
@@ -320,52 +322,6 @@ function sheetBalances(type, ledgers) {
   money.forEach(([,,k],c)=>wc(ws,r,at+c,sum(k),k==='closing'?(isC?S.totGreen:S.totRed):S.totAmber)); r++;
   r=footer(ws,r,NC);
   ws['!cols']=[5,...own.map(c=>c[1]),...money.map(c=>c[1])].map(w=>({wch:w}));
-  ref(ws,r,NC-1); return ws;
-}
-
-// ══════════════════════════════════════════════════════════════
-// SHEET 5 — FLEET
-// ══════════════════════════════════════════════════════════════
-function sheetFleet(fleet,trips) {
-  const ws={};
-  const COLS=['#','Reg. Number','Type','Year','Owner','Assigned Broker','Trips','Insurance Expiry','Status','Notes'];
-  const WCH =[5,   12,           18,     7,     14,     22,               7,      16,                12,      22];
-  const NC=COLS.length;
-  let r=header(ws,'FLEET MANAGEMENT — VEHICLE REGISTER',NC);
-
-  const td=new Date(); const in60=new Date(td); in60.setDate(td.getDate()+60);
-  const exp=fleet.filter(v=>v.ins&&new Date(v.ins)<=in60);
-  r=kpis(ws,r,[{l:'Total Vehicles',v:fleet.length},{l:'Available',v:fleet.filter(f=>f.status==='Available').length},{l:'On Trip',v:fleet.filter(f=>f.status==='On Trip').length},{l:'Insurance Alerts',v:exp.length}],NC);
-
-  if(exp.length>0){
-    const ws2={font:{name:'Calibri',bold:true,sz:10,color:{rgb:'92400E'}},fill:{fgColor:{rgb:'FEF3C7'}},alignment:{horizontal:'left',vertical:'center',indent:1}};
-    wc(ws,r,0,`  ⚠  Insurance expiring within 60 days: ${exp.map(v=>v.reg).join(', ')}`,ws2);
-    for(let c=1;c<NC;c++) wc(ws,r,c,'',ws2); mg(ws,r,0,r,NC-1); r++;
-  }
-
-  COLS.forEach((h,c)=>wc(ws,r,c,h,c>=6?S.colHR:S.colH)); r++;
-
-  fleet.forEach((v,i)=>{
-    const a=i%2!==0;
-    const vt=trips.filter(t=>t.vehicle===v.reg).length;
-    const iw=v.ins&&new Date(v.ins)<=in60;
-    const sc=v.status==='On Trip'?'B45309':v.status==='Available'?C.green:v.status==='Maintenance'?C.red:C.muted;
-    wc(ws,r,0,i+1,S.dR(a));
-    wc(ws,r,1,v.reg,S.dLB(a));
-    wc(ws,r,2,v.type,S.dL(a));
-    wc(ws,r,3,v.yr||'',S.dR(a));
-    wc(ws,r,4,v.owner,S.dL(a));
-    wc(ws,r,5,v.broker||'—',S.dRs(a));
-    wc(ws,r,6,vt,S.dR(a));
-    wc(ws,r,7,(v.ins||'—')+(iw?' ⚠':''),{...S.dRs(a),font:{name:'Calibri',sz:10,color:{rgb:iw?'92400E':C.muted}},fill:{fgColor:{rgb:iw?'FEF3C7':(a?C.row_alt:C.white)}}});
-    wc(ws,r,8,v.status,{...S.dL(a),font:{name:'Calibri',bold:true,sz:10,color:{rgb:sc}}});
-    wc(ws,r,9,v.notes||'',S.dRs(a)); r++;
-  });
-
-  [`Fleet: ${fleet.length}`,'','',`Avail: ${fleet.filter(f=>f.status==='Available').length}`,'',`OnTrip: ${fleet.filter(f=>f.status==='On Trip').length}`,'',`Maint: ${fleet.filter(f=>f.status==='Maintenance').length}`,'',''].forEach((v,c)=>wc(ws,r,c,v,S.totL)); r++;
-
-  r=footer(ws,r,NC);
-  ws['!cols']=WCH.map(w=>({wch:w}));
   ref(ws,r,NC-1); return ws;
 }
 
@@ -631,9 +587,11 @@ const KIND={
   g:(a,v)=>v<0?S.mRed(a):S.mGreen(a), d:(a,v)=>v>0?S.mRed(a):S.mGreen(a), p:a=>({...S.dR(a),numFmt:'0.0"%"'}),
   i:(a,v)=>v!=null&&v<60?S.mRed(a):S.dR(a),
 };
-function sheetTable({title,cols,rows,total}) {
-  const ws={}, NC=cols.length+1, text=k=>'tbs'.includes(k);
+function sheetTable({title,cols,rows,total,now}) {
+  const ws={}, NC=cols.length+1, text=k=>'tbs'.includes(k), scoped=scopeText;
+  if(now) scopeText=now; // a list of today, whatever months the rest of the file covers
   let r=header(ws,title,NC);
+  scopeText=scoped;
   ['#',...cols.map(c=>c[0])].forEach((h,c)=>wc(ws,r,c,h,c&&!text(cols[c-1][1])?S.colHR:S.colH)); r++;
   rows.forEach((row,i)=>{
     const a=i%2!==0;
@@ -666,14 +624,14 @@ function save(name, scope, make) {
   } finally { scopeText=''; }
 }
 
-const FULL=['summary','log','clients','clientLedger','vendors','vendorLedger','fleet','staff','cash','pnl'];
+const FULL=['summary','log','clients','clientLedger','vendors','vendorLedger','assets','staff','cash','pnl'];
 
 /**
  * The full workbook, or only the sheets named in `sheets`, for one filter.
  * `trips` is every trip, because a ledger needs the older ones for its opening balance;
  * `logTrips` are the trips inside the filter.
  */
-export function downloadFullExcel({trips,logTrips=trips,clients=[],vendors=[],fleet=[],staff=[],expenses=[],payroll=[],range={},scope='',tripOnly=false,sheets=FULL,name='International_ERP'}) {
+export function downloadFullExcel({trips,logTrips=trips,clients=[],vendors=[],assets=[],staff=[],expenses=[],payroll=[],range={},scope='',tripOnly=false,sheets=FULL,name='International_ERP'}) {
   const inPeriod=within(range);
   const busy=l=>!scope||scope==='All time'||l.opening||l.rows.length; // a filtered file skips parties with nothing to show
   const cl=partyLedgers('client',clients,trips,range).filter(busy), vn=partyLedgers('vendor',vendors,trips,range).filter(busy);
@@ -682,13 +640,13 @@ export function downloadFullExcel({trips,logTrips=trips,clients=[],vendors=[],fl
   const due=salariesDue({staff,payroll:payroll||[],expenses:expenses||[],trips,from:range.from||'',to:range.to||'9999-12-31',today:new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Karachi'})});
   const before=range.from?withRunningBalance((expenses||[]).filter(e=>e.date&&e.date<range.from)).at(-1)?.balance||0:0;
   const make={
-    summary:()=>['📊 Summary',sheetSummary(logTrips,cl.map(asParty),vn.map(asParty),fleet,staff,cash)],
+    summary:()=>['📊 Summary',sheetSummary(logTrips,cl.map(asParty),vn.map(asParty),assets,staff,cash)],
     log:()=>['📦 Log Book',sheetTrips(logTrips)],
     clients:()=>['👥 Clients',sheetBalances('client',cl)],
     clientLedger:()=>['📒 Client Ledger',sheetLedger('client',cl)],
     vendors:()=>['🏠 Vendors',sheetBalances('vendor',vn)],
     vendorLedger:()=>['📒 Vendor Ledger',sheetLedger('vendor',vn)],
-    fleet:()=>['🚛 Fleet',sheetFleet(fleet,logTrips)],
+    assets:()=>['🏢 Assets',sheetTable({title:'PGT ASSETS',now:'Position today',...assetTable(assets)})],
     staff:()=>['👤 Staff',sheetStaff(staff,(payroll||[]).filter(p=>p.date&&inPeriod(salaryDate(p))))],
     cash:()=>['💳 Expenses',sheetExpenses(cash,before)],
     pnl:()=>['📈 P&L',sheetPnL(logTrips.filter(isBilled),payroll||[],expenses||[],{range,tripOnly,due})],

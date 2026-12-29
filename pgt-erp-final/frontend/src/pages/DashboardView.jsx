@@ -96,7 +96,8 @@ html[data-dash=dark] .dv-hero{box-shadow:inset 0 0 0 1px #2A3C60}
 .dv .dv-al{display:flex;align-items:center;gap:11px;width:100%;padding:7px 8px;margin:0 -8px;border-radius:12px;font-size:13px;line-height:1.35;box-sizing:content-box}
 .dv .dv-al:not(:disabled):hover{background:var(--soft)}
 .dv-ic{width:34px;height:34px;border-radius:11px;display:grid;place-items:center;flex-shrink:0}
-.dv-mut{font-size:13px;color:var(--t2)}
+.dv-mut{font-size:13px;color:var(--t2);line-height:1.5}
+.dv .dv-add{height:40px;padding:0 16px;margin-top:14px;border-radius:12px;background:var(--soft);color:var(--link);font-size:13px;font-weight:600}
 
 .dv-tr{padding:20px 0 6px;overflow:hidden}
 .dv-tr .dv-ch{padding:0 22px;margin-bottom:8px}
@@ -228,7 +229,7 @@ function TrendChart({ data, fmt }) {
   );
 }
 
-function FleetRing({ rows, pct }) {
+function Ring({ rows, big, small }) {
   const total = rows.reduce((s, r) => s + r.n, 0);
   const r = 58, len = 2 * Math.PI * r;
   let used = 0;
@@ -243,17 +244,17 @@ function FleetRing({ rows, pct }) {
             strokeDasharray={`${Math.max(part - 3, 1)} ${len}`} strokeDashoffset={-off} />;
         })}
       </svg>
-      <div><b>{pct}%</b>on trip</div>
+      <div><b>{big}</b>{small}</div>
     </div>
   );
 }
 
 export default function DashboardView({
   filter, kpis, chartMonths, monthData, statuses, tripTotal, periodLbl, rev, avgTrip, expected, billedCount,
-  fleetRows, onTripPct, topClients, alerts, quick, recentTrips, StatusBadge, can, go, pkr, fmtAmt,
+  assets, topClients, alerts, quick, recentTrips, StatusBadge, can, go, pkr, fmtAmt,
 }) {
   const [dark, setDark] = useDark();
-  const { profit, receivable, payable, fleet } = kpis;
+  const { profit, receivable, payable } = kpis;
   // Zero counts and all-clear lines are hidden so only real items show.
   const activeAlerts = alerts.filter(a => a.t !== 'ok' && !/^0 /.test(a.m));
   const open = pg => (pg && can(pg) ? () => go(pg) : undefined);
@@ -339,10 +340,19 @@ export default function DashboardView({
           ))}
         </div>
         <section className="dv-c">
-          <div className="dv-ch"><h2>Fleet</h2><All pg="fleet" /></div>
-          <FleetRing rows={fleetRows} pct={onTripPct} />
-          {fleetRows.map(f => <div className="dv-rw" key={f.l}><i style={{ background: f.c }} /><span>{f.l}</span><b>{f.n}</b></div>)}
-          <div className="dv-mut" style={{ marginTop: 6 }}>{fleet.value} vehicles on the road</div>
+          <div className="dv-ch"><h2>PGT assets</h2><All pg="assets" /></div>
+          {assets.items > 0 ? (
+            <>
+              <Ring rows={assets.rows} big={assets.items.toLocaleString('en-PK')} small={assets.items === 1 ? 'item' : 'items'} />
+              {assets.rows.map(r => <div className="dv-rw" key={r.l}><i style={{ background: r.c }} /><span>{r.l}</span><b>{r.n}</b></div>)}
+              <div className="dv-mut" style={{ marginTop: 6 }}>Bought for {pkr(assets.cost)}</div>
+            </>
+          ) : (
+            <>
+              <div className="dv-mut">Nothing recorded yet. Keep a list of what PGT owns: computers, furniture, phones, the generator.</div>
+              {can('assets') && <button type="button" className="dv-add" onClick={() => go('assets')}>Add the first asset</button>}
+            </>
+          )}
         </section>
         <section className="dv-c">
           <div className="dv-ch"><h2>Top clients</h2><All pg="clients" /></div>

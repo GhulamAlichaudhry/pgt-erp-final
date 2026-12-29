@@ -2,12 +2,13 @@ import { monthRange, previousWindow, shiftMonth, cleanDate, cleanMonth, todayIn 
 import { roleSatisfies } from './permissions.js';
 import { partyReport, quickReport, sentence } from './quick.js';
 import { readOnlyPrisma } from './readOnly.js';
+import { assetNo } from '../../../frontend/src/lib/assets.js';
+import { loadAssets } from '../assetRows.js';
 import {
   loadBilledTrips,
   loadClients,
   loadExpenses,
   loadFbr,
-  loadFleet,
   loadPayments,
   loadStaff,
   loadTrips,
@@ -16,9 +17,9 @@ import {
 import {
   ageClients,
   ageVendors,
+  assetReport,
   bucketTotals,
   cashPosition,
-  fleetReport,
   fbrReport,
   pnlFromTrips,
   rankBy,
@@ -35,7 +36,7 @@ const SCREENS = {
   clients: 'Clients',
   vendors: 'Vendors',
   expenses: 'Cash Flow',
-  fleet: 'Fleet',
+  assets: 'Assets',
   staff: 'Staff & Payroll',
   reports: 'Reports',
   fbr: 'FBR invoices',
@@ -222,24 +223,19 @@ async function runCash(args, ctx) {
   };
 }
 
-async function runFleet(args, ctx) {
-  const fleet = await loadFleet(ctx.prisma);
-  const report = fleetReport(fleet, { today: ctx.today, withinDays: args.withinDays });
-  const focus = args.maintenanceOnly
-    ? [...report.maintenance, ...report.insuranceDue.filter(row => !report.maintenance.some(item => item.reg === row.reg))]
-    : null;
-  const rows = (focus || fleet).slice(0, 12).map(row => [
-    row.reg,
-    row.status || '',
-    row.ins || row.insurance || '',
-    row.note || '',
-  ]);
+async function runAssets(args, ctx) {
+  const like = (value, wanted) => !wanted || String(value || '').toLowerCase().includes(wanted.toLowerCase());
+  const assets = (await loadAssets(ctx.prisma)).filter(a => like(a.holder, args.holder) && like(a.name + ' ' + a.category, args.item));
+  const report = assetReport(assets, { today: ctx.today, withinDays: args.withinDays });
+  const wanted = new Map(report.attention.map(a => [a.no, a.why]));
+  const rows = assets.filter(a => !args.attentionOnly || wanted.has(assetNo(a.id))).slice(0, 12)
+    .map(a => [assetNo(a.id), untrustedText(a.name, 60), a.status, untrustedText(a.holder || a.location, 40), wanted.get(assetNo(a.id)) || '']);
   return {
     ok: true,
-    screen: 'fleet',
-    screenLabel: SCREENS.fleet,
-    summary: `${report.total} vehicles. Maintenance ${report.maintenance.length}. Insurance due within ${args.withinDays} days: ${report.insuranceDue.length}.`,
-    table: table('Fleet', ['Vehicle', 'Status', 'Insurance', 'Note'], rows),
+    screen: 'assets',
+    screenLabel: SCREENS.assets,
+    summary: `${report.items} items PGT owns, bought for ${pkr(report.cost)}. Under repair ${report.byStatus['Under repair']}. Needing attention ${report.attention.length}.`,
+    table: table('PGT assets', ['No.', 'Asset', 'Status', 'With', 'Attention'], rows),
     data: report,
   };
 }
@@ -444,24 +440,26 @@ export const CATALOG = [
     run: runCash,
   },
   {
-    name: 'fleet_status',
-    title: 'Fleet',
+    name: 'asset_register',
+    title: 'PGT assets',
     gate: 'authenticated',
-    screen: 'fleet',
-    description: 'Read-only fleet counts, vehicles in maintenance, and insurance expiring soon.',
+    screen: 'assets',
+    description: 'Read-only register of the things PGT itself owns (computers, furniture, office vehicles, generators): how many, their cost, who has them, what is under repair or due soon. Hired vehicles are not in it; for those use the trip reports.',
     parameters: {
       ...OBJECT,
       properties: {
-        maintenanceOnly: { type: 'boolean' },
-        withinDays: { type: 'integer', description: 'Insurance window in days. Default 60.' },
+        holder: { type: 'string', description: 'Only things given to this person' },
+        item: { type: 'string', description: 'Only this kind of thing, such as laptop or furniture' },
+        attentionOnly: { type: 'boolean', description: 'Only things under repair, with a date due, or with staff who left' },
+        withinDays: { type: 'integer', description: 'How far ahead to look for due dates. Default 60.' },
       },
     },
     parse(raw = {}) {
       const withinDays = cleanInt(raw.withinDays, 1, 365);
       if (withinDays === false) return { error: 'withinDays must be 1 to 365' };
-      return { maintenanceOnly: cleanBool(raw.maintenanceOnly) === true, withinDays: withinDays || 60 };
+      return { holder: untrustedText(raw.holder, 60), item: untrustedText(raw.item, 60), attentionOnly: cleanBool(raw.attentionOnly) === true, withinDays: withinDays || 60 };
     },
-    run: runFleet,
+    run: runAssets,
   },
   {
     name: 'staff_payroll',

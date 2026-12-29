@@ -7,7 +7,7 @@ export { FINANCIAL_REPORT_ROLES };
 
 /**
  * Gate names mirror existing route checks:
- * - authenticated: any of the six roles (GET /trips, GET /fleet)
+ * - authenticated: any of the six roles (GET /trips, GET /assets)
  * - financial: financialReportsOnly (P&L, receivables, payables, invoices)
  * - accounts: requireRole('Accounts Manager') (GET /staff, GET /payroll/history)
  */

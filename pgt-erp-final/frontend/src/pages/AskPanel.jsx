@@ -70,7 +70,7 @@ const CSS = `
 `;
 
 const PRESETS = ['today', 'yesterday', '7d', '15d', '30d', 'month', 'lastmonth', 'year', '365d'];
-const ICON = { overview: 'dashboard', trips: 'trips', expenses: 'expenses', received: 'down', paid: 'up', profit: 'reports', receivables: 'clients', payables: 'vendors', cash: 'expenses', fleet: 'fleet', staff: 'staff' };
+const ICON = { overview: 'dashboard', trips: 'trips', expenses: 'expenses', received: 'down', paid: 'up', profit: 'reports', receivables: 'clients', payables: 'vendors', cash: 'expenses', staff: 'staff', assets: 'assets' };
 const GLYPH = {
   mic: 'M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3',
   stop: 'M7 7h10v10H7z',
@@ -311,7 +311,7 @@ function Panel({ status, onClose, onNavigate, canOpen }) {
             {result && !result.report && <div className="aq-text" dir="auto">{result.answer}</div>}
             {result?.report && <div dir={answerLang === 'ur' ? 'rtl' : 'ltr'}><Report report={result.report} ui={shownUi} labels={answerLang === 'ur' ? UR : EN} /></div>}
             {(result?.tables || []).map((t, i) => <DataTable key={i} table={{ id: t.title, total: t.rows.length, ...t }} ui={shownUi} labels={EN} />)}
-            <div className="aq-links">{pages.filter(p => canOpen?.(p)).map(p => <button type="button" key={p} onClick={() => { onClose(); onNavigate?.(p); }}>{ui.open}: {{ dashboard: 'Dashboard', trips: 'Log Book', expenses: 'Cash Flow', clients: 'Clients', vendors: 'Vendors', reports: 'Reports', fleet: 'Fleet', staff: 'Staff', fbr: 'FBR' }[p] || p}</button>)}</div>
+            <div className="aq-links">{pages.filter(p => canOpen?.(p)).map(p => <button type="button" key={p} onClick={() => { onClose(); onNavigate?.(p); }}>{ui.open}: {{ dashboard: 'Dashboard', trips: 'Log Book', expenses: 'Cash Flow', clients: 'Clients', vendors: 'Vendors', reports: 'Reports', assets: 'Assets', staff: 'Staff', fbr: 'FBR' }[p] || p}</button>)}</div>
           </div>
         </div>
         <div className="aq-foot">

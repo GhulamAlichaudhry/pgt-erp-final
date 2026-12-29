@@ -2,10 +2,11 @@ import { companyProfit, DIRECTOR_PAY, OFFICE_EXPENSES } from '../../../frontend/
 import { EN, UR } from '../../../frontend/src/lib/askLabels.js';
 import { payrollNote, salariesDue } from '../../../frontend/src/lib/payrollMonth.js';
 import { previousWindow } from './dates.js';
-import { loadBilledTrips, loadClients, loadFleet, loadPayments, loadStaff, loadTrips, loadVendors } from './data.js';
+import { loadAssets } from '../assetRows.js';
+import { loadBilledTrips, loadClients, loadPayments, loadStaff, loadTrips, loadVendors } from './data.js';
 import { roleSatisfies } from './permissions.js';
 import { readOnlyPrisma } from './readOnly.js';
-import { ageClients, ageVendors, bucketTotals, cashPosition, fleetReport, staffSummary, summarizeTrips } from './shape.js';
+import { ageClients, ageVendors, assetReport, bucketTotals, cashPosition, staffSummary, summarizeTrips } from './shape.js';
 import { pkr, untrustedText } from './text.js';
 
 /** One-tap reports for the owner. Straight from the database: no AI model, no cost. */
@@ -19,8 +20,8 @@ export const TOPICS = {
   receivables: { gate: 'financial', page: 'clients' },
   payables: { gate: 'financial', page: 'vendors' },
   cash: { gate: 'financial', page: 'expenses' },
-  fleet: { gate: 'authenticated', page: 'fleet' },
   staff: { gate: 'accounts', page: 'staff' },
+  assets: { gate: 'authenticated', page: 'assets' },
 };
 
 export const allowedTopics = role => Object.keys(TOPICS).filter(t => roleSatisfies(role, TOPICS[t].gate));
@@ -89,13 +90,15 @@ export async function quickReport(prisma, { topic, from, to, heads, office, role
   const financial = roleSatisfies(role, 'financial');
   const accounts = roleSatisfies(role, 'accounts');
 
-  if (['receivables', 'payables', 'fleet', 'staff', 'cash'].includes(topic)) {
+  if (['receivables', 'payables', 'assets', 'staff', 'cash'].includes(topic)) {
     base.asOf = topic === 'cash' ? to : today;
-    if (topic === 'fleet') {
-      const fleet = (await loadFleet(db)).filter(v => v.status !== 'Inactive');
-      const r = fleetReport(fleet, { today, withinDays: 60 });
-      base.cards = [count('vehicles', fleet.length), count('onTrip', r.counts['On Trip']), count('available', r.counts.Available), count('maintenance', r.maintenance.length, { tone: 'warn' }), count('insurance', r.insuranceDue.length, { tone: 'warn' })];
-      base.tables = [{ id: 'attention', columns: ['vehicle', 'status', 'insurance'], total: 0, rows: [...new Map([...r.maintenance, ...r.insuranceDue].map(v => [v.reg, v])).values()].slice(0, LIMIT).map(v => [v.reg, v.status, v.insurance || '']) }];
+    if (topic === 'assets') {
+      const r = assetReport(await loadAssets(db), { today, withinDays: 60 });
+      base.cards = [count('assetItems', r.items), money('assetCost', r.cost), count('underRepair', r.byStatus['Under repair'], { tone: 'warn' }), count('assetAttention', r.attention.length, { tone: 'warn' }), count('inStore', r.byStatus['In store'])];
+      base.tables = [
+        { id: 'attention', columns: ['asset', 'status', 'holder', 'due'], total: r.attention.length, rows: r.attention.slice(0, LIMIT).map(a => [a.name, a.status, a.holder, a.due || '']) },
+        { id: 'assetTypes', columns: ['category', 'items', 'amount'], total: r.byCategory.length, rows: r.byCategory.map(c => [c.category, { count: c.items }, c.cost]) },
+      ];
     } else if (topic === 'staff') {
       const { staff, runs } = await loadStaff(db);
       const s = staffSummary(staff, runs);

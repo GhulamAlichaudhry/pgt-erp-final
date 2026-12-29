@@ -58,7 +58,8 @@ pgt-erp/
 │   │   ├── trips.js          ← Log Book CRUD
 │   │   ├── clients.js        ← Client accounts
 │   │   ├── vendors.js        ← Vendor/broker accounts
-│   │   ├── fleet.js          ← Vehicle management
+│   │   ├── fleet.js          ← Vehicle numbers used on trips
+│   │   ├── assets.js         ← Things PGT owns
 │   │   ├── finance.js        ← Expenses, staff, payroll
 │   │   └── reports.js        ← Reports and dashboard data
 │   ├── prisma/
@@ -160,7 +161,8 @@ npx vercel --prod
 | GET | /v1/clients | List clients with balances |
 | GET | /v1/clients/:id/ledger | Client ledger entries |
 | POST | /v1/payments | Record client or vendor payment |
-| GET | /v1/fleet | List fleet |
+| GET | /v1/fleet | Vehicle numbers used on trips |
+| GET | /v1/assets | Things PGT owns (POST, PUT and DELETE to maintain them) |
 | GET | /v1/expenses | Office cash register |
 | GET | /v1/staff | Staff list |
 | GET | /v1/payroll/preview?month=2026-09 | What running a month would pay (nothing is saved) |

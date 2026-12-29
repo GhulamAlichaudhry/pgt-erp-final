@@ -49,7 +49,7 @@ export function validateRuleInput(body) {
   return { rules };
 }
 
-export function evaluateAlerts({ agedClients = [], fleetIssues = [], cash, rules = [] }) {
+export function evaluateAlerts({ agedClients = [], assetIssues = [], cash, rules = [] }) {
   const alerts = [];
   const byKind = Object.fromEntries(rules.map(rule => [rule.kind, rule]));
 
@@ -68,12 +68,12 @@ export function evaluateAlerts({ agedClients = [], fleetIssues = [], cash, rules
   }
 
   const maintenance = byKind.maintenance_due;
-  if (maintenance?.enabled && fleetIssues.length) {
+  if (maintenance?.enabled && assetIssues.length) {
     alerts.push({
       kind: 'maintenance_due',
       level: 'warn',
-      page: 'fleet',
-      message: `${fleetIssues.length} vehicle${fleetIssues.length === 1 ? '' : 's'} in maintenance or insurance due within ${maintenance.threshold} days`,
+      page: 'assets',
+      message: assetIssues.length === 1 ? `${assetIssues[0].name}: ${assetIssues[0].why}` : `${assetIssues.length} PGT assets need attention`,
     });
   }
 
@@ -88,15 +88,4 @@ export function evaluateAlerts({ agedClients = [], fleetIssues = [], cash, rules
   }
 
   return alerts;
-}
-
-export function fleetIssueRegs(report) {
-  const seen = new Set();
-  const issues = [];
-  for (const row of [...(report?.maintenance || []), ...(report?.insuranceDue || [])]) {
-    if (seen.has(row.reg)) continue;
-    seen.add(row.reg);
-    issues.push(row);
-  }
-  return issues;
 }

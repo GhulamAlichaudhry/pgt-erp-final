@@ -1,6 +1,7 @@
 import { BILLED_STATUSES, computeClientBalance, computeVendorBalance, tripClientBilled, tripVendorOwed } from '../balances.js';
 import { findTripAnomalies } from '../insights.js';
 import { isLowMarginTrip } from '../../../frontend/src/lib/insights.js';
+import { assetNeeds, assetNo, assetTotals } from '../../../frontend/src/lib/assets.js';
 import { daysBetween, signedDays } from './dates.js';
 import { pkr, untrustedText } from './text.js';
 
@@ -282,33 +283,18 @@ export function cashPosition({ expenses = [], payments = [], asOf }) {
   };
 }
 
-export function fleetReport(fleet = [], { today, withinDays = 60 } = {}) {
-  const counts = {};
-  const maintenance = [];
-  const insuranceDue = [];
-  for (const v of fleet) {
-    const status = v.status || 'Available';
-    counts[status] = (counts[status] || 0) + 1;
-    const until = v.ins ? signedDays(today, String(v.ins).slice(0, 10)) : null;
-    if (status === 'Maintenance') {
-      maintenance.push({
-        reg: untrustedText(v.reg, 40),
-        type: untrustedText(v.type, 40),
-        status,
-        insurance: v.ins ? String(v.ins).slice(0, 10) : null,
-        note: untrustedText(v.notes, 80),
-      });
-    }
-    if (until != null && until <= withinDays) {
-      insuranceDue.push({
-        reg: untrustedText(v.reg, 40),
-        status,
-        insurance: String(v.ins).slice(0, 10),
-        daysUntilExpiry: until,
-      });
-    }
-  }
-  return { counts, maintenance, insuranceDue, total: fleet.length };
+/** PGT's own things: totals, and the ones that need attention. */
+export function assetReport(assets = [], { today, withinDays = 60 } = {}) {
+  const { items, records, cost, repairs, byStatus, byCategory } = assetTotals(assets);
+  return {
+    items, records, cost, repairs,
+    byStatus: Object.fromEntries(byStatus.map(s => [s.name, s.items])),
+    byCategory: byCategory.map(c => ({ category: untrustedText(c.name, 40), items: c.items, cost: c.cost })),
+    attention: assets.map(a => ({ a, why: assetNeeds(a, { today, within: withinDays }) })).filter(x => x.why.length).map(({ a, why }) => ({
+      no: assetNo(a.id), name: untrustedText(a.name, 60), status: a.status, holder: untrustedText(a.holder, 40),
+      due: a.dueDate || null, why: untrustedText(why.map(w => w.t).join(', '), 120),
+    })),
+  };
 }
 
 export function fbrReport(invoices = [], countRows = null) {

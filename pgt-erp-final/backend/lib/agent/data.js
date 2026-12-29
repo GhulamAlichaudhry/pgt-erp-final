@@ -1,4 +1,5 @@
 import { addDays } from './dates.js';
+import { loadAssets } from '../assetRows.js';
 
 const TRIP_SELECT = {
   id: true,
@@ -101,13 +102,6 @@ export async function loadExpenses(prisma) {
   });
 }
 
-export async function loadFleet(prisma) {
-  return prisma.fleet.findMany({
-    select: { id: true, reg: true, type: true, status: true, ins: true, notes: true },
-    orderBy: { reg: 'asc' },
-  });
-}
-
 export async function loadStaff(prisma) {
   const [staff, runs] = await Promise.all([
     prisma.staff.findMany({
@@ -143,14 +137,14 @@ export async function loadFbr(prisma) {
 
 export async function loadBriefingSnapshot(prisma, today) {
   const from = addDays(today, -14);
-  const [recent, billed, clients, vendors, expenses, payments, fleet, fbr] = await Promise.all([
+  const [recent, billed, clients, vendors, expenses, payments, assets, fbr] = await Promise.all([
     loadTrips(prisma, { from, to: today, take: 5000 }),
     loadBilledTrips(prisma),
     loadClients(prisma),
     loadVendors(prisma),
     loadExpenses(prisma),
     loadPayments(prisma),
-    loadFleet(prisma),
+    loadAssets(prisma),
     loadFbr(prisma),
   ]);
   return {
@@ -160,7 +154,7 @@ export async function loadBriefingSnapshot(prisma, today) {
     vendors,
     expenses,
     payments,
-    fleet,
+    assets,
     invoices: fbr.attention,
     fbrCounts: fbr.counts,
     truncated: recent.truncated || billed.truncated,

@@ -17,10 +17,13 @@ test('questions are understood in Urdu, Roman Urdu and English', () => {
   assert.deepEqual(ask('How much did we pay last month?'), ['paid', '2026-11-01', '2026-11-30']);
   assert.deepEqual(ask('may I see trips today'), ['trips', today, today]);
   assert.equal(ask('What is the weather')[0], null);
+  assert.equal(ask('PGT کے اثاثے دکھائیں')[0], 'assets');
+  assert.equal(ask('what assets do we have')[0], 'assets');
+  assert.equal(ask('آج کتنی گاڑیاں گئیں')[0], 'trips'); // hired vehicles are trips, not assets
 });
 
 test('a login sees only the reports its role allows', async () => {
-  assert.deepEqual(allowedTopics('Data Entry'), ['overview', 'trips', 'fleet']);
+  assert.deepEqual(allowedTopics('Data Entry'), ['overview', 'trips', 'assets']);
   assert.ok(!allowedTopics('Report Viewer').includes('profit'));
   assert.ok(allowedTopics('Super Admin').includes('profit'));
   const noDb = new Proxy({}, { get() { throw new Error('database touched'); } });

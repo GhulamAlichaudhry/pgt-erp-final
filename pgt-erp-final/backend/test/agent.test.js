@@ -40,7 +40,7 @@ function throwingPrisma() {
 
 function memoryPrisma(tables = {}) {
   const calls = [];
-  const models = ['trip', 'client', 'vendor', 'payment', 'expense', 'fleet', 'staff', 'payrollRun', 'taxInvoice', 'alertRule', 'agentApiKey', 'ownerBriefing'];
+  const models = ['trip', 'client', 'vendor', 'payment', 'expense', 'fleet', 'staff', 'asset', 'assetEvent', 'payrollRun', 'taxInvoice', 'alertRule', 'agentApiKey', 'ownerBriefing'];
   const db = {};
   for (const model of models) {
     db[model] = {};
@@ -101,8 +101,8 @@ test('payroll stays on the accounts gate and trips stay open to every role', asy
   for (const role of ROLES) {
     const trips = await executeTool('trips_summary', { month: '2026-10' }, { role, prisma: db, today: TODAY });
     assert.equal(trips.ok, true, role);
-    const fleet = await executeTool('fleet_status', {}, { role, prisma: db, today: TODAY });
-    assert.equal(fleet.ok, true, role);
+    const assets = await executeTool('asset_register', {}, { role, prisma: db, today: TODAY });
+    assert.equal(assets.ok, true, role);
   }
 });
 
@@ -314,7 +314,7 @@ test('API keys are hashed, shown without the secret, and forced to Report Viewer
   assert.equal(pnl.ok, true);
 });
 
-test('briefing builder covers yesterday, aging, cash, fleet, FBR and anomalies', async () => {
+test('briefing builder covers yesterday, aging, cash, assets, FBR and anomalies', async () => {
   const rules = [
     { kind: 'overdue_days', threshold: 30, enabled: true },
     { kind: 'maintenance_due', threshold: 60, enabled: true },
@@ -355,10 +355,11 @@ test('briefing builder covers yesterday, aging, cash, fleet, FBR and anomalies',
         { date: '2026-10-27', amt: 20000, type: 'out', cat: 'Fuel' },
       ],
     },
-    fleet: {
+    asset: {
       findMany: async () => [
-        { id: 1, reg: 'LEA-9', type: '40 Ft', status: 'Maintenance', ins: null, notes: 'engine' },
-        { id: 2, reg: 'LEA-8', type: '20 Ft', status: 'Available', ins: '2026-11-15', notes: '' },
+        { id: 9, name: 'Generator', category: 'Other', qty: 1, cost: 300000, status: 'Under repair', holder: null, dueDate: null, dueKind: null },
+        { id: 8, name: 'Office car', category: 'Car & motorcycle', qty: 1, cost: 2000000, status: 'In use', holder: 'Waqar', dueDate: '2026-11-15', dueKind: 'Insurance' },
+        { id: 7, name: 'Chairs', category: 'Furniture', qty: 12, cost: 60000, status: 'In use', holder: null, dueDate: null, dueKind: null },
       ],
     },
     taxInvoice: {
@@ -394,8 +395,8 @@ test('briefing builder covers yesterday, aging, cash, fleet, FBR and anomalies',
   assert.equal(summary.payables.total, 250000);
   assert.equal(summary.payables.top[0].name, 'Khan');
   assert.equal(summary.cash.position, 40000);
-  assert.deepEqual(summary.fleet.maintenance.map(row => row.reg), ['LEA-9']);
-  assert.equal(summary.fleet.insuranceDue[0].reg, 'LEA-8');
+  assert.equal(summary.assets.items, 14);
+  assert.deepEqual(summary.assets.attention.map(row => [row.no, row.why]), [['PGT-009', 'Under repair'], ['PGT-008', 'Insurance ends in 18 days']]);
   assert.equal(summary.fbr.failed, 1);
   assert.equal(summary.fbr.queued, 1);
   assert.equal(JSON.stringify(summary).includes('SECRET-PAYLOAD'), false);
@@ -405,7 +406,7 @@ test('briefing builder covers yesterday, aging, cash, fleet, FBR and anomalies',
   assert.deepEqual(kinds, ['cash_below', 'maintenance_due', 'overdue_days']);
   assert.match(summary.alerts.find(alert => alert.kind === 'overdue_days').message, /^2 clients overdue more than 30 days/);
   const text = formatBriefingText(summary);
-  assert.match(text, /LEA-9/);
+  assert.match(text, /PGT-009 Generator \(Under repair\)/);
   assert.match(text, /Rs 400,000/);
   assert.match(text, /PGT-9/);
 });
@@ -437,7 +438,7 @@ test('briefing email waits for SMTP and does not call the transport otherwise', 
   assert.equal(idle.reason, 'smtp_not_configured');
   assert.equal(sent, 0);
   const summary = buildBriefing({
-    trips: [], clients: [], vendors: [], payments: [], expenses: [], fleet: [], invoices: [], rules: [],
+    trips: [], clients: [], vendors: [], payments: [], expenses: [], assets: [], invoices: [], rules: [],
   }, { today: TODAY });
   summary.cash.position = 10;
   const delivered = await sendBriefingEmail({

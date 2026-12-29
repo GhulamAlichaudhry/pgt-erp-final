@@ -474,6 +474,54 @@ model AlertRule {
   @@map("alert_rules")
 }
 
+// Things PGT itself owns (routes/assets.js). Two new tables: db push does not touch existing rows.
+// Hired vehicles are not assets. Their numbers stay in Fleet, because every trip points to one.
+model Asset {
+  id          Int      @id @default(autoincrement())
+  name        String
+  category    String   @default("Other")
+  details     String?  // brand and model
+  serial      String?  // serial, registration or IMEI number
+  qty         Int      @default(1)
+  buyDate     String?
+  cost        Int      @default(0) // for the whole quantity
+  supplier    String?
+  location    String?
+  holder      String?  // the person who has it now
+  condition   String   @default("Good")
+  status      String   @default("In use") // In use | In store | Under repair | Sold | Lost | Scrapped
+  dueKind     String?  // what the reminder is about: Insurance, Token tax, Warranty, Service
+  dueDate     String?
+  goneDate    String?  // sold, lost or scrapped on
+  goneAmount  Int      @default(0) // money received for it
+  notes       String?
+  isDeleted   Boolean  @default(false)
+  createdById String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  events AssetEvent[]
+
+  @@map("assets")
+}
+
+// What happened to an asset: added, given to someone, moved, repaired, sold.
+model AssetEvent {
+  id          Int      @id @default(autoincrement())
+  assetId     Int
+  asset       Asset    @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  date        String
+  kind        String   @default("changed") // added | changed | repair | removed
+  detail      String
+  amount      Int      @default(0) // cost of a repair
+  byName      String?
+  createdById String?
+  createdAt   DateTime @default(now())
+
+  @@index([assetId])
+  @@map("asset_events")
+}
+
 // Daily copies of the business tables (lib/backup.js). `data` is a compressed JSON file.
 model Backup {
   id        Int      @id @default(autoincrement())

@@ -82,7 +82,7 @@ async function namedParty(question) {
 }
 
 const HELP = {
-  en: 'I did not understand that. Ask about trips, expenses, money received, money paid, profit, receivables, payables, fleet or staff, with a period such as today, 7 days or this month.',
+  en: 'I did not understand that. Ask about trips, expenses, money received, money paid, profit, receivables, payables, assets or staff, with a period such as today, 7 days or this month.',
   ur: 'میں یہ سوال نہیں سمجھ سکا۔ ٹرپس، خرچ، وصولی، ادائیگی، منافع، بقایا، گاڑیوں یا عملے کے بارے میں پوچھیں، اور ساتھ مدت بتائیں، جیسے آج، سات دن یا اس مہینے۔',
 };
 

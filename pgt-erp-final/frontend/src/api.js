@@ -124,7 +124,7 @@ export const fetchTrips = (params = {}) => {
 
 export const fetchAll = async () => {
   const safe = (p) => p.catch(() => ({ data: [] }));
-  const [trips, clients, vendors, fleet, expenses, staff, payroll, users, payments, customBanks] = await Promise.all([
+  const [trips, clients, vendors, vehicles, expenses, staff, payroll, users, payments, customBanks, assets] = await Promise.all([
     safe(request('/trips?limit=50&offset=0')),
     safe(request('/clients')),
     safe(request('/vendors')),
@@ -135,6 +135,7 @@ export const fetchAll = async () => {
     safe(request('/users')),
     safe(request('/payments')),
     safe(request('/payments/banks')),
+    safe(request('/assets')),
   ]);
 
   // Attach payments to clients and vendors
@@ -156,7 +157,8 @@ export const fetchAll = async () => {
     trips:       trips.data    || [],
     clients:     clientsWithPay,
     vendors:     vendorsWithPay,
-    fleet:       fleet.data    || [],
+    vehicles:    vehicles.data || [], // numbers used on trips before, suggested in the trip form
+    assets,
     expenses:    expenses.data || [],
     staff:       staff.data    || [],
     payroll:     payroll.data  || [],
@@ -208,10 +210,16 @@ export const updateVendor  = (id,data) => request(`/vendors/${id}`, { method:'PU
 export const deleteVendor  = (id)      => request(`/vendors/${id}`, { method:'DELETE' });
 export const fetchVendorLedger = (id)  => request(`/vendors/${id}/ledger`);
 
-// ── FLEET ────────────────────────────────────────────────────────
-export const createVehicle = (data)    => request('/fleet',         { method:'POST',   body:JSON.stringify(data) });
-export const updateVehicle = (id,data) => request(`/fleet/${id}`,   { method:'PUT',    body:JSON.stringify(data) });
-export const deleteVehicle = (id)      => request(`/fleet/${id}`,   { method:'DELETE' });
+// ── ASSETS (things PGT owns) ─────────────────────────────────────
+export const fetchAssets        = ()         => request('/assets');
+export const fetchRemovedAssets = ()         => request('/assets/removed');
+export const fetchAssetHistory  = (id)       => request(`/assets/${id}/history`);
+export const createAsset        = (data)     => request('/assets',              { method:'POST',   body:JSON.stringify(data) });
+export const updateAsset        = (id,data)  => request(`/assets/${id}`,        { method:'PUT',    body:JSON.stringify(data) });
+export const addAssetRepair     = (id,data)  => request(`/assets/${id}/repairs`,{ method:'POST',   body:JSON.stringify(data) });
+export const deleteAssetRepair  = (id,event) => request(`/assets/${id}/repairs/${event}`, { method:'DELETE' });
+export const removeAsset        = (id)       => request(`/assets/${id}`,        { method:'DELETE' });
+export const restoreAsset       = (id)       => request(`/assets/${id}/restore`,{ method:'POST' });
 
 // ── EXPENSES ─────────────────────────────────────────────────────
 export const createExpense = (data)    => request('/expenses',      { method:'POST',   body:JSON.stringify(data) });
@@ -277,7 +285,6 @@ export const lookupFbrBuyer = (registrationNo) => request('/fbr/buyer-lookup', {
 export const fetchTripDocuments = (tripId) => request(`/trips/${tripId}/documents`);
 export const uploadTripDocument = (tripId, file) => request(`/trips/${tripId}/documents`, { method:'POST', body: JSON.stringify(file) });
 export const fetchTripDocument = (docId) => request(`/trips/documents/${docId}`);
-export const fetchInsuranceAlerts = () => request('/fleet/alerts/insurance');
 
 // ── USERS ────────────────────────────────────────────────────────
 export const createUser    = (data)    => request('/users',         { method:'POST',   body:JSON.stringify(data) });

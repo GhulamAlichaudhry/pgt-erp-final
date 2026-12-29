@@ -178,33 +178,20 @@ export function buildProvinceSummary(trips = []) {
     .sort((a, b) => b.prof - a.prof);
 }
 
-/** Vehicle scorecard from trips (+ optional expense tags by vehicle reg in desc). */
-export function buildVehicleScorecard(fleet = [], trips = []) {
-  return (fleet || []).map(v => {
-    const vt = (trips || []).filter(t => t.vehicle === v.reg);
-    const tripsN = vt.length;
-    const rev = vt.reduce((s, t) => s + (Number(t.cFreight) || 0), 0);
-    const prof = vt.reduce((s, t) => s + (Number(t.profit) || 0), 0);
-    const deliveredLike = vt.filter(t => ['Delivered', 'Invoiced', 'Paid'].includes(t.status)).length;
-    const onTimePct = tripsN ? (deliveredLike / tripsN) * 100 : 0;
-    let insDays = null;
-    if (v.ins) {
-      insDays = Math.floor((new Date(v.ins) - new Date()) / 86400000);
-    }
-    return {
-      id: v.id,
-      reg: v.reg,
-      type: v.type || '',
-      status: v.status || '',
-      trips: tripsN,
-      rev,
-      prof,
-      avgProfit: tripsN ? Math.round(prof / tripsN) : 0,
-      margin: rev > 0 ? (prof / rev) * 100 : 0,
-      onTimePct,
-      insDays,
-    };
-  }).sort((a, b) => b.prof - a.prof);
+/** Vehicle scorecard: the hired vehicles that carried these trips. */
+export function buildVehicleScorecard(trips = []) {
+  const by = new Map();
+  for (const t of trips || []) {
+    const r = by.get(t.vehicle) || { reg: t.vehicle, type: '', trips: 0, rev: 0, prof: 0 };
+    r.type ||= t.vtype || '';
+    r.trips += 1;
+    r.rev += Number(t.cFreight) || 0;
+    r.prof += Number(t.profit) || 0;
+    by.set(t.vehicle, r);
+  }
+  return [...by.values()]
+    .map(r => ({ ...r, avgProfit: Math.round(r.prof / r.trips), margin: r.rev > 0 ? (r.prof / r.rev) * 100 : 0 }))
+    .sort((a, b) => b.prof - a.prof);
 }
 
 /** Driver scorecard from trip.driverId / driverName. */

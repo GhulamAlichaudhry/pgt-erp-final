@@ -1,14 +1,14 @@
 import { BILLED_STATUSES, tripClientBilled } from '../balances.js';
 import { addDays } from './dates.js';
-import { evaluateAlerts, fleetIssueRegs } from './alerts.js';
+import { evaluateAlerts } from './alerts.js';
 import {
   ageClients,
   ageVendors,
+  assetReport,
   bucketTotals,
   cashPosition,
   duplicateTrips,
   fbrReport,
-  fleetReport,
   lowMarginTrips,
   summarizeTrips,
 } from './shape.js';
@@ -42,7 +42,7 @@ export function buildBriefing(input, { today }) {
     payments: input.payments || [],
     asOf: yesterday,
   });
-  const fleet = fleetReport(input.fleet || [], {
+  const assets = assetReport(input.assets || [], {
     today,
     withinDays: (input.rules || []).find(rule => rule.kind === 'maintenance_due')?.threshold || 60,
   });
@@ -54,7 +54,7 @@ export function buildBriefing(input, { today }) {
   };
   const alerts = evaluateAlerts({
     agedClients,
-    fleetIssues: fleetIssueRegs(fleet),
+    assetIssues: assets.attention,
     cash,
     rules: input.rules || [],
   });
@@ -86,11 +86,7 @@ export function buildBriefing(input, { today }) {
       top: agedVendors.slice(0, 5).map(vendor => ({ name: vendor.name, balance: vendor.balance })),
     },
     cash,
-    fleet: {
-      counts: fleet.counts,
-      maintenance: fleet.maintenance.slice(0, 8),
-      insuranceDue: fleet.insuranceDue.slice(0, 8),
-    },
+    assets: { items: assets.items, attention: assets.attention.slice(0, 8) },
     fbr: { failed: fbr.failed, queued: fbr.queued, uncertain: fbr.uncertain, attention: fbr.attention.slice(0, 5) },
     anomalies,
     alerts,
@@ -121,10 +117,8 @@ export function formatBriefingText(summary) {
     lines.push(`  ${vendor.name}: ${pkr(vendor.balance)}`);
   }
   lines.push(`Cash position at start of ${summary.date}: ${pkr(summary.cash.position)} (in ${pkr(summary.cash.inflows)} / out ${pkr(summary.cash.outflows)})`);
-  const maint = summary.fleet.maintenance.map(v => v.reg).join(', ') || 'none';
-  const ins = summary.fleet.insuranceDue.map(v => `${v.reg} (${v.daysUntilExpiry}d)`).join(', ') || 'none';
-  lines.push(`Fleet maintenance: ${maint}`);
-  lines.push(`Insurance due: ${ins}`);
+  // A summary saved before assets existed has none.
+  lines.push(`PGT assets needing attention: ${(summary.assets?.attention || []).map(a => `${a.no} ${a.name} (${a.why})`).join('; ') || 'none'}`);
   lines.push(`FBR failed ${summary.fbr.failed} · queued ${summary.fbr.queued} · uncertain ${summary.fbr.uncertain}`);
   for (const row of summary.fbr.attention || []) {
     lines.push(`  ${row.localNumber} ${row.status}${row.error ? ` — ${row.error}` : ''}`);

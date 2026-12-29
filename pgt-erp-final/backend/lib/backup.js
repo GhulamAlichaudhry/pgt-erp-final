@@ -15,7 +15,7 @@ export const BACKUP_FORMAT = 'pgt-erp-backup-1';
 /** Parents before children, so a restore can insert in this order. */
 export const TABLES = [
   'user', 'serviceCode', 'sellerProfile', 'customOption', 'invoiceCounter', 'alertRule',
-  'client', 'vendor', 'fleet', 'staff', 'trip', 'deletedTrip', 'payment', 'expense', 'ledgerEntry',
+  'client', 'vendor', 'fleet', 'staff', 'asset', 'assetEvent', 'trip', 'deletedTrip', 'payment', 'expense', 'ledgerEntry',
   'payrollRun', 'payrollLine', 'staffAdvance', 'taxInvoice', 'reminderLog',
   'ownerBriefing', 'auditLog', 'agentQueryLog',
 ];
@@ -145,7 +145,7 @@ export function startBackupJob(prisma) {
 
 /** Fills an EMPTY database from a backup. Refuses if there is any business record. */
 export async function restoreBackup(prisma, backup, { passwordHash }) {
-  for (const t of ['client', 'vendor', 'trip', 'payment', 'expense', 'staff', 'fleet']) {
+  for (const t of ['client', 'vendor', 'trip', 'payment', 'expense', 'staff', 'fleet', 'asset']) {
     if (await prisma[t].count()) throw new Error(`Restore needs an empty database, but ${t} already has records. Nothing was changed.`);
   }
   const iso = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/;
@@ -153,7 +153,8 @@ export async function restoreBackup(prisma, backup, { passwordHash }) {
   await prisma.$transaction(async tx => {
     for (const t of [...TABLES].reverse()) await tx[t].deleteMany({}); // starter rows of a new database
     for (const t of TABLES) {
-      const rows = backup.tables[t].map(revive).map(r => (t === 'user' ? { ...r, passwordHash } : r));
+      // A copy made before a table existed has no rows for it.
+      const rows = (backup.tables[t] || []).map(revive).map(r => (t === 'user' ? { ...r, passwordHash } : r));
       for (let i = 0; i < rows.length; i += 500) await tx[t].createMany({ data: rows.slice(i, i + 500) });
     }
     // Move every id counter past the restored rows.
