@@ -117,9 +117,9 @@ export const changePassword = (currentPassword, newPassword) =>
   request('/auth/change-password', { method:'PUT', body:JSON.stringify({currentPassword,newPassword}) });
 
 // ── DATA LOADERS (called once on login) ─────────────────────────
-export const fetchTrips = (params = {}) => {
+export const fetchTrips = (params = {}, signal) => {
   const qs = new URLSearchParams(params).toString();
-  return request('/trips' + (qs ? `?${qs}` : ''));
+  return request('/trips' + (qs ? `?${qs}` : ''), { signal });
 };
 
 export const fetchAll = async () => {
@@ -168,7 +168,8 @@ export const fetchAll = async () => {
 };
 
 // ── TRIPS ────────────────────────────────────────────────────────
-export const createTrip    = (data)    => request('/trips',        { method:'POST',   body:JSON.stringify(data) });
+export const createTrip    = (data,signal) => request('/trips',    { method:'POST',   body:JSON.stringify(data), signal });
+export const fetchTrip     = (id)      => request(`/trips/${id}`);
 export const updateTrip    = (id,data) => request(`/trips/${id}`,  { method:'PUT',    body:JSON.stringify(data) });
 export const updateTripStatus = (id,status,payment) => request(`/trips/${id}/status`, { method:'PATCH', body:JSON.stringify({status,payment}) });
 export const deleteTrip    = (id)      => request(`/trips/${id}`,  { method:'DELETE' });

@@ -1,4 +1,4 @@
-// Faster trip entry: copy a trip, reuse a client's usual details, and spot a builty number that is already used.
+// Faster trip entry: reuse a client's usual details, and spot a builty number that is already used.
 // The server uses the same builty check.
 
 const known = (name, list) => (list.some(x => x.name === name) ? name : '');
@@ -15,18 +15,6 @@ export function repeatDetails(trip) {
     vtype: trip.vtype || '40 Ft Container', broker: trip.broker || '',
     freightMode: trip.freightMode || 'lumpSum', cRate: perTon(trip.freightMode) ? trip.cRate || '' : '',
     vFreightMode: trip.vFreightMode || 'lumpSum', vRate: perTon(trip.vFreightMode) ? trip.vRate || '' : '',
-  };
-}
-
-/** Starting values for a new trip copied from another one. Removed clients and vendors are left empty. */
-export function copyTrip(trip, clients, vendors) {
-  const client = known(trip.client, clients);
-  const party = clients.find(c => c.name === client);
-  return {
-    ...repeatDetails(trip),
-    client, broker: known(trip.broker, vendors),
-    // Tax follows the client's present settings, not an old invoice.
-    isGSTInvoice: !!party?.isGSTClient, gstPct: party?.gstPct || '16', gstDeduct20: !!party?.gstDeduct20,
   };
 }
 

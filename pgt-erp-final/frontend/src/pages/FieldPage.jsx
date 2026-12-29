@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
 import * as API from '../api.js';
+import DeliveredDialog from './DeliveredDialog.jsx';
 
 const pkr = n => n == null ? '—' : 'Rs ' + Number(n).toLocaleString('en-PK');
 
-export default function FieldPage({ toast }) {
+export default function FieldPage({ toast, canChange = false }) {
+  const [arriving, setArriving] = useState(null);
   const [rows, setRows] = useState([]);
   const [total, setTotal] = useState(0);
   const [status, setStatus] = useState('In Transit');
@@ -84,7 +86,7 @@ export default function FieldPage({ toast }) {
                 <td>{t.status}</td>
                 <td><div style={{ display: 'flex', gap: 6 }}>
                   {t.status !== 'In Transit' && <button className="btn b-o b-xs" disabled={busy === t.id} onClick={() => setTripStatus(t, 'In Transit')}>On road</button>}
-                  {t.status !== 'Delivered' && <button className="btn b-p b-xs" disabled={busy === t.id} onClick={() => setTripStatus(t, 'Delivered')}>Delivered</button>}
+                  {t.status !== 'Delivered' && <button className="btn b-p b-xs" disabled={busy === t.id} onClick={() => (canChange ? setArriving(t) : setTripStatus(t, 'Delivered'))}>Delivered</button>}
                   <label className="btn b-o b-xs" style={{ cursor: 'pointer' }}>
                     Builty photo
                     <input type="file" accept="image/*" hidden onChange={e => onFile(t, e.target.files?.[0])} />
@@ -98,6 +100,7 @@ export default function FieldPage({ toast }) {
           </tbody>
         </table>
       </div></div>
+      {arriving && <DeliveredDialog trip={arriving} onClose={() => setArriving(null)} onDone={async t => { toast(`${t.vehicle} marked Delivered`); await load(); }} />}
     </div>
   );
 }

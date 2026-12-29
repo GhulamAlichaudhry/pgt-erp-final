@@ -71,6 +71,7 @@ pgt-erp/
 ├── frontend/                 ← React + Vite UI
 │   ├── src/
 │   │   ├── App.jsx           ← Main application (all UI)
+│   │   ├── pages/NewTrip.jsx ← New trip in three questions (rules: lib/quickTrip.js, words: lib/tripWords.js)
 │   │   ├── api.js            ← API client (all HTTP calls)
 │   │   └── main.jsx          ← React entry point
 │   └── vite.config.js        ← Dev server + proxy config
@@ -79,6 +80,17 @@ pgt-erp/
 ├── start.bat / start.sh      ← Launch scripts
 └── README.md                 ← This file
 ```
+
+---
+
+## 🚚 How a trip is entered
+
+- **New Trip** and **Copy** in the Log Book open the easy form: which client, which job, then vehicle numbers and weights. One vehicle or many go in the same list, and each line is saved as its own trip through `POST /v1/trips`.
+- Rates, GST and munshiyana come from the last trip of that job and are always shown. They follow the same rules as the full form (`lib/balances.js`, `lib/tax.js`).
+- **Full form** inside the easy form, and **Edit** in the Log Book, open the form with every box.
+- Lines that are not saved yet stay in the browser for three days. If the connection drops while saving, the next Save first looks whether the trip was already stored.
+- Marking a trip **Delivered** asks for halting and weigh station charges.
+- The easy form is in English and Urdu.
 
 ---
 

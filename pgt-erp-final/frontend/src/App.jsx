@@ -1,6 +1,8 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
-import { builtyKey, builtyMessage, copyTrip, tripsWithBuilty, usualJobs } from './lib/tripShortcuts.js';
+import { builtyKey, builtyMessage, tripsWithBuilty, usualJobs } from './lib/tripShortcuts.js';
 import PaidDialog from './pages/PaidDialog.jsx';
+import NewTrip from './pages/NewTrip.jsx';
+import DeliveredDialog from './pages/DeliveredDialog.jsx';
 import BackupPanel from './pages/BackupPanel.jsx';
 import PayrollDialog, { karachiToday, PayrollGaps, PayrollRecord } from './pages/PayrollDialog.jsx';
 import { monthDays, monthLabel, monthsText, payrollGaps, payrollNote, salariesDue, salaryDate, shiftMonth } from './lib/payrollMonth.js';
@@ -529,7 +531,7 @@ const Choices = ({label,options,value,onPick,faded=false}) => (
 // Freight modes: lumpSum (direct Rs amount) | perTon (weight × rate)
 // Profit = cFreight - vFreight + munshiyana - localShift
 // Halting charges: recorded but NOT deducted from PGT profit (paid by vehicle owner)
-const TripModal = ({init,clients,vendors,vehicles,staff=[],trips=[],customVtypes,setCVT,customProducts,setCPR,customDests,setCDST,onClose,onSave}) => {
+const TripModal = ({init,clients,vendors,vehicles,staff=[],trips=[],customVtypes,setCVT,customProducts,setCPR,customDests,setCDST,addClient,addVendor,onClose,onSave}) => {
   const isEdit = !!init?.id;
   const VTYPES   = [...BASE_VTYPES,  ...(customVtypes ||[]).map(x=>x.value)];
   const PRODUCTS = [...BASE_PRODUCTS,...(customProducts||[]).map(x=>x.value)];
@@ -583,6 +585,18 @@ const TripModal = ({init,clients,vendors,vehicles,staff=[],trips=[],customVtypes
     sf(p => ({ ...p, driverId: "", driverName: name, driverPhone: customDriverPhone.trim() }));
     sADR(false);
   };
+
+  // The new client or vendor is added to its list first, because a trip can only be saved for one that is there.
+  const addParty = async (field, name, list, add, done) => {
+    const n = name.trim().replace(/\s+/g," ");
+    if (!n) return;
+    try {
+      const party = list.find(x=>x.name.toLowerCase()===n.toLowerCase()) || await add(n);
+      upd(field, party.name); done();
+    } catch(e) { alert(e.status===403 ? "Your login cannot add a new name. Ask your manager to add it first." : e.message); }
+  };
+  const saveNewClient = () => addParty("client", newClientName, clients, addClient, ()=>{sNCL("");sACL(false);});
+  const saveNewVendor = () => addParty("broker", newVendorName, vendors, addVendor, ()=>{sNVN("");sAVN(false);});
 
   // upd("field", value), or upd({several: values})
   const upd = (k,v) => {
@@ -719,8 +733,8 @@ const TripModal = ({init,clients,vendors,vehicles,staff=[],trips=[],customVtypes
                 <div style={{display:"flex",gap:5}}>
                   <input className="fc" style={{flex:1}} placeholder="Type new client name…" autoFocus
                     value={newClientName} onChange={e=>sNCL(e.target.value)}
-                    onKeyDown={e=>{if(e.key==="Enter"&&newClientName.trim()){upd("client",newClientName.trim());sNCL("");sACL(false);}if(e.key==="Escape")sACL(false);}}/>
-                  <button type="button" onClick={()=>{if(newClientName.trim()){upd("client",newClientName.trim());sNCL("");sACL(false);}}}
+                    onKeyDown={e=>{if(e.key==="Enter")saveNewClient();if(e.key==="Escape")sACL(false);}}/>
+                  <button type="button" onClick={saveNewClient}
                     style={{padding:"0 10px",background:"var(--gn)",border:"none",borderRadius:7,color:"#fff",fontWeight:800,cursor:"pointer",flexShrink:0}}>✓</button>
                   <button type="button" onClick={()=>{sNCL("");sACL(false);}}
                     style={{padding:"0 9px",background:"var(--bd)",border:"none",borderRadius:7,cursor:"pointer",flexShrink:0}}>✕</button>
@@ -740,8 +754,8 @@ const TripModal = ({init,clients,vendors,vehicles,staff=[],trips=[],customVtypes
                 <div style={{display:"flex",gap:5}}>
                   <input className="fc" style={{flex:1}} placeholder="Type new vendor/broker name…" autoFocus
                     value={newVendorName} onChange={e=>sNVN(e.target.value)}
-                    onKeyDown={e=>{if(e.key==="Enter"&&newVendorName.trim()){upd("broker",newVendorName.trim());sNVN("");sAVN(false);}if(e.key==="Escape")sAVN(false);}}/>
-                  <button type="button" onClick={()=>{if(newVendorName.trim()){upd("broker",newVendorName.trim());sNVN("");sAVN(false);}}}
+                    onKeyDown={e=>{if(e.key==="Enter")saveNewVendor();if(e.key==="Escape")sAVN(false);}}/>
+                  <button type="button" onClick={saveNewVendor}
                     style={{padding:"0 10px",background:"var(--gn)",border:"none",borderRadius:7,color:"#fff",fontWeight:800,cursor:"pointer",flexShrink:0}}>✓</button>
                   <button type="button" onClick={()=>{sNVN("");sAVN(false);}}
                     style={{padding:"0 9px",background:"var(--bd)",border:"none",borderRadius:7,cursor:"pointer",flexShrink:0}}>✕</button>
@@ -1609,8 +1623,9 @@ const Dashboard = ({trips: recentTrips,clients,vendors,assetBook,expenses=[],pay
 };
 
 
-const TripsPage = ({trips,setTrips,clients,setClients,vendors,setVendors,vehicles,staff=[],toast,customVtypes,setCVT,customProducts,setCPR,customDests,setCDST,addOnly=false,canRecordPayments=false,customBanks=[]}) => {
+const TripsPage = ({trips,setTrips,clients,setClients,vendors,setVendors,vehicles,staff=[],toast,customVtypes,setCVT,customProducts,setCPR,customDests,setCDST,addOnly=false,canRecordPayments=false,customBanks=[],userId}) => {
   const [paying,setPaying]=useState(null);
+  const [arriving,setArriving]=useState(null); // the trip that is being marked Delivered
   const [copied,setCopied]=useState(null);
   const [q,sq]=useState(""); const [fCl,sCl]=useState(""); const [fSt,sSt]=useState(""); const [fMo,sFMo]=useState(""); const [fYr,sFYr]=useState(""); const [fFrom,sFFrom]=useState(""); const [fTo,sFTo]=useState("");
   const [fProv,sFProv]=useState("");
@@ -1688,6 +1703,10 @@ const TripsPage = ({trips,setTrips,clients,setClients,vendors,setVendors,vehicle
       setVendors(parties.vendors);
     } catch { /* keep the balances already on screen */ }
   };
+  const billedNote = t => `✅ ${t.vehicle}: Rs ${(t.cFreight||0).toLocaleString()} added to ${t.client.split(',')[0]} receivable · Rs ${(t.vFreight||0).toLocaleString()} added to ${(t.broker||'').split(' ').slice(0,2).join(' ')} payable`;
+  // A new client or vendor written in a trip form is added to its list (Operations and above, as on their own pages).
+  const addClient = async name => { const r = await API.createClient({ name }); setClients(p => [...p, r.data]); return r.data; };
+  const addVendor = async name => { const r = await API.createVendor({ name }); setVendors(p => [...p, r.data]); return r.data; };
   return (
     <div>
       <div className="fstrip" style={{flexWrap:"wrap",gap:7}}>
@@ -1721,7 +1740,7 @@ const TripsPage = ({trips,setTrips,clients,setClients,vendors,setVendors,vehicle
           <option value="">All Provinces</option>
           {["Punjab","Karachi","Sindh","KPK","Balochistan","AJK","Other"].map(p=><option key={p} value={p}>{p}</option>)}
         </select>
-        <button className="btn b-p" style={{marginLeft:"auto"}} onClick={()=>{se(null);sm("form");}}>➕ New Trip</button>
+        <button className="btn b-p" style={{marginLeft:"auto"}} onClick={()=>{se(null);setCopied(null);sm("easy");}}>➕ New Trip</button>
         {!addOnly&&<button className="btn b-o" style={{position:"relative"}} onClick={()=>{setBin(true);loadBin();}}>🗑 Recycle Bin{binItems.length>0&&<span style={{position:"absolute",top:-5,right:-5,background:"#DC2626",color:"#fff",borderRadius:"50%",width:16,height:16,fontSize:9,display:"flex",alignItems:"center",justifyContent:"center",fontWeight:800}}>{binItems.length}</span>}</button>}
         <button className="btn b-o" onClick={async()=>{
           const r = await API.fetchTrips(filterParams()).catch(()=>({ data: localList }));
@@ -1782,6 +1801,7 @@ const TripsPage = ({trips,setTrips,clients,setClients,vendors,setVendors,vehicle
                     <select value={t.status} onChange={async e=>{
                       const newStatus=e.target.value;
                       if(newStatus==="Paid"&&canRecordPayments){setPaying(t);return;}
+                      if(newStatus==="Delivered"&&!addOnly&&!BILLED_STATUSES.includes(t.status)){setArriving(t);return;}
                       const wasActive=BILLED_STATUSES.includes(t.status);
                       const nowActive=BILLED_STATUSES.includes(newStatus);
                       try{
@@ -1793,7 +1813,7 @@ const TripsPage = ({trips,setTrips,clients,setClients,vendors,setVendors,vehicle
                         if(newStatus==="Paid"){
                           toast(`${t.vehicle} marked Paid. Ask Accounts to record the money received.`);
                         } else if(!wasActive&&nowActive){
-                          toast(`✅ ${t.vehicle}: Rs ${(t.cFreight||0).toLocaleString()} added to ${t.client.split(',')[0]} receivable · Rs ${(t.vFreight||0).toLocaleString()} added to ${(t.broker||'').split(' ').slice(0,2).join(' ')} payable`);
+                          toast(billedNote(t));
                         } else if(wasActive&&!nowActive){
                           toast(`↩ ${t.vehicle}: Status reversed — balances adjusted`);
                         } else {
@@ -1806,7 +1826,7 @@ const TripsPage = ({trips,setTrips,clients,setClients,vendors,setVendors,vehicle
                     </select>
                   </td>
                   <td><div style={{display:"flex",gap:4}}>
-                    <button className="btn b-o b-xs" onClick={()=>{se(null);setCopied(copyTrip(t,clients,vendors));sm("form");}} title="Make a new trip like this one">Copy</button>
+                    <button className="btn b-o b-xs" onClick={()=>{se(null);setCopied(t);sm("easy");}} title="Make a new trip like this one">Copy</button>
                     {!addOnly&&<button className="btn b-o b-xs" onClick={()=>{se(t);sm("form");}} title="Edit" aria-label="Edit">✏</button>}
                     {!addOnly&&<button className="btn b-r b-xs" onClick={()=>sd(t.id)} title="Delete" aria-label="Delete">🗑</button>}
                   </div></td>
@@ -1820,7 +1840,11 @@ const TripsPage = ({trips,setTrips,clients,setClients,vendors,setVendors,vehicle
           <span>Profit: <strong className="c-gn">{pkr(totP)}</strong></span>
         </div>}
       </div>
-      {modal==="form"&&<TripModal init={edit||copied} clients={clients} vendors={vendors} vehicles={vehicles} staff={staff} trips={trips} customVtypes={customVtypes} setCVT={setCVT} customProducts={customProducts} setCPR={setCPR} customDests={customDests} setCDST={setCDST} onClose={()=>{sm(null);se(null);setCopied(null);}} onSave={async t=>{
+      {modal==="easy"&&<NewTrip copy={copied} userId={userId} canAdd={!addOnly} clients={clients} vendors={vendors} vehicles={vehicles} staff={staff} trips={trips} toast={toast}
+        goods={[...BASE_PRODUCTS,...customProducts.map(x=>x.value)].filter(x=>x!=="Other")} types={[...BASE_VTYPES,...customVtypes.map(x=>x.value)].filter(x=>x!=="Other")} routes={customDests.map(x=>x.value)}
+        addClient={addClient} addVendor={addVendor} onClose={()=>{sm(null);setCopied(null);}} onFull={details=>{setCopied(details);sm("form");}}
+        onSaved={t=>setTrips(p=>[...p,t])} onDone={()=>{setReloadKey(k=>k+1);refreshParties();}}/>}
+      {modal==="form"&&<TripModal init={edit||copied} addClient={addClient} addVendor={addVendor} clients={clients} vendors={vendors} vehicles={vehicles} staff={staff} trips={trips} customVtypes={customVtypes} setCVT={setCVT} customProducts={customProducts} setCPR={setCPR} customDests={customDests} setCDST={setCDST} onClose={()=>{sm(null);se(null);setCopied(null);}} onSave={async t=>{
         // Paid is set in the next step, together with the money received.
         const askPayment=canRecordPayments&&t.status==="Paid"&&edit?.status!=="Paid";
         if(askPayment) t={...t,status:edit?.status||"Invoiced"};
@@ -1859,6 +1883,13 @@ const TripsPage = ({trips,setTrips,clients,setClients,vendors,setVendors,vehicle
           }
           return true;
         }catch(e){toast("Error: "+e.message);return false;}
+      }}/>}
+      {arriving&&<DeliveredDialog trip={arriving} onClose={()=>setArriving(null)} onDone={async t=>{
+        const now=x=>x.id===t.id?t:x;
+        setRemoteTrips(prev=>prev?prev.map(now):prev);
+        setTrips(prev=>prev.map(now));
+        await refreshParties();
+        toast(billedNote(t));
       }}/>}
       {paying&&<PaidDialog trip={paying} client={clients.find(c=>c.name===paying.client)} banks={[...new Set([...DEFAULT_BANKS,...customBanks])]} onClose={()=>setPaying(null)} onDone={async amount=>{
         const paid=x=>x.id===paying.id?{...x,status:"Paid"}:x;
@@ -4708,8 +4739,8 @@ export default function App() {
               </div>
             ) : (<>
             {page==="dashboard"&&<Dashboard trips={trips} clients={clients} vendors={vendors} assetBook={assetBook} expenses={expenses} payroll={payroll} staff={staff} go={sp} userRole={user.role}/>}
-            {page==="trips"&&<TripsPage canRecordPayments={["Super Admin","Manager Finance","Accounts Manager"].includes(user.role)} customBanks={customBanks} trips={trips} setTrips={st} clients={clients} setClients={sc} vendors={vendors} setVendors={sv} vehicles={vehicles} staff={staff} toast={toast} customVtypes={customVtypes} setCVT={sCVT} customProducts={customProducts} setCPR={sCPR} customDests={customDests} setCDST={sCDST} addOnly={isAddOnly(user.role)}/>}
-            {page==="field"&&<FieldPage toast={toast}/>}
+            {page==="trips"&&<TripsPage userId={user.id} canRecordPayments={["Super Admin","Manager Finance","Accounts Manager"].includes(user.role)} customBanks={customBanks} trips={trips} setTrips={st} clients={clients} setClients={sc} vendors={vendors} setVendors={sv} vehicles={vehicles} staff={staff} toast={toast} customVtypes={customVtypes} setCVT={sCVT} customProducts={customProducts} setCPR={sCPR} customDests={customDests} setCDST={sCDST} addOnly={isAddOnly(user.role)}/>}
+            {page==="field"&&<FieldPage toast={toast} canChange={!isAddOnly(user.role)}/>}
             {page==="clients"&&<ClientsPage clients={clients} setClients={sc} trips={trips} toast={toast} addOnly={isPageAddOnly(user.role,"clients")} customBanks={customBanks} setCustomBanks={setCustomBanks}/>}
             {page==="vendors"&&<VendorsPage vendors={vendors} setVendors={sv} trips={trips} toast={toast} addOnly={isPageAddOnly(user.role,"vendors")} customBanks={customBanks} setCustomBanks={setCustomBanks}/>}
             {page==="expenses"&&<ExpensesPage expenses={expenses} setExpenses={sExp} trips={trips} clients={clients} vendors={vendors} staff={staff} payroll={payroll} toast={toast} addOnly={isAddOnly(user.role)}/>}
