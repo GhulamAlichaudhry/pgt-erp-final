@@ -3,6 +3,9 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import NavIcon from '../lib/NavIcon.jsx';
 
+/** The monthly expense figure is what was paid, so it is not the same as the costs taken out of company profit. */
+const EXP_TIP = "Entries in the expense register for this month. Staff salaries show here only after payroll is run, while company profit takes them from the staff list until then.";
+
 const DASH_CSS = `
 .dv{--p:#fff;--ln:#E4E9F1;--ink:#0F1B33;--t2:#5B6982;--soft:#F1F4F9;--link:#1D4ED8;--ok:#0B7A5B;--bad:#C8323C;
   max-width:1360px;margin:0 auto;font-variant-numeric:tabular-nums;color:var(--ink)}
@@ -222,7 +225,7 @@ function TrendChart({ data, fmt }) {
         <div className="dv-tip" style={x(at) > w / 2 ? { right: w - x(at) + 14 } : { left: x(at) + 14 }}>
           <strong>{cur.m} {cur.yr}</strong>
           {SERIES.map(s => <div key={s.k}><span>{s.l}</span><b>{fmt(cur[s.k])}</b></div>)}
-          <div><span>All expenses</span><b>{fmt(cur.exp)}</b></div>
+          <div title={EXP_TIP}><span>Expenses paid</span><b>{fmt(cur.exp)}</b></div>
         </div>
       )}
     </div>
@@ -315,7 +318,7 @@ export default function DashboardView({
         </div>
         <div className="dv-mos" style={{ '--n': Math.max(monthData.length, 1) }}>
           {monthData.map(d => (
-            <div className="dv-mo" key={d.key}><strong>{d.m} {d.yr}</strong><span>Trip profit <b title={pkr(d.prof)}>{fmtAmt(d.prof)}</b></span><span>All expenses <b title={pkr(d.exp)}>{fmtAmt(d.exp)}</b></span></div>
+            <div className="dv-mo" key={d.key}><strong>{d.m} {d.yr}</strong><span>Trip profit <b title={pkr(d.prof)}>{fmtAmt(d.prof)}</b></span><span title={EXP_TIP}>Expenses paid <b title={pkr(d.exp)}>{fmtAmt(d.exp)}</b></span></div>
           ))}
         </div>
       </section>

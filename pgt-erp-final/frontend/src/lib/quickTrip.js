@@ -173,6 +173,36 @@ export function lineTrip(s, r, known) {
   return t;
 }
 
+/**
+ * What the full form starts with when Full form is pressed: the job, the amounts, GST and tax,
+ * and the first vehicle that is written but not saved yet. Munshiyana and the weight go across too,
+ * so nothing written here is lost and the profit stays the same. Null before a job is chosen.
+ */
+export function fullFormDetails(s, known) {
+  if (!s.job) return null;
+  const r = s.rows.find(x => isWritten(x) && !x.sent) || blankLine(0);
+  const t = lineTrip(s, r, known);
+  const text = v => (v ? String(v) : '');
+  const zero = v => String(v || 0);
+  return {
+    client: s.client, broker: t.broker, route: t.route, product: t.product, vtype: t.vtype, province: t.province, date: t.date, status: t.status,
+    vehicle: String(r.v).trim() ? t.vehicle : '', builty: t.builty, bl: t.bl, weight: text(t.weight),
+    freightMode: s.uc, cRate: s.uc === 'perTon' ? text(t.cRate) : '', cFreight: text(t.cFreight),
+    vFreightMode: s.uv, vRate: s.uv === 'perTon' ? text(t.vRate) : '', vFreight: text(t.vFreight),
+    munshiyana: zero(t.munshiyana), localShift: zero(t.localShift),
+    clientHalting: zero(t.clientHalting), vendorHalting: zero(t.vendorHalting), haltingCharges: zero(t.haltingCharges),
+    weightStationCharges: zero(t.weightStationCharges), vendorWeightStation: zero(t.vendorWeightStation),
+    driverId: t.driverId || '', driverName: t.driverName || '', driverPhone: t.driverPhone || '',
+    isGSTInvoice: t.isGSTInvoice, gstPct: t.gstPct, gstDeduct20: t.gstDeduct20, whtPct: String(s.wht), whtPicked: !!s.whtPicked,
+    gstAmount: t.gstAmount, gstDeduction: t.gstDeduction, totalInvoice: t.totalInvoice, incomeTax: t.incomeTax, invoiceTotal: t.invoiceTotal,
+    profit: String(t.profit),
+    fromEasyForm: true,
+  };
+}
+
+/** How many written lines stay behind in New Trip when Full form takes the first one. */
+export const linesLeftBehind = s => Math.max(0, s.rows.filter(x => isWritten(x) && !x.sent).length - 1);
+
 /** A weight that fits, when a digit or the point is in the wrong place: 3805 and 38050 become 38.05. */
 export function fitWeight(w, usual) {
   const low = usual ? usual * 0.6 : 10;

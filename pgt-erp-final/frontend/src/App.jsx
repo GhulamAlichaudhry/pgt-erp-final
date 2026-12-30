@@ -529,10 +529,12 @@ const Choices = ({label,options,value,onPick,faded=false}) => (
 
 // ─── TRIP MODAL ────────────────────────────────────────────
 // Freight modes: lumpSum (direct Rs amount) | perTon (weight × rate)
-// Profit = cFreight - vFreight + munshiyana - localShift
+// Profit = client freight + client halting + client weigh station − vendor freight + munshiyana − vendor halting − vendor weigh station.
+// Local / shift charges are passed on to the client, so they do not change profit.
 // Halting charges: recorded but NOT deducted from PGT profit (paid by vehicle owner)
 const TripModal = ({init,clients,vendors,vehicles,staff=[],trips=[],customVtypes,setCVT,customProducts,setCPR,customDests,setCDST,addClient,addVendor,onClose,onSave}) => {
   const isEdit = !!init?.id;
+  const fromEasy = !isEdit && !!init?.fromEasyForm; // opened with Full form from the easy New Trip
   const VTYPES   = [...BASE_VTYPES,  ...(customVtypes ||[]).map(x=>x.value)];
   const PRODUCTS = [...BASE_PRODUCTS,...(customProducts||[]).map(x=>x.value)];
   const DESTS    = [...(customDests||[]).map(x=>x.value)];
@@ -576,7 +578,8 @@ const TripModal = ({init,clients,vendors,vehicles,staff=[],trips=[],customVtypes
     isGSTInvoice:           init.isGSTInvoice||false,
     gstPct:                 init.gstPct||"16",
     gstDeduct20:            init.gstDeduct20||false,
-    whtPct:                 String(isEdit ? tripWhtRate(init) : whtRateOn(init.date||today())),
+    // A rate chosen in the easy form stays; otherwise the rate follows the trip date.
+    whtPct:                 String(isEdit ? tripWhtRate(init) : (init.whtPicked && init.whtPct) ? init.whtPct : whtRateOn(init.date||today())),
   } : blank);
 
   const applyCustomDriver = () => {
@@ -689,7 +692,7 @@ const TripModal = ({init,clients,vendors,vehicles,staff=[],trips=[],customVtypes
   return (
     <div className="mov"><div className="mod" style={{maxWidth:680}}>
       <div className="mh" style={{background:HERO}}>
-        <span className="mt" style={{color:"#fff"}}>{isEdit?"✏ Edit Trip":init?"New Trip (copied)":"➕ New Trip Entry"}</span>
+        <span className="mt" style={{color:"#fff"}}>{isEdit?"✏ Edit Trip":fromEasy?"➕ New Trip":init?"New Trip (copied)":"➕ New Trip Entry"}</span>
         <MX onClick={onClose}/>
       </div>
 
@@ -708,7 +711,9 @@ const TripModal = ({init,clients,vendors,vehicles,staff=[],trips=[],customVtypes
 
       <div className="mb" style={{paddingTop:10}}>
         {!isEdit&&init&&<div style={{background:"#EFF6FF",border:"1px solid #BFDBFE",color:"#1E3A8A",borderRadius:10,padding:"9px 12px",fontSize:12.5,lineHeight:1.5,marginBottom:12}}>
-          Copied: client, vendor, route, product and vehicle type{(init.cRate||init.vRate)?", and the rate per ton. Check that the rate is still correct.":"."} Now enter the builty, vehicle, weight and freight.
+          {fromEasy
+            ? <>Everything written in the easy form is here, munshiyana included. Check it, add anything else, then save.</>
+            : <>Copied: client, vendor, route, product and vehicle type{(init.cRate||init.vRate)?", and the rate per ton. Check that the rate is still correct.":"."} Now enter the builty, vehicle, weight and freight.</>}
         </div>}
         {/* Trip Details */}
         <div className="sec">
@@ -1129,7 +1134,7 @@ const TripModal = ({init,clients,vendors,vehicles,staff=[],trips=[],customVtypes
               drvPhone = customDriverPhone.trim() || null;
             }
           }
-          const payload = {...f, id:isEdit?f.id:uid(),
+          const payload = {...f, id:isEdit?f.id:uid(), fromEasyForm:undefined, whtPicked:undefined,
             cFreight:cFr, vFreight:vFr, munshiyana:mu, localShift:ls,
             clientHalting:ch, vendorHalting:vh,
             haltingCharges:ch,  // legacy field kept for backward compat

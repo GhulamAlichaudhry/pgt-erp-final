@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   alreadyStored, amountProblem, blankLine, byUse, clientGst, clientJobs, clientsByUse, confirmed, fitWeight, jobOfTrip, knownPlates,
-  lastDriver, lineTrip, num, plateKey, readList, shortNames, tidyPlate, usualBoxes, usualSpelling, workOut,
+  fullFormDetails, lastDriver, lineTrip, linesLeftBehind, num, plateKey, readList, shortNames, tidyPlate, usualBoxes, usualSpelling, workOut,
 } from '../../frontend/src/lib/quickTrip.js';
 import { TRIP_WORDS } from '../../frontend/src/lib/tripWords.js';
 import { computeTripProfit, tripClientBilled, tripVendorOwed } from '../lib/balances.js';
@@ -140,4 +140,61 @@ test('every word of the form is there in English and in Urdu', () => {
   const kind = o => Object.entries(o).map(([k, v]) => `${k}:${typeof v}`).sort();
   assert.deepEqual(kind(TRIP_WORDS.ur), kind(TRIP_WORDS.en));
   for (const [k, v] of Object.entries(TRIP_WORDS.ur)) if (k !== 'other' && typeof v === 'string') assert.match(v, /[\u0600-\u06FF]/, k);
+});
+
+test('Full form takes the job, the amounts and the first unsaved vehicle, munshiyana included', () => {
+  const known = knownPlates([], trips);
+  const s = form({ rows: [row('jw4417', '38.05', { b: '12700', x: { haltC: '5000', haltV: '4000', driver: 'Ali', phone: '0300' } }), { ...row('TLJ-620', '37'), id: 2 }] });
+  const d = fullFormDetails(s, known);
+  const t = lineTrip(s, s.rows[0], known);
+  assert.equal(d.munshiyana, String(t.munshiyana));
+  assert.ok(Number(d.munshiyana) > 0);
+  assert.equal(d.weight, '38.05');
+  assert.equal(d.vehicle, t.vehicle);
+  assert.equal(d.builty, '12700');
+  assert.equal(d.cFreight, String(t.cFreight));
+  assert.equal(d.vFreight, String(t.vFreight));
+  assert.equal(d.clientHalting, '5000');
+  assert.equal(d.vendorHalting, '4000');
+  assert.equal(d.driverName, 'Ali');
+  assert.equal(d.profit, String(t.profit));
+  assert.equal(d.fromEasyForm, true);
+  assert.equal(linesLeftBehind(s), 1);
+  // The full form works the profit out again from these boxes and must come to the same amount.
+  const again = computeTripProfit({ cFr: +d.cFreight, wsc: +d.weightStationCharges, ch: +d.clientHalting, vFr: +d.vFreight, mu: +d.munshiyana, vh: +d.vendorHalting, vwsc: +d.vendorWeightStation });
+  assert.equal(String(again), d.profit);
+});
+
+test('Full form skips a vehicle that is already saved and keeps lump sums, GST and the chosen tax rate', () => {
+  const known = knownPlates([], trips);
+  const s = form({ uc: 'lumpSum', rc: '345,000', uv: 'lumpSum', rv: '320000', m: '2,000', gst: '16', ded: true, wht: '6', whtPicked: true,
+    rows: [{ ...row('JW-1', '38'), sent: 1 }, { ...row('TLJ-620', ''), id: 2 }] });
+  const d = fullFormDetails(s, known);
+  assert.equal(d.vehicle, lineTrip(s, s.rows[1], known).vehicle);
+  assert.equal(d.cFreight, '345000');
+  assert.equal(d.vFreight, '320000');
+  assert.equal(d.cRate, '');
+  assert.equal(d.munshiyana, '2000');
+  assert.equal(d.isGSTInvoice, true);
+  assert.equal(d.gstPct, '16');
+  assert.equal(d.whtPct, '6');
+  assert.equal(d.whtPicked, true);
+  assert.equal(linesLeftBehind(s), 0);
+});
+
+test('Full form with no vehicle written still carries the rates and munshiyana', () => {
+  const d = fullFormDetails(form({ rows: [row('', '')] }), new Map());
+  assert.equal(d.vehicle, '');
+  assert.equal(d.weight, '');
+  assert.equal(d.cFreight, '');
+  assert.ok(Number(d.cRate) > 0);
+  assert.ok(Number(d.munshiyana) > 0);
+  assert.equal(fullFormDetails({ ...form(), job: null }, new Map()), null);
+});
+
+test('the words for vehicles left behind exist in English and Urdu', () => {
+  for (const lang of ['en', 'ur']) {
+    assert.match(TRIP_WORDS[lang].fullFirst(1), /1|New Trip|نئی ٹرپ/);
+    assert.ok(TRIP_WORDS[lang].fullFirst(3).includes('3'));
+  }
 });
