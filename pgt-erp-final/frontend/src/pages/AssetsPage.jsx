@@ -247,7 +247,8 @@ function AssetForm({ start, people, places, types, onClose, onSaved, toast }) {
 export function LoanSection({ a, can, today, start, onSaved, onCash, toast, reload, onClose = () => {} }) {
   const loan = a.loan, list = a.installments || [];
   const [panel, setPanel] = useState(start || '');
-  const [p, setP] = useState({});
+  const loanForm = () => ({ bank: loan?.bank || '', monthly: loan?.monthly || '', months: loan?.months || '', firstMonth: loan?.firstMonth || '', loanAmount: loan?.loanAmount || '', payFrom: loan?.payFrom || '', notes: loan?.notes || '', closed: !!loan?.closed });
+  const [p, setP] = useState(() => (start === 'loan' ? loanForm() : {}));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [sure, setSure] = useState(0);
@@ -263,7 +264,7 @@ export function LoanSection({ a, can, today, start, onSaved, onCash, toast, relo
     while (done.has(m)) m = nextMonth(m);
     return m;
   };
-  const openLoan = () => { setError(''); setPanel(panel === 'loan' ? '' : 'loan'); setP({ bank: loan?.bank || '', monthly: loan?.monthly || '', months: loan?.months || '', firstMonth: loan?.firstMonth || '', loanAmount: loan?.loanAmount || '', payFrom: loan?.payFrom || '', notes: loan?.notes || '', closed: !!loan?.closed }); };
+  const openLoan = () => { setError(''); setPanel(panel === 'loan' ? '' : 'loan'); setP(loanForm()); };
   const openPay = row => {
     setError(''); setSure(0);
     setPanel(row ? `edit${row.id}` : 'pay');
