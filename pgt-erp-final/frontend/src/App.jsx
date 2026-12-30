@@ -1601,7 +1601,7 @@ const Dashboard = ({trips: recentTrips,clients,vendors,assetBook,expenses=[],pay
         clear:()=>{setDMo('');setDYr('');setDFrom('');setDTo('');},
       }}
       kpis={{
-        profit:{value:pkr(coProfit.net),neg:coProfit.net<0,trip:pkr(prof),costs:[["Staff salaries",coProfit.salaries],["Directors’ salaries",coProfit.directors],["Office expenses",coProfit.office]],noPayroll:!coProfit.salaries,missing:payrollNote(due),margin:rev?((prof/rev)*100).toFixed(1):0},
+        profit:{value:pkr(coProfit.net),neg:coProfit.net<0,trip:pkr(prof),costs:[["Staff salaries",coProfit.salaries],["Directors’ salaries",coProfit.directors],["Office expenses",coProfit.office],...(coProfit.loans?[["Vehicle installments",coProfit.loans]]:[])],noPayroll:!coProfit.salaries,missing:payrollNote(due),margin:rev?((prof/rev)*100).toFixed(1):0},
         receivable:{label:"Total receivable",value:pkr(recv),sub:clients.filter(c=>c.balance>0).length+" clients outstanding"+(dHasFilter?", as of today":""),pg:"clients"},
         payable:{label:"Total payable",value:pkr(pay),sub:vendors.filter(v=>v.balance>0).length+" vendors pending"+(dHasFilter?", as of today":""),pg:"vendors"},
       }}
@@ -3606,7 +3606,7 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,assets,staff,expenses,p
     const mu=bTrips.reduce((s,t)=>s+(t.munshiyana||0),0);
     // Trip profit is the saved profit of each completed trip, the same figure every screen shows.
     const gross=totProf, other=gross-(rev-vc+mu);
-    const {recorded,dueSalaries,dueMonths,runs,manualSalaries,directorRows,costs,office,officeRows,heldRows,held,net}=coProfit;
+    const {recorded,dueSalaries,dueMonths,runs,manualSalaries,directorRows,costs,office,officeRows,loans,heldRows,held,net}=coProfit;
     const pct=v=>(rev>0?((v/rev)*100).toFixed(1):0)+'%';
     const cost=v=>v<0?`+${pkr(-v)}`:`(${pkr(v)})`;
     const salNote=[runs?`${runs} payroll run${runs===1?'':'s'}`:'no payroll recorded',manualSalaries?'plus manual entries':''].filter(Boolean).join(', ');
@@ -3619,7 +3619,7 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,assets,staff,expenses,p
       <div class="kpig">
         <div class="kpic" style="border-color:#D97706"><div class="kpiv" style="color:#D97706">${pkr(rev)}</div><div class="kpil">Revenue</div></div>
         <div class="kpic" style="border-color:#166534"><div class="kpiv" style="color:#166534">${pkr(gross)}</div><div class="kpil">Trip Profit</div></div>
-        ${tripOnly?`<div class="kpic"><div class="kpiv">${bTrips.length}</div><div class="kpil">Completed Trips</div></div><div class="kpic"><div class="kpiv">${pct(gross)}</div><div class="kpil">Trip Margin</div></div>`:`<div class="kpic" style="border-color:#DC2626"><div class="kpiv" style="color:#DC2626">${pkr(costs)}</div><div class="kpil">Salaries and Office</div></div>
+        ${tripOnly?`<div class="kpic"><div class="kpiv">${bTrips.length}</div><div class="kpil">Completed Trips</div></div><div class="kpic"><div class="kpiv">${pct(gross)}</div><div class="kpil">Trip Margin</div></div>`:`<div class="kpic" style="border-color:#DC2626"><div class="kpiv" style="color:#DC2626">${pkr(costs)}</div><div class="kpil">${loans?'Salaries, Office, Installments':'Salaries and Office'}</div></div>
         <div class="kpic" style="border-color:#1B2A4A"><div class="kpiv">${pkr(net)}</div><div class="kpil">Company Profit</div></div>`}
       </div>
       <div class="sec-h">1. TRIP PROFIT (${bTrips.length} completed trips)</div>
@@ -3637,6 +3637,7 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,assets,staff,expenses,p
       ${directorRows.map(r=>`<tr><td>Director salary, ${r.cat.replace('Drawing - ','')}</td><td class="r rd">${cost(r.amount)}</td></tr>`).join('')}
       ${officeRows.map(r=>`<tr><td>${r.cat}</td><td class="r rd">${cost(r.amount)}</td></tr>`).join('')}
       <tr><td><strong>Total office expenses</strong></td><td class="r rd">(${pkr(office)})</td></tr>
+      ${loans?`<tr><td>Vehicle installments paid to the bank</td><td class="r rd">${cost(loans)}</td></tr>`:''}
       <tr class="tot" style="background:#0f1c34"><td>COMPANY PROFIT</td><td class="r" style="color:#F59E0B;font-size:15px">${pkr(net)} <span style="font-size:10px;opacity:.8">(${pct(net)} margin)</span></td></tr></tbody></table>
       ${missingPay?`<div style="background:#FEF3C7;border:1px solid #FDE68A;border-radius:6px;padding:7px 12px;margin-top:10px;font-size:10.5px;color:#92400E">${missingPay}</div>`:''}
       ${heldRows.length?`<div class="sec-h">NOT SUBTRACTED YET, WAITING FOR A DECISION</div>
@@ -4047,7 +4048,7 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,assets,staff,expenses,p
           {l:hasFilter?'Revenue':'Total Revenue',v:pkr(totRev),c:'#D97706',ic:'💰',bg:'linear-gradient(135deg,#FFFBEB,#FEF3C7)'},
           {l:'Company Profit'+(!canSeeCosts?' (finance roles only)':narrowed?' (whole company only)':''),v:tripOnly?'—':pkr(coProfit.net),c:'#1D4ED8',ic:'🏦'},
           {l:'Trip Profit',v:pkr(totProf),c:'#166534',ic:'📈',bg:'linear-gradient(135deg,#F0FDF4,#DCFCE7)'},
-          {l:'Salaries and Office'+(!canSeeCosts?' (finance roles only)':narrowed?' (whole company only)':''),v:tripOnly?'—':pkr(coProfit.costs),c:'#C8323C',ic:'👥'},
+          {l:(coProfit.loans?'Salaries, Office, Installments':'Salaries and Office')+(!canSeeCosts?' (finance roles only)':narrowed?' (whole company only)':''),v:tripOnly?'—':pkr(coProfit.costs),c:'#C8323C',ic:'👥'},
           {l:'Expected Profit',v:pkr(expProf),c:'#B45309',ic:'⏱'},
           {l:ended?`Receivable, ${fmtDate(to)}`:'Receivable',v:selVendor?'—':pkr(totRecv),c:'#1B2A4A',ic:'👥',bg:'linear-gradient(135deg,#EFF6FF,#DBEAFE)'},
           {l:ended?`Payable, ${fmtDate(to)}`:'Payable',v:selClient?'—':pkr(totPay),c:'#DC2626',ic:'🏠',bg:'linear-gradient(135deg,#FEF2F2,#FECACA)'},
@@ -4750,7 +4751,8 @@ export default function App() {
             {page==="vendors"&&<VendorsPage vendors={vendors} setVendors={sv} trips={trips} toast={toast} addOnly={isPageAddOnly(user.role,"vendors")} customBanks={customBanks} setCustomBanks={setCustomBanks}/>}
             {page==="expenses"&&<ExpensesPage expenses={expenses} setExpenses={sExp} trips={trips} clients={clients} vendors={vendors} staff={staff} payroll={payroll} toast={toast} addOnly={isAddOnly(user.role)}/>}
             {page==="staff"&&<StaffPage staff={staff} setStaff={ss} payroll={payroll} setPayroll={sPay} expenses={expenses} setExpenses={sExp} trips={trips} toast={toast} addOnly={isAddOnly(user.role)} userRole={user.role}/>}
-            {page==="assets"&&<AssetsPage book={assetBook} setBook={setAssetBook} toast={toast} can={{edit:!isAddOnly(user.role),remove:["Super Admin","Manager Finance"].includes(user.role)}}
+            {page==="assets"&&<AssetsPage book={assetBook} setBook={setAssetBook} toast={toast} can={{edit:!isAddOnly(user.role),remove:["Super Admin","Manager Finance"].includes(user.role),money:["Super Admin","Manager Finance","Accounts Manager"].includes(user.role)}}
+              onCash={({add,drop})=>sExp(p=>[...p.filter(x=>x.id!==drop&&x.id!==add?.id),...(add?[add]:[])])}
               printList={printAssetList} printSlip={printAssetSlip} saveExcel={(list,scope)=>toast("📥 Excel downloaded: "+saveAssetExcel(list,scope))}/>}
             {page==="reports"&&<ReportsPage trips={trips} clients={clients} vendors={vendors} assets={assetBook.data} staff={staff} expenses={expenses} payroll={payroll} toast={toast} userRole={user.role}/>}
             {page==="fbr"&&<FbrDesk toast={toast} section="queue"/>}

@@ -59,7 +59,13 @@ router.post('/expenses', requireRole('Accounts Manager'), async (req, res, next)
 // DELETE /v1/expenses/:id
 router.delete('/expenses/:id', requireRole('Accounts Manager'), async (req, res, next) => {
   try {
-    await prisma.expense.delete({ where: { id: parseInt(req.params.id) } });
+    const id = parseInt(req.params.id) || 0;
+    // A vehicle installment is deleted from its vehicle, so the installment and this entry always go together.
+    const installment = await prisma.assetInstallment.findUnique({ where: { expenseId: id }, select: { assetId: true } });
+    if (installment) {
+      return res.status(409).json({ error: `This is a vehicle installment. Delete it from PGT-${String(installment.assetId).padStart(3, '0')} in Asset Management, so the installment and this entry go together.` });
+    }
+    await prisma.expense.delete({ where: { id } });
     return res.json({ message: 'Expense deleted' });
   } catch (e) { next(e); }
 });

@@ -1,0 +1,113 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { cleanInstallment, cleanLoan, INSTALLMENT_HEAD, installmentDesc, installmentDue, loanProgress, nextMonth } from '../../frontend/src/lib/installments.js';
+import { companyProfit, LOAN_PAYMENTS } from '../../frontend/src/lib/companyProfit.js';
+import { assetNeeds, assetTable } from '../../frontend/src/lib/assets.js';
+import { withDetails } from '../lib/assetRows.js';
+import { TABLES } from '../lib/backup.js';
+
+const today = '2026-12-30';
+const loan = { bank: 'Meezan Bank', monthly: 150000, months: 36, firstMonth: '2026-03', loanAmount: 0, closed: false };
+const pay = (forMonth, amount = 150000, extra = false, paidOn = `${forMonth}-12`) => ({ forMonth, amount, extra, paidOn });
+
+test('loan details need a bank and a monthly amount; the rest is optional', () => {
+  assert.match(cleanLoan({ monthly: 1000 }).error, /bank/);
+  assert.match(cleanLoan({ bank: 'HBL', monthly: '0' }).error, /monthly/);
+  assert.match(cleanLoan({ bank: 'HBL', monthly: 'abc' }).error, /monthly/);
+  assert.match(cleanLoan({ bank: 'HBL', monthly: 1000, months: '2.5' }).error, /whole number/);
+  assert.match(cleanLoan({ bank: 'HBL', monthly: 1000, firstMonth: '2026-13' }).error, /not a real month/);
+  const { data } = cleanLoan({ bank: '  Meezan   Bank ', monthly: '150,000', months: '', loanAmount: '' });
+  assert.deepEqual([data.bank, data.monthly, data.months, data.loanAmount, data.firstMonth, data.closed], ['Meezan Bank', 150000, 0, 0, null, false]);
+});
+
+test('an installment needs its month, a real paid date that is not in the future, and an amount', () => {
+  const ok = { forMonth: '2026-12', paidOn: '2026-12-13', amount: '150,000' };
+  assert.match(cleanInstallment({ ...ok, forMonth: '' }, { today }).error, /month/);
+  assert.match(cleanInstallment({ ...ok, paidOn: '2026-02-30' }, { today }).error, /date it was paid/);
+  assert.match(cleanInstallment({ ...ok, paidOn: '2026-12-31' }, { today }).error, /future/);
+  assert.match(cleanInstallment({ ...ok, amount: '0' }, { today }).error, /amount/);
+  assert.match(cleanInstallment({ ...ok, forMonth: '2027-03' }, { today }).error, /too far ahead/);
+  assert.equal(cleanInstallment({ ...ok, forMonth: '2027-01' }, { today }).data.forMonth, '2027-01'); // next month, paid early
+  const { data } = cleanInstallment({ ...ok, bank: ' ABL  0016 ', extra: 'on' }, { today });
+  assert.deepEqual([data.amount, data.bank, data.extra, data.note], [150000, 'ABL 0016', true, null]);
+});
+
+test('the Cash Flow entry says which vehicle and which month', () => {
+  assert.equal(installmentDesc({ id: 4, name: 'Isuzu 22 W', serial: 'CBN-288' }, { forMonth: '2026-12' }), 'Installment December 2026 · PGT-004 Isuzu 22 W (CBN-288)');
+  assert.equal(installmentDesc({ id: 12, name: 'MG Car' }, { forMonth: '2027-01', extra: true }), 'Extra payment January 2027 · PGT-012 MG Car');
+  assert.equal(nextMonth('2026-12'), '2027-01');
+});
+
+test('company profit takes off the whole installment, on its own line, in the month it was paid', () => {
+  assert.deepEqual(LOAN_PAYMENTS, [INSTALLMENT_HEAD]);
+  const expenses = [
+    { date: '2026-12-13', cat: INSTALLMENT_HEAD, amt: 150000, type: 'out' },
+    { date: '2027-01-02', cat: INSTALLMENT_HEAD, amt: 150000, type: 'out', desc: 'Installment December 2026, paid late' },
+    { date: '2026-12-05', cat: 'Office Rent', amt: 50000, type: 'out' },
+  ];
+  const dec = companyProfit({ tripProfit: 1000000, expenses, inPeriod: d => d.startsWith('2026-12') });
+  assert.equal(dec.loans, 150000);
+  assert.equal(dec.office, 50000); // installments are not office expenses
+  assert.equal(dec.costs, 200000);
+  assert.equal(dec.net, 800000);
+  const jan = companyProfit({ tripProfit: 0, expenses, inPeriod: d => d.startsWith('2027-01') });
+  assert.equal(jan.loans, 150000); // paid in January, so January carries it
+  const none = companyProfit({ tripProfit: 500, expenses: [], inPeriod: () => true });
+  assert.equal(none.loans, 0);
+  assert.equal(none.net, 500);
+});
+
+test('progress counts months written, and what is left when the loan is known', () => {
+  const list = [pay('2026-03'), pay('2026-04'), pay('2026-04', 50000, true)];
+  const p = loanProgress(loan, list);
+  assert.deepEqual([p.count, p.paid, p.planned, p.left, p.monthsLeft, p.next, p.finished], [2, 350000, 5400000, 5050000, 34, '2026-05', false]);
+  assert.equal(loanProgress({ ...loan, loanAmount: 4000000 }, list).left, 3650000);
+  assert.equal(loanProgress({ ...loan, months: 0 }, list).left, null); // nothing known to count down from
+  assert.equal(loanProgress({ ...loan, months: 2 }, list).finished, true);
+  assert.equal(loanProgress(loan, []).next, '2026-03');
+});
+
+test('the reminder starts on the 10th, is late after the 15th, and stops once the month is written', () => {
+  assert.equal(installmentDue(loan, [], '2026-12-09'), null);
+  assert.deepEqual(installmentDue(loan, [], '2026-12-10'), { k: 'due', ym: '2026-12', t: 'December 2026 installment not written yet' });
+  assert.equal(installmentDue(loan, [], '2026-12-15').k, 'due');
+  assert.equal(installmentDue(loan, [], '2026-12-16').k, 'late');
+  assert.equal(installmentDue(loan, [pay('2026-12')], '2026-12-20'), null);
+  assert.equal(installmentDue(loan, [pay('2026-12', 1000, true)], '2026-12-20').k, 'late'); // an extra payment is not the month's installment
+  assert.equal(installmentDue({ ...loan, firstMonth: '2027-02' }, [], '2026-12-20'), null);
+  assert.equal(installmentDue({ ...loan, closed: true }, [], '2026-12-20'), null);
+  assert.equal(installmentDue({ ...loan, months: 1 }, [pay('2026-03')], '2026-12-20'), null);
+  assert.equal(installmentDue(null, [], '2026-12-20'), null);
+});
+
+test('a vehicle whose installment is late needs attention, next to its other reasons', () => {
+  const a = { status: 'In use', loan, installments: [], dueDate: '2027-01-05', dueKind: 'Insurance' };
+  const why = assetNeeds(a, { today: '2026-12-20' });
+  assert.deepEqual(why.map(w => w.k), ['due', 'loan']);
+  assert.equal(why[1].cls, 'late');
+  assert.deepEqual(assetNeeds({ ...a, status: 'Sold', goneDate: '2026-12-01' }, { today: '2026-12-20' }), []);
+});
+
+test('each asset comes with its loan and installments, and the register adds the installments up', async () => {
+  const db = {
+    assetEvent: { findMany: async () => [] },
+    staff: { findMany: async () => [] },
+    vehicleLoan: { findMany: async () => [{ assetId: 2, ...loan }] },
+    assetInstallment: { findMany: async () => [{ id: 1, assetId: 2, ...pay('2026-12') }, { id: 2, assetId: 2, ...pay('2026-11') }] },
+  };
+  const { data } = await withDetails(db, [{ id: 1, name: 'Laptop', qty: 1, status: 'In use', category: 'Computers & printers' }, { id: 2, name: 'Isuzu', qty: 1, status: 'In use', category: '22 W Vehicle' }]);
+  assert.equal(data[0].loan, null);
+  assert.deepEqual(data[0].installments, []);
+  assert.equal(data[1].loan.bank, 'Meezan Bank');
+  assert.equal(data[1].installmentsPaid, 300000);
+  const table = assetTable(data);
+  const col = table.cols.findIndex(([n]) => n === 'Installments');
+  assert.ok(table.rows.every(r => r.length === table.cols.length) && table.total.length === table.cols.length);
+  assert.equal(table.total[col], 300000);
+});
+
+test('loans and installments are in the daily backup, after the assets and Cash Flow they point to', () => {
+  assert.ok(TABLES.indexOf('vehicleLoan') > TABLES.indexOf('asset'));
+  assert.ok(TABLES.indexOf('assetInstallment') > TABLES.indexOf('asset'));
+  assert.ok(TABLES.indexOf('assetInstallment') > TABLES.indexOf('expense'));
+});

@@ -40,7 +40,7 @@ function throwingPrisma() {
 
 function memoryPrisma(tables = {}) {
   const calls = [];
-  const models = ['trip', 'client', 'vendor', 'payment', 'expense', 'fleet', 'staff', 'asset', 'assetEvent', 'payrollRun', 'taxInvoice', 'alertRule', 'agentApiKey', 'ownerBriefing'];
+  const models = ['trip', 'client', 'vendor', 'payment', 'expense', 'fleet', 'staff', 'asset', 'assetEvent', 'vehicleLoan', 'assetInstallment', 'payrollRun', 'taxInvoice', 'alertRule', 'agentApiKey', 'ownerBriefing'];
   const db = {};
   for (const model of models) {
     db[model] = {};

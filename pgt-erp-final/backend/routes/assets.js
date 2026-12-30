@@ -1,5 +1,6 @@
 // routes/assets.js — things PGT itself owns: the register, and the history of each one.
-// Nothing here touches cash flow or profit. A record is never erased: removing hides it, and it can be put back.
+// The register itself does not touch cash flow or profit. A record is never erased: removing hides it, and it can be put back.
+// The one exception is a bank installment: it writes its own Cash Flow entry, which company profit subtracts.
 import { Router } from 'express';
 import { prisma } from '../server.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
@@ -7,7 +8,9 @@ import { writeAudit } from '../lib/audit.js';
 import { withDetails } from '../lib/assetRows.js';
 import { resolveRules } from '../lib/agent/alerts.js';
 import { todayIn } from '../lib/agent/dates.js';
-import { assetChanges, assetNo, cleanAsset, cleanRepair, HERE, serialKey } from '../../frontend/src/lib/assets.js';
+import { assetChanges, assetNo, cleanAsset, cleanRepair, dayText, HERE, rupees, serialKey } from '../../frontend/src/lib/assets.js';
+import { cleanInstallment, cleanLoan, INSTALLMENT_HEAD, installmentDesc } from '../../frontend/src/lib/installments.js';
+import { monthLabel } from '../../frontend/src/lib/payrollMonth.js';
 
 const router = Router();
 router.use(authenticate);
@@ -131,11 +134,133 @@ router.delete('/:id/repairs/:eventId', requireRole('Operations'), async (req, re
   } catch (e) { next(e); }
 });
 
+// ── Bank loan and installments ─────────────────────────────────
+// Money: Accounts Manager and above write, change and delete. Everyone who sees the asset sees them.
+
+const lock = tx => tx.$executeRaw`SELECT pg_advisory_xact_lock(724002)`;
+const TX = { timeout: 30000, maxWait: 10000 };
+const fail = (status, error) => Object.assign(new Error(error), { status, expose: true });
+const sendFail = (res, next) => e => (e.expose ? res.status(e.status).json({ error: e.error || e.message }) : next(e));
+const loanLine = l => `Bank loan: ${l.bank}, ${rupees(l.monthly)} a month${l.months ? ` for ${l.months} months` : ''}${l.closed ? ', finished' : ''}`;
+const payLine = (i, what) => `${i.extra ? 'Extra payment' : 'Installment'} for ${monthLabel(i.forMonth)} ${what}, paid ${dayText(i.paidOn)}${i.bank ? ` from ${i.bank}` : ''}`;
+
+/** The month already has its installment, unless this one is an extra payment. */
+async function twin(tx, assetId, data, exceptId = 0) {
+  if (data.extra) return null;
+  return tx.assetInstallment.findFirst({ where: { assetId, forMonth: data.forMonth, extra: false, id: { not: exceptId } } });
+}
+const twinError = (data, row) => `${monthLabel(data.forMonth)} already has its installment (${rupees(row.amount)}, paid ${dayText(row.paidOn)}). Change that one, or tick “Extra payment” if this is a second payment.`;
+
+/** Writes the Cash Flow entry, the same way payroll writes its own. */
+async function cashEntry(tx, req, asset, data) {
+  const last = await tx.expense.findFirst({ where: { office: 'SWL', date: { lte: data.paidOn } }, orderBy: [{ date: 'desc' }, { id: 'desc' }] });
+  return tx.expense.create({
+    data: {
+      date: data.paidOn, cat: INSTALLMENT_HEAD, desc: installmentDesc(asset, data), amt: data.amount, type: 'out', office: 'SWL',
+      bank: data.bank, balance: (last?.balance || 0) - data.amount, createdById: req.user?.id || null,
+    },
+  });
+}
+
+// PUT /v1/assets/:id/loan — the loan details, new or changed
+router.put('/:id/loan', requireRole('Accounts Manager'), async (req, res, next) => {
+  try {
+    const asset = await find(req);
+    if (!asset) return missing(res);
+    const { data, error } = cleanLoan(req.body || {});
+    if (error) return res.status(400).json({ error });
+    const before = await prisma.vehicleLoan.findUnique({ where: { assetId: asset.id } });
+    await prisma.$transaction(async tx => {
+      const saved = before
+        ? await tx.vehicleLoan.update({ where: { assetId: asset.id }, data })
+        : await tx.vehicleLoan.create({ data: { ...data, assetId: asset.id, createdById: req.user?.id || null } });
+      const line = loanLine(saved);
+      if (!before || loanLine(before) !== line) await tx.assetEvent.create({ data: event(req, asset.id, todayIn(), 'changed', before ? `${line} (before: ${loanLine(before).replace('Bank loan: ', '')})` : line) });
+    });
+    await writeAudit(prisma, { table: 'vehicle_loans', recordId: asset.id, action: before ? 'update' : 'create', oldValues: before, newValues: data, userId: req.user?.id });
+    return res.json({ data: await shapeOne(asset) });
+  } catch (e) { next(e); }
+});
+
+// POST /v1/assets/:id/installments — one installment paid
+router.post('/:id/installments', requireRole('Accounts Manager'), async (req, res, next) => {
+  try {
+    const asset = await find(req);
+    if (!asset) return missing(res);
+    const { data, error } = cleanInstallment(req.body || {}, { today: todayIn() });
+    if (error) return res.status(400).json({ error });
+    const made = await prisma.$transaction(async tx => {
+      await lock(tx);
+      const same = await twin(tx, asset.id, data);
+      if (same) throw fail(409, twinError(data, same));
+      const entry = await cashEntry(tx, req, asset, data);
+      const row = await tx.assetInstallment.create({ data: { ...data, assetId: asset.id, expenseId: entry.id, byName: req.user?.name || null, createdById: req.user?.id || null } });
+      await tx.assetEvent.create({ data: event(req, asset.id, data.paidOn, 'installment', payLine(data, 'written'), data.amount) });
+      return { row, entry };
+    }, TX);
+    await writeAudit(prisma, { table: 'asset_installments', recordId: made.row.id, action: 'create', newValues: made.row, userId: req.user?.id });
+    return res.status(201).json({ data: await shapeOne(asset), installment: made.row, expense: made.entry });
+  } catch (e) { sendFail(res, next)(e); }
+});
+
+// PUT /v1/assets/:id/installments/:iid — a mistake corrected; its Cash Flow entry changes with it
+router.put('/:id/installments/:iid', requireRole('Accounts Manager'), async (req, res, next) => {
+  try {
+    const asset = await find(req);
+    if (!asset) return missing(res);
+    const before = await prisma.assetInstallment.findFirst({ where: { id: parseInt(req.params.iid) || 0, assetId: asset.id } });
+    if (!before) return res.status(404).json({ error: 'This installment was not found. It may have been deleted.' });
+    const { data, error } = cleanInstallment({ ...before, ...(req.body || {}) }, { today: todayIn() });
+    if (error) return res.status(400).json({ error });
+    const made = await prisma.$transaction(async tx => {
+      await lock(tx);
+      const same = await twin(tx, asset.id, data, before.id);
+      if (same) throw fail(409, twinError(data, same));
+      const fields = { date: data.paidOn, desc: installmentDesc(asset, data), amt: data.amount, bank: data.bank };
+      const entry = before.expenseId && await tx.expense.findUnique({ where: { id: before.expenseId } })
+        ? await tx.expense.update({ where: { id: before.expenseId }, data: fields })
+        : await cashEntry(tx, req, asset, data); // its entry was lost: write it again so profit stays right
+      const row = await tx.assetInstallment.update({ where: { id: before.id }, data: { ...data, expenseId: entry.id } });
+      const changed = [
+        before.forMonth !== data.forMonth && `month ${monthLabel(before.forMonth)} → ${monthLabel(data.forMonth)}`,
+        before.amount !== data.amount && `amount ${rupees(before.amount)} → ${rupees(data.amount)}`,
+        before.paidOn !== data.paidOn && `paid ${dayText(before.paidOn)} → ${dayText(data.paidOn)}`,
+        (before.bank || '') !== (data.bank || '') && `from ${before.bank || 'empty'} → ${data.bank || 'empty'}`,
+        before.extra !== data.extra && (data.extra ? 'now an extra payment' : 'now the month’s installment'),
+      ].filter(Boolean);
+      if (changed.length) await tx.assetEvent.create({ data: event(req, asset.id, todayIn(), 'changed', `Installment for ${monthLabel(data.forMonth)} corrected: ${changed.join('; ')}`) });
+      return { row, entry };
+    }, TX);
+    await writeAudit(prisma, { table: 'asset_installments', recordId: before.id, action: 'update', oldValues: before, newValues: made.row, userId: req.user?.id });
+    return res.json({ data: await shapeOne(asset), installment: made.row, expense: made.entry });
+  } catch (e) { sendFail(res, next)(e); }
+});
+
+// DELETE /v1/assets/:id/installments/:iid — written by mistake; its Cash Flow entry goes with it
+router.delete('/:id/installments/:iid', requireRole('Accounts Manager'), async (req, res, next) => {
+  try {
+    const asset = await find(req);
+    if (!asset) return missing(res);
+    const before = await prisma.assetInstallment.findFirst({ where: { id: parseInt(req.params.iid) || 0, assetId: asset.id } });
+    if (!before) return res.status(404).json({ error: 'This installment was already deleted.' });
+    await prisma.$transaction(async tx => {
+      await tx.assetInstallment.delete({ where: { id: before.id } });
+      if (before.expenseId) await tx.expense.deleteMany({ where: { id: before.expenseId } });
+      await tx.assetEvent.create({ data: event(req, asset.id, todayIn(), 'changed', `Deleted: ${payLine(before, `of ${rupees(before.amount)}`)}. Its Cash Flow entry was deleted too.`) });
+    }, TX);
+    await writeAudit(prisma, { table: 'asset_installments', recordId: before.id, action: 'delete', oldValues: before, userId: req.user?.id });
+    return res.json({ data: await shapeOne(asset), expenseId: before.expenseId });
+  } catch (e) { next(e); }
+});
+
 /** Hide a record, or bring it back. */
 const setRemoved = isDeleted => async (req, res, next) => {
   try {
     const before = await find(req, !isDeleted);
     if (!before) return missing(res);
+    if (isDeleted && await prisma.assetInstallment.count({ where: { assetId: before.id } })) {
+      return res.status(400).json({ error: 'This record has bank installments, and they are in Cash Flow and the profit. Delete its installments first, or choose “Sold or lost” if PGT no longer has it.' });
+    }
     if (!isDeleted) {
       const problem = await sameNumber(before.serial, before.id);
       if (problem) return res.status(400).json({ error: problem });

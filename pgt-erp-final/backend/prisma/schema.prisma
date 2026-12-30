@@ -185,6 +185,7 @@ model Expense {
   createdById String?
   createdBy User?    @relation(fields: [createdById], references: [id])
   createdAt DateTime @default(now())
+  installment AssetInstallment? // set when a vehicle installment wrote this entry
 
   @@map("expenses")
 }
@@ -501,6 +502,8 @@ model Asset {
   updatedAt   DateTime @updatedAt
 
   events AssetEvent[]
+  loan         VehicleLoan?
+  installments AssetInstallment[]
 
   @@map("assets")
 }
@@ -534,4 +537,46 @@ model Backup {
   createdAt DateTime @default(now())
 
   @@map("backups")
+}
+
+/// A bank loan or lease on one asset, usually a vehicle. Details only: the money is in AssetInstallment.
+model VehicleLoan {
+  id          Int      @id @default(autoincrement())
+  assetId     Int      @unique
+  asset       Asset    @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  bank        String   // the bank or company the installments go to
+  monthly     Int      @default(0) // the usual installment
+  months      Int      @default(0) // how many installments in all, 0 when not known
+  firstMonth  String?  // YYYY-MM of the first installment
+  loanAmount  Int      @default(0) // what the bank lent, 0 when not known
+  payFrom     String?  // the account it is usually paid from
+  notes       String?
+  closed      Boolean  @default(false) // the loan is finished, so no more reminders
+  createdById String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@map("vehicle_loans")
+}
+
+/// One installment paid to the bank. It writes its own Cash Flow entry, which company profit subtracts.
+model AssetInstallment {
+  id          Int      @id @default(autoincrement())
+  assetId     Int
+  asset       Asset    @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  forMonth    String   // YYYY-MM, the month this installment is for
+  paidOn      String   // YYYY-MM-DD, when the money left; profit counts it in this month
+  amount      Int
+  bank        String?  // account it was paid from
+  extra       Boolean  @default(false) // a payment on top of the month's installment
+  note        String?
+  expenseId   Int?     @unique
+  expense     Expense? @relation(fields: [expenseId], references: [id], onDelete: SetNull)
+  byName      String?
+  createdById String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([assetId])
+  @@map("asset_installments")
 }

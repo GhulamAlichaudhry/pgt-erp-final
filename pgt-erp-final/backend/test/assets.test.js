@@ -86,6 +86,8 @@ test('a thing still with someone who left is marked', async () => {
   const db = {
     assetEvent: { findMany: async () => [{ assetId: 1, amount: 700 }, { assetId: 1, amount: 300 }] },
     staff: { findMany: async () => [{ name: 'Asad', status: 'Inactive' }, { name: 'Waqar', status: 'Active' }, { name: 'Bilal', status: 'Inactive' }, { name: 'Bilal', status: 'Active' }] },
+    vehicleLoan: { findMany: async () => [] },
+    assetInstallment: { findMany: async () => [] },
   };
   const { data, people } = await withDetails(db, [{ id: 1, holder: 'Asad' }, { id: 2, holder: 'Bilal' }, { id: 3, holder: 'Shop boy' }]);
   assert.deepEqual(data.map(a => a.holderLeft), [true, false, false]);

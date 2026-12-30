@@ -221,6 +221,10 @@ export const addAssetRepair     = (id,data)  => request(`/assets/${id}/repairs`,
 export const deleteAssetRepair  = (id,event) => request(`/assets/${id}/repairs/${event}`, { method:'DELETE' });
 export const removeAsset        = (id)       => request(`/assets/${id}`,        { method:'DELETE' });
 export const restoreAsset       = (id)       => request(`/assets/${id}/restore`,{ method:'POST' });
+export const saveAssetLoan      = (id,data)  => request(`/assets/${id}/loan`,   { method:'PUT',    body:JSON.stringify(data) });
+export const addInstallment     = (id,data)  => request(`/assets/${id}/installments`, { method:'POST', body:JSON.stringify(data) });
+export const updateInstallment  = (id,iid,data) => request(`/assets/${id}/installments/${iid}`, { method:'PUT', body:JSON.stringify(data) });
+export const deleteInstallment  = (id,iid)   => request(`/assets/${id}/installments/${iid}`, { method:'DELETE' });
 
 // ── EXPENSES ─────────────────────────────────────────────────────
 export const createExpense = (data)    => request('/expenses',      { method:'POST',   body:JSON.stringify(data) });

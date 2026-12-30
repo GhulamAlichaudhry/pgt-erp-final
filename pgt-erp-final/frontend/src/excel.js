@@ -454,7 +454,7 @@ function sheetPnL(trips,payroll,expenses,{range={},tripOnly=false,due=[]}={}) {
   // Saved profit of each completed trip, the same figure the app shows.
   const gross = trips.reduce((s,t)=>s+n(t.profit),0);
   const adjust = gross - (rev + wsc - vc + mu);
-  const { recorded, dueSalaries, dueMonths, runs: salRuns, directorRows, costs, officeRows, heldRows, net } = companyProfit({ tripProfit: gross, payroll, expenses, due, inPeriod: within(range) });
+  const { recorded, dueSalaries, dueMonths, runs: salRuns, directorRows, costs, officeRows, loans, heldRows, net } = companyProfit({ tripProfit: gross, payroll, expenses, due, inPeriod: within(range) });
 
   r=kpis(ws,r,[{l:'Total Revenue (Rs)',v:rev},{l:'Direct Costs (Rs)',v:vc-mu},{l:'Trip Profit (Rs)',v:gross},tripOnly?{l:'Trip Margin',v:`${rev>0?((gross/rev)*100).toFixed(1):0}%`}:{l:'Company Profit (Rs)',v:net}],NC);
 
@@ -524,6 +524,7 @@ function sheetPnL(trips,payroll,expenses,{range={},tripOnly=false,due=[]}={}) {
   }
   directorRows.forEach(o=>row(`Director salary, ${o.cat.replace('Drawing - ','')}`,o.amount,false,S.mRed(false)));
   officeRows.forEach((o,i)=>row(o.cat,o.amount,i%2===0,S.mRed(i%2===0)));
+  if(loans) row('Vehicle installments paid to the bank',loans,false,S.mRed(false));
   wc(ws,r,0,'TOTAL INDIRECT COSTS',S.totLbl); mg(ws,r,0,r,2); wc(ws,r,3,n(costs),S.totRed); r++;
   for(let c=0;c<NC;c++) wc(ws,r,c,'',S.blank); mg(ws,r,0,r,NC-1); r++;
 

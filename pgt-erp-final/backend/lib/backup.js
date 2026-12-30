@@ -15,7 +15,7 @@ export const BACKUP_FORMAT = 'pgt-erp-backup-1';
 /** Parents before children, so a restore can insert in this order. */
 export const TABLES = [
   'user', 'serviceCode', 'sellerProfile', 'customOption', 'invoiceCounter', 'alertRule',
-  'client', 'vendor', 'fleet', 'staff', 'asset', 'assetEvent', 'trip', 'deletedTrip', 'payment', 'expense', 'ledgerEntry',
+  'client', 'vendor', 'fleet', 'staff', 'asset', 'assetEvent', 'vehicleLoan', 'trip', 'deletedTrip', 'payment', 'expense', 'assetInstallment', 'ledgerEntry',
   'payrollRun', 'payrollLine', 'staffAdvance', 'taxInvoice', 'reminderLog',
   'ownerBriefing', 'auditLog', 'agentQueryLog',
 ];
