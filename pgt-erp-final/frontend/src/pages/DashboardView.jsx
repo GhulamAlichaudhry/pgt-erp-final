@@ -36,7 +36,7 @@ html[data-dash=dark] .dv-hero{box-shadow:inset 0 0 0 1px #243558}
 .dv .dv-clear{height:36px;padding:0 8px;color:#FFC24D;font-size:13px;font-weight:600}
 .dv .dv-mode{width:36px;height:36px;border-radius:10px;border:1px solid #FFFFFF24;display:grid;place-items:center;color:#fff}
 .dv .dv-mode:hover{background:#FFFFFF17}
-.dv-hb{display:grid;grid-template-columns:minmax(270px,34%) minmax(0,1fr);gap:12px 28px;padding:26px 24px 20px;align-items:center}
+.dv-hb{display:grid;grid-template-columns:minmax(320px,38%) minmax(0,1fr);gap:12px 28px;padding:26px 24px 20px;align-items:center}
 .dv-lab{font-size:14px;color:#B6C0D3}
 .dv .dv-big{display:block;font-family:'Sora',sans-serif;line-height:1.08;font-weight:700;letter-spacing:-1.6px;margin:8px 0 14px;white-space:nowrap}
 .dv-chips{display:flex;flex-wrap:wrap;gap:8px}
@@ -132,6 +132,38 @@ html[data-dash=dark] .dv-hero{box-shadow:inset 0 0 0 1px #243558}
   .dv-grid{grid-template-columns:minmax(0,1fr)}
   .dv-cash{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
   .dv .dv-money{padding:14px}.dv-money .v{font-size:16px}
+}
+/* Profit block (Dec 2026): one figure, a bar from trip profit to company profit, then three tiles. Layout only. */
+.dv-sum{min-width:0}
+.dv-lab{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.dv-per{font-size:13px;font-weight:600;color:#FFC24D;background:#FFB0201F;border:1px solid #FFB02040;border-radius:999px;padding:2px 10px}
+.dv .dv-big{margin:6px 0 12px;letter-spacing:-1.8px}
+.dv-chip{display:inline-flex;align-items:center;gap:6px}
+.dv-flow{margin-top:20px;padding:16px 16px 12px;border-radius:18px;background:#FFFFFF0D;border:1px solid #FFFFFF1A;backdrop-filter:blur(4px)}
+.dv-bar{display:flex;height:10px;border-radius:99px;overflow:hidden;background:#FFFFFF14;margin:0 0 14px;gap:2px}
+.dv-bar i{display:block;height:100%;min-width:3px}
+.dv-row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:7px 0;font-size:14px;color:#CBD5E1}
+.dv-row span{display:flex;align-items:center;gap:9px;min-width:0}
+.dv-row i{width:8px;height:8px;border-radius:3px;flex-shrink:0}
+.dv-row b{font-family:'Sora',sans-serif;font-weight:600;color:#fff;white-space:nowrap;font-size:14px}
+.dv-row b.neg{color:#FECACA}
+.dv-row.top b{font-size:15px}
+.dv-row.total{margin-top:4px;padding-top:11px;border-top:1px dashed #FFFFFF2E}
+.dv-row.total span{color:#fff;font-weight:600}
+.dv-row.total b{color:#3DE0AC;font-size:16px}
+.dv-flow .dv-note{display:flex;gap:8px;align-items:flex-start;margin:10px 0 0;padding:9px 11px;border-radius:12px;background:#FFB02014;color:#FDE68A;font-size:13px;line-height:1.45;max-width:none}
+.dv-flow .dv-note svg{flex-shrink:0;margin-top:1px}
+.dv-tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:12px}
+.dv-tiles>div:last-child{grid-column:1 / -1;display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:2px 12px}
+.dv-tiles>div:last-child small{width:100%;order:3}
+.dv-tiles>div{padding:12px 14px;border-radius:16px;background:#FFFFFF0D;border:1px solid #FFFFFF1A;min-width:0}
+.dv-tiles span{display:block;font-size:13px;color:#B6C0D3}
+.dv-tiles b{display:block;margin-top:4px;font-family:'Sora',sans-serif;font-size:16px;font-weight:600;color:#fff;white-space:nowrap}
+.dv-tiles small{display:block;margin-top:2px;font-size:13px;color:#94A3B8}
+@media(max-width:640px){
+  .dv-flow{padding:14px 13px 10px}
+  .dv-tiles b{font-size:15px}
+  .dv-row,.dv-row b{font-size:14px}
 }
 /* Phone (Dec 2026): period filters fold into one button, figures sit two to a row,
    months scroll sideways, and recent trips show as cards. Layout only, no figures change. */
@@ -327,21 +359,43 @@ export default function DashboardView({
           </div>
         </div>
         <div className="dv-hb">
-          <div>
-            <div className="dv-lab">Company profit, {periodLbl === 'All Time' ? 'all time' : periodLbl}</div>
-            <button type="button" className="dv-big" style={{ fontSize: `clamp(26px, ${(45 / Math.max(profit.value.length, 11)).toFixed(2)}vw, 50px)` }} disabled={!open('trips')} onClick={open('trips')}>{profit.value}</button>
+          <div className="dv-sum">
+            <div className="dv-lab"><span>Company profit</span><span className="dv-per">{periodLbl === 'All Time' ? 'All time' : periodLbl}</span></div>
+            <button type="button" className="dv-big" style={{ fontSize: `clamp(30px, ${(45 / Math.max(profit.value.length, 11)).toFixed(2)}vw, 52px)` }} disabled={!open('trips')} onClick={open('trips')}>{profit.value}</button>
             <div className="dv-chips">
-              <span className={`dv-chip ${profit.neg ? 'b' : 'g'}`}>{profit.margin}% trip margin</span>
-              <span className="dv-chip">{billedCount} of {filter.count} trips completed</span>
+              <span className={`dv-chip ${profit.neg ? 'b' : 'g'}`}><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={profit.neg ? 'M3 7l7 7 4-4 7 7M21 11v6h-6' : 'M3 17l7-7 4 4 7-7M21 13V7h-6'} /></svg>{profit.margin}% trip margin</span>
+              <span className="dv-chip">{billedCount.toLocaleString('en-PK')} of {filter.count.toLocaleString('en-PK')} trips completed</span>
             </div>
-            {profit.missing ? <div className="dv-note">{profit.missing}</div>
-              : profit.noPayroll && <div className="dv-note">No payroll recorded in this period, so no salaries are subtracted.</div>}
-            <div className="dv-duo">
+
+            <div className="dv-flow" aria-label="From trip profit to company profit">
+              {(() => {
+                // Only a picture of the figures below; every amount comes from the dashboard as it is.
+                const trip = Number(profit.tripN) || 0, net = Number(profit.net) || 0;
+                const parts = profit.costs.filter(([, v]) => v > 0);
+                const show = trip > 0 && net >= 0 && parts.reduce((s, [, v]) => s + v, 0) + net <= trip * 1.0001;
+                const TONES = ['#F87171', '#FB923C', '#FBBF24', '#C084FC'];
+                return show && (
+                  <div className="dv-bar" role="img" aria-label={`Of ${profit.trip} trip profit, ${parts.map(([l, v]) => `${l} ${pkr(v)}`).join(', ')}, and ${profit.value} stays as company profit`}>
+                    {parts.map(([l, v], i) => <i key={l} style={{ width: `${(v / trip) * 100}%`, background: TONES[i % TONES.length] }} />)}
+                    <i style={{ width: `${(net / trip) * 100}%`, background: '#3DE0AC' }} />
+                  </div>
+                );
+              })()}
+              <div className="dv-row top"><span><i style={{ background: '#fff' }} />Trip profit</span><b>{profit.trip}</b></div>
+              {profit.costs.map(([label, v], i) => (
+                <div className="dv-row" key={label}><span><i style={{ background: ['#F87171', '#FB923C', '#FBBF24', '#C084FC'][i % 4] }} />{label}</span><b className="neg">{v < 0 ? '+' : '−'} {pkr(Math.abs(v))}</b></div>
+              ))}
+              <div className="dv-row total"><span><i style={{ background: '#3DE0AC' }} />Company profit</span><b>{profit.value}</b></div>
+              {(profit.missing || profit.noPayroll) && (
+                <div className="dv-note"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 8h.01M11 12h1v5h1" /></svg>
+                  <span>{profit.missing || 'No payroll recorded in this period, so no salaries are subtracted.'}</span></div>
+              )}
+            </div>
+
+            <div className="dv-tiles">
               <div><span>Revenue</span><b>{pkr(rev)}</b></div>
-              <div><span>Trip profit</span><b>{profit.trip}</b></div>
-              {profit.costs.map(([label, v]) => <div key={label}><span>{label}</span><b>{v < 0 ? '+' : '−'} {pkr(Math.abs(v))}</b></div>)}
               <div><span>Profit per trip</span><b>{avgTrip}</b></div>
-              <div><span>Expected profit</span><b title="From trips that are booked or in transit">{pkr(expected)}</b></div>
+              <div title="From trips that are booked or in transit"><span>Expected profit</span><b>{pkr(expected)}</b><small>Booked and in transit</small></div>
             </div>
           </div>
           <div style={{ minWidth: 0 }}>

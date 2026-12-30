@@ -1577,7 +1577,7 @@ const Dashboard = ({trips: recentTrips,clients,vendors,assetBook,expenses=[],pay
         clear:()=>{setDMo('');setDYr('');setDFrom('');setDTo('');},
       }}
       kpis={{
-        profit:{value:pkr(coProfit.net),neg:coProfit.net<0,trip:pkr(prof),costs:[["Staff salaries",coProfit.salaries],["Directors’ salaries",coProfit.directors],["Office expenses",coProfit.office],...(coProfit.loans?[["Vehicle installments",coProfit.loans]]:[])],noPayroll:!coProfit.salaries,missing:payrollNote(due),margin:rev?((prof/rev)*100).toFixed(1):0},
+        profit:{value:pkr(coProfit.net),net:coProfit.net,tripN:prof,neg:coProfit.net<0,trip:pkr(prof),costs:[["Staff salaries",coProfit.salaries],["Directors’ salaries",coProfit.directors],["Office expenses",coProfit.office],...(coProfit.loans?[["Vehicle installments",coProfit.loans]]:[])],noPayroll:!coProfit.salaries,missing:payrollNote(due),margin:rev?((prof/rev)*100).toFixed(1):0},
         receivable:{label:"Total receivable",value:pkr(recv),sub:clients.filter(c=>c.balance>0).length+" clients outstanding"+(dHasFilter?", as of today":""),pg:"clients"},
         payable:{label:"Total payable",value:pkr(pay),sub:vendors.filter(v=>v.balance>0).length+" vendors pending"+(dHasFilter?", as of today":""),pg:"vendors"},
       }}
