@@ -3,8 +3,8 @@ import * as API from '../api.js';
 import { WHT_RATES, whtRateOn } from '../lib/tax.js';
 import { isLowMarginTrip } from '../lib/insights.js';
 import {
-  addDays, alreadyStored, amountProblem, blankLine, byUse, clientGst, clientJobs, clientsByUse, confirmed, isWritten, jobOfTrip,
-  knownPlates, lastDriver, num, readList, sameWords, shortNames, tidyPlate, usualBoxes, usualSpelling, workOut,
+  addDays, alreadyStored, amountProblem, blankLine, byUse, clientGst, clientJobs, clientsByUse, confirmed, fullFormDetails, isWritten, jobOfTrip,
+  knownPlates, linesLeftBehind, lastDriver, num, readList, sameWords, shortNames, tidyPlate, usualBoxes, usualSpelling, workOut,
 } from '../lib/quickTrip.js';
 import { TRIP_WORDS, dayName, keepTripLang, readTripLang, urduLetters } from '../lib/tripWords.js';
 
@@ -383,10 +383,11 @@ export default function NewTrip({ clients, vendors, vehicles, trips, staff = [],
     if (n) toast(w.keptToast(n));
     onClose();
   };
-  const full = () => onFull(s.job ? {
-    client: s.client, broker: s.job.broker, route: s.job.route, product: s.job.product, vtype: s.job.vtype, province: s.job.province, date: s.date, status: s.status,
-    freightMode: s.uc, cRate: s.uc === 'perTon' ? s.rc : '', vFreightMode: s.uv, vRate: s.uv === 'perTon' ? s.rv : '', isGSTInvoice: s.gst !== '0', gstPct: s.gst !== '0' ? s.gst : '16', gstDeduct20: s.gst !== '0' && s.ded,
-  } : null);
+  const full = () => {
+    const left = linesLeftBehind(s);
+    if (left) toast(w.fullFirst(left));
+    onFull(fullFormDetails(s, known));
+  };
 
   // ── Words for what looks wrong ──────────────────────────
   const say = ({ row, problem: p, trip }) => ({
