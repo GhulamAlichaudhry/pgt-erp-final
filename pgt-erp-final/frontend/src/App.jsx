@@ -892,7 +892,7 @@ const TripModal = ({init,clients,vendors,vehicles,staff=[],trips=[],customVtypes
         </section>
 
         {/* 2. Vehicle */}
-        <section className="tf-sec">
+        <section className="tf-sec veh">
           <h3><span>2</span>Vehicle and papers</h3>
           <div className="tf-grid">
             {box("Vehicle number", <>
@@ -926,7 +926,7 @@ const TripModal = ({init,clients,vendors,vehicles,staff=[],trips=[],customVtypes
         </section>
 
         {/* 3. Money */}
-        <section className="tf-sec">
+        <section className="tf-sec money">
           <h3><span>3</span>Money</h3>
           <div className="tf-money" role="table" aria-label="Client and vendor amounts">
             <div className="tf-mrow head" role="row"><span/><b role="columnheader">Client pays PGT</b><b role="columnheader">PGT pays vendor</b></div>
@@ -1023,6 +1023,27 @@ const TF_CSS = `
 .tf-sum div{display:flex;flex-direction:column}.tf-sum small{font-size:11px;color:var(--mu)}.tf-sum b{font-size:15px;color:var(--nv);font-variant-numeric:tabular-nums}
 .tf-sum .good b{color:#166534}.tf-sum .warn b{color:#B45309}.tf-sum .bad b{color:#DC2626}
 .tf-btns{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+/* App colours: navy for trip, amber for vehicle, blue for the client, orange for the vendor, green for profit */
+.tf .mb{background:var(--bg)}
+.tf-sec{border:0;border-top:4px solid var(--nv);box-shadow:0 1px 2px #0D1A3314}
+.tf-sec.veh{border-top-color:#FFB020}.tf-sec.veh h3 span{background:#FFB020;color:#1B1300}
+.tf-sec.money{border-top-color:var(--gn)}.tf-sec.money h3 span{background:var(--gn)}
+.tf-sec h3 span{background:var(--nv)}
+.tf-plus{background:#FFB020;border-color:#FFB020;color:#1B1300}.tf-plus:hover{background:#FFC24D;border-color:#FFC24D}
+.tf-jobs{background:#FFF7E6;border:1px solid #FDE3A7}
+.tf-jobs button[aria-pressed=true]{border-color:#FFB020;background:#FFF1D6}
+.tf-mrow.head b{padding:6px 10px;border-radius:9px;text-align:center}
+.tf-mrow.head b:nth-child(2){background:#DBEAFE;color:#1D4ED8}.tf-mrow.head b:nth-child(3){background:#FFEDD5;color:#B45309}
+.tf-mrow>:nth-child(2) .fc,.tf-mrow>.fc:nth-child(2){background:#F5F9FF;border-color:#BFDBFE}
+.tf-mrow>:nth-child(3) .fc,.tf-mrow>.fc:nth-child(3){background:#FFFAF3;border-color:#FED7AA}
+.tf-mrow>.tf-mode:nth-child(2) button[aria-pressed=true]{background:#1D4ED8}
+.tf-mrow>.tf-mode:nth-child(3) button[aria-pressed=true]{background:#C2410C}
+.tf-mrow>output:nth-child(2){background:#DBEAFE;color:#1D4ED8}.tf-mrow>output:nth-child(3){background:#FFEDD5;color:#B45309}
+.tf-foot{background:linear-gradient(90deg,#0D1A33,#1B2A4A);border-top:0}
+.tf-sum small{color:#B6C0D3}.tf-sum b{color:#fff}
+.tf-sum .good b{color:#4ADE80}.tf-sum .warn b{color:#FCD34D}.tf-sum .bad b{color:#FCA5A5}
+.tf-foot .b-o{background:transparent;color:#fff;border-color:#ffffff55}.tf-foot .b-o:hover{background:#ffffff1a}
+.tf-foot .b-p{background:#FFB020;color:#1B1300}.tf-foot .b-p:hover{background:#FFC24D}
 @media(max-width:760px){
   .tf-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
   .tf-mrow{grid-template-columns:minmax(84px,.8fr) minmax(0,1fr) minmax(0,1fr);gap:8px}
