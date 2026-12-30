@@ -281,7 +281,7 @@ function Ring({ rows, big, small }) {
 
 export default function DashboardView({
   filter, kpis, chartMonths, monthData, statuses, tripTotal, periodLbl, rev, avgTrip, expected, billedCount,
-  assets, topClients, alerts, quick, recentTrips, StatusBadge, can, go, pkr, fmtAmt, today = [], onJump = () => {},
+  assets, topClients, alerts, quick, recentTrips, StatusBadge, can, go, pkr, fmtAmt,
 }) {
   const [dark, setDark] = useDark();
   const [fltOpen, setFltOpen] = useState(false); // phones keep the period filters folded away
@@ -293,14 +293,6 @@ export default function DashboardView({
   return (
     <div className="dv">
       <style>{DASH_CSS}</style>
-
-      <section className="dv-c today" aria-label="Today">
-        <div className="dv-ch"><h2>{today.length ? `Today, ${today.length} thing${today.length === 1 ? '' : 's'} need${today.length === 1 ? 's' : ''} someone` : 'Today'}</h2></div>
-        {today.length ? <div className="today-l">{today.map(x => (
-          <div key={x.id} className={`today-i ${x.tone}`}><span className="dot" aria-hidden="true" /><div><b>{x.title}</b><small>{x.sub}</small></div>
-            <button type="button" className="go" onClick={() => onJump(x.jump)}>{x.act}</button></div>
-        ))}</div> : <div className="today-ok">Nothing needs anyone right now. Trips, clients and builty numbers are all up to date.</div>}
-      </section>
 
       <section className="dv-hero">
         <div className="dv-top">

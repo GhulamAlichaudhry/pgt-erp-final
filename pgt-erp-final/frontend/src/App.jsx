@@ -30,7 +30,7 @@ import { PROVINCES } from './lib/fbrCatalog.js';
 import { ask, tell, AskHost, ASK_CSS } from './lib/ask.jsx';
 import { RowMenu, useTableHelper } from './lib/RowMenu.jsx';
 import { CommandBar, PageSkeleton, MODERN_CSS, useTheme } from './lib/modern.jsx';
-import { rateHint, todayItems, statusCounts, periodOptions } from './lib/hints.js';
+import { rateHint, statusCounts, periodOptions } from './lib/hints.js';
 import { fbrComplianceHtml } from './lib/fbrPrint.js';
 import {
   MARGIN_WARN_PCT,
@@ -1597,7 +1597,6 @@ const Dashboard = ({trips: recentTrips,clients,vendors,assetBook,expenses=[],pay
       ]}
       quick={[{l:"New trip",pg:"trips"},{l:"Clients",pg:"clients"},{l:"Vendors",pg:"vendors"},{l:"Assets",pg:"assets"},{l:"Reports",pg:"reports"}].filter(q=>canAccess(userRole,q.pg))}
       recentTrips={[...fdTrips].sort((a,b)=>b.id-a.id).slice(0,6)}
-      today={todayItems({clients,trips}).filter(x=>canAccess(userRole,x.page))} onJump={jump}
       StatusBadge={DashStatus}
       can={pg=>canAccess(userRole,pg)} go={go} pkr={pkr} fmtAmt={fmtAmt}
     />
@@ -1613,7 +1612,7 @@ const TripsPage = ({jump,trips,setTrips,clients,setClients,vendors,setVendors,ve
   const [fProv,sFProv]=useState("");
   const [modal,sm]=useState(null); const [edit,se]=useState(null); const [del,sd]=useState(null);
   const [showRange,setShowRange]=useState(false);
-  // Opened from Search everything, the today list or quick add
+  // Opened from Search everything or quick add
   useEffect(()=>{
     if(!jump||jump.page!=="trips") return;
     if(jump.q!==undefined) sq(jump.q);
