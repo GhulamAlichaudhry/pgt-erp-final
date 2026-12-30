@@ -2,6 +2,7 @@
 // App.jsx (Dashboard). Do not add profit, margin or balance formulas here.
 import { useEffect, useId, useRef, useState } from 'react';
 import NavIcon from '../lib/NavIcon.jsx';
+import { useTheme } from '../lib/modern.jsx';
 
 /** The monthly expense figure is what was paid, so it is not the same as the costs taken out of company profit. */
 const EXP_TIP = "Entries in the expense register for this month. Staff salaries show here only after payroll is run, while company profit takes them from the staff list until then.";
@@ -179,15 +180,10 @@ const hue = name => AVATAR[[...name].reduce((s, c) => s + c.charCodeAt(0), 0) % 
 const initials = name => name.split(',')[0].split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join('');
 const Avatar = ({ name }) => <span className="dv-av" style={{ background: hue(name) }} aria-hidden="true">{initials(name)}</span>;
 
+// Light or dark now covers every page, so the dashboard uses the app's own switch.
 function useDark() {
-  const [dark, setDark] = useState(() => { try { return localStorage.getItem('pgt_dash') === 'dark'; } catch { return false; } });
-  useEffect(() => {
-    const el = document.documentElement;
-    if (dark) el.dataset.dash = 'dark'; else delete el.dataset.dash;
-    try { localStorage.setItem('pgt_dash', dark ? 'dark' : 'light'); } catch { /* private mode */ }
-    return () => { delete el.dataset.dash; };
-  }, [dark]);
-  return [dark, setDark];
+  const [, dark, setTheme] = useTheme();
+  return [dark, d => setTheme(d ? 'dark' : 'light')];
 }
 
 function TrendChart({ data, fmt }) {
@@ -285,7 +281,7 @@ function Ring({ rows, big, small }) {
 
 export default function DashboardView({
   filter, kpis, chartMonths, monthData, statuses, tripTotal, periodLbl, rev, avgTrip, expected, billedCount,
-  assets, topClients, alerts, quick, recentTrips, StatusBadge, can, go, pkr, fmtAmt,
+  assets, topClients, alerts, quick, recentTrips, StatusBadge, can, go, pkr, fmtAmt, today = [], onJump = () => {},
 }) {
   const [dark, setDark] = useDark();
   const [fltOpen, setFltOpen] = useState(false); // phones keep the period filters folded away
@@ -297,6 +293,14 @@ export default function DashboardView({
   return (
     <div className="dv">
       <style>{DASH_CSS}</style>
+
+      <section className="dv-c today" aria-label="Today">
+        <div className="dv-ch"><h2>{today.length ? `Today, ${today.length} thing${today.length === 1 ? '' : 's'} need${today.length === 1 ? 's' : ''} someone` : 'Today'}</h2></div>
+        {today.length ? <div className="today-l">{today.map(x => (
+          <div key={x.id} className={`today-i ${x.tone}`}><span className="dot" aria-hidden="true" /><div><b>{x.title}</b><small>{x.sub}</small></div>
+            <button type="button" className="go" onClick={() => onJump(x.jump)}>{x.act}</button></div>
+        ))}</div> : <div className="today-ok">Nothing needs anyone right now. Trips, clients and builty numbers are all up to date.</div>}
+      </section>
 
       <section className="dv-hero">
         <div className="dv-top">

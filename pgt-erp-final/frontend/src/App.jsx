@@ -29,6 +29,8 @@ import { AskPgt, AgentKeysPanel } from './pages/AskPgt.jsx';
 import { PROVINCES } from './lib/fbrCatalog.js';
 import { ask, tell, AskHost, ASK_CSS } from './lib/ask.jsx';
 import { RowMenu, useTableHelper } from './lib/RowMenu.jsx';
+import { CommandBar, PageSkeleton, MODERN_CSS, useTheme } from './lib/modern.jsx';
+import { rateHint, todayItems, statusCounts, periodOptions } from './lib/hints.js';
 import { fbrComplianceHtml } from './lib/fbrPrint.js';
 import {
   MARGIN_WARN_PCT,
@@ -581,7 +583,23 @@ const Bdg = ({s,cfg}) => { const c = cfg?.[s]||{bg:"#F1F5F9",c:"#64748B",d:"#94A
 const MX = ({onClick}) => <button className="mx" onClick={onClick}>✕</button>;
 const Srch = ({v,oc,ph="Search…"}) => <div className="srch"><span>🔍</span><input value={v} onChange={e=>oc(e.target.value)} placeholder={ph}/></div>;
 const Tog = ({on,onClick}) => <button className={`tog ${on?"on":"off"}`} onClick={onClick}/>;
-const Toast = ({msg}) => msg ? <div className="toast">✅ {msg}</div> : null;
+// Errors read red with their reason; good news reads green. A delete can carry an Undo.
+const BAD_NOTE = /^\s*(❌|⚠)|\b(error|failed|not saved|could not|couldn't|cannot|can't|denied|refused|not allowed|try again)\b/i;
+export const noteTone = m => (BAD_NOTE.test(String(m || '')) ? 'bad' : 'ok');
+const tidyNote = m => String(m || '').replace(/^\s*(✅|❌|⚠️?|✓)\s*/u, '');
+const Toast = ({msg,onClose}) => {
+  if (!msg) return null;
+  const text = typeof msg === 'string' ? msg : msg.text;
+  const tone = (typeof msg === 'object' && msg.tone) || noteTone(text);
+  return (
+    <div className={`toast ${tone}`} role={tone === 'bad' ? 'alert' : 'status'}>
+      <span className="t-ic" aria-hidden="true">{tone === 'bad' ? '!' : '✓'}</span>
+      <span>{tidyNote(text)}</span>
+      {msg.undo && <button type="button" className="t-act" onClick={() => { onClose(); msg.undo(); }}>Undo</button>}
+      <button type="button" className="t-x" onClick={onClose} aria-label="Close notice">×</button>
+    </div>
+  );
+};
 const ConfirmDel = ({msg,onYes,onNo}) => (
   <div className="mov"><div className="mod mod-sm">
     <div className="mh"><span className="mt">⚠ Confirm Delete</span><MX onClick={onNo}/></div>
@@ -1020,6 +1038,15 @@ const TripModal = ({init,clients,vendors,vehicles,staff=[],trips=[],customVtypes
             <div className="tf-mrow" role="row"><span className="tf-lab">Weigh station</span>{num("weightStationCharges")}{num("vendorWeightStation")}</div>
             <div className="tf-mrow" role="row"><span className="tf-lab">Halting (waited over 24h)</span>{num("clientHalting")}{num("vendorHalting")}</div>
           </div>
+          {[["c","the client pays",f.freightMode],["v","the vendor gets",f.vFreightMode]].map(([side,who,mode])=>{
+            const h=rateHint(trips,{client:f.client,route:f.route,mode,side,excludeId:init?.id,
+              rate:mode==="perTon"?(side==="c"?f.cRate:f.vRate):(side==="c"?f.cFreight:f.vFreight)});
+            if(!h) return null;
+            const unit=mode==="perTon"?" a ton":"";
+            return <div key={side} className={`tf-smart${side==="v"?" v":""}`} role="note">
+              What {who} is {Math.abs(h.pct)}% {h.pct>0?"above":"below"} this client's last {h.n} trips on this route, which averaged {pkr(h.avg)}{unit}. Check before saving.
+            </div>;
+          })}
           <div className="tf-grid">
             {box("Munshiyana / bank charge", num("munshiyana"), {note:<span className="tf-hint">Taken from the vendor, adds to PGT profit</span>})}
             {box("Local / shift charges", num("localShift"), {note:<span className="tf-hint">Charged to client and paid out, not in profit</span>})}
@@ -1420,7 +1447,7 @@ const Sparkline = ({data, color="#1B2A4A", h=28}) => {
 
 // ─── PAGES ───────────────────────────────────────────────
 const DashStatus = ({s}) => <Bdg s={s} cfg={ST}/>;
-const Dashboard = ({trips: recentTrips,clients,vendors,assetBook,expenses=[],payroll=[],staff=[],go,userRole="Super Admin"}) => {
+const Dashboard = ({trips: recentTrips,clients,vendors,assetBook,expenses=[],payroll=[],staff=[],go,jump=()=>{},userRole="Super Admin"}) => {
   // App state holds only the newest 50 trips; the period filter needs every month.
   const [trips, setDashTrips] = useState(recentTrips);
   useEffect(() => {
@@ -1570,6 +1597,7 @@ const Dashboard = ({trips: recentTrips,clients,vendors,assetBook,expenses=[],pay
       ]}
       quick={[{l:"New trip",pg:"trips"},{l:"Clients",pg:"clients"},{l:"Vendors",pg:"vendors"},{l:"Assets",pg:"assets"},{l:"Reports",pg:"reports"}].filter(q=>canAccess(userRole,q.pg))}
       recentTrips={[...fdTrips].sort((a,b)=>b.id-a.id).slice(0,6)}
+      today={todayItems({clients,trips}).filter(x=>canAccess(userRole,x.page))} onJump={jump}
       StatusBadge={DashStatus}
       can={pg=>canAccess(userRole,pg)} go={go} pkr={pkr} fmtAmt={fmtAmt}
     />
@@ -1577,13 +1605,21 @@ const Dashboard = ({trips: recentTrips,clients,vendors,assetBook,expenses=[],pay
 };
 
 
-const TripsPage = ({trips,setTrips,clients,setClients,vendors,setVendors,vehicles,staff=[],toast,customVtypes,setCVT,customProducts,setCPR,customDests,setCDST,addOnly=false,canRecordPayments=false,customBanks=[],userId}) => {
+const TripsPage = ({jump,trips,setTrips,clients,setClients,vendors,setVendors,vehicles,staff=[],toast,customVtypes,setCVT,customProducts,setCPR,customDests,setCDST,addOnly=false,canRecordPayments=false,customBanks=[],userId}) => {
   const [paying,setPaying]=useState(null);
   const [arriving,setArriving]=useState(null); // the trip that is being marked Delivered
   const [copied,setCopied]=useState(null);
   const [q,sq]=useState(""); const [fCl,sCl]=useState(""); const [fSt,sSt]=useState(""); const [fMo,sFMo]=useState(""); const [fYr,sFYr]=useState(""); const [fFrom,sFFrom]=useState(""); const [fTo,sFTo]=useState("");
   const [fProv,sFProv]=useState("");
   const [modal,sm]=useState(null); const [edit,se]=useState(null); const [del,sd]=useState(null);
+  const [showRange,setShowRange]=useState(false);
+  // Opened from Search everything, the today list or quick add
+  useEffect(()=>{
+    if(!jump||jump.page!=="trips") return;
+    if(jump.q!==undefined) sq(jump.q);
+    if(jump.status!==undefined) sSt(jump.status);
+    if(jump.open==="new"){se(null);setCopied(null);sm("form");}
+  },[jump?.n]);
   const [showBin,setBin]=useState(false); const [binItems,sBin]=useState([]); const [binLoading,sBL]=useState(false);
   const loadBin=async()=>{sBL(true);try{const r=await API.fetchRecycleBin();sBin(r.data||[]);}catch(e){toast("Error: "+e.message);}finally{sBL(false);}};
   const [pageNo, setPageNo] = useState(0);
@@ -1659,36 +1695,59 @@ const TripsPage = ({trips,setTrips,clients,setClients,vendors,setVendors,vehicle
   };
   const billedNote = t => `✅ ${t.vehicle}: Rs ${(t.cFreight||0).toLocaleString()} added to ${t.client.split(',')[0]} receivable · Rs ${(t.vFreight||0).toLocaleString()} added to ${(t.broker||'').split(' ').slice(0,2).join(' ')} payable`;
   // A new client or vendor written in a trip form is added to its list (Operations and above, as on their own pages).
+  // One way to change a trip's status, used by the row's list and its menu. Same rules as before.
+  const changeStatus=async(t,newStatus)=>{
+                      if(newStatus==="Paid"&&canRecordPayments){setPaying(t);return;}
+                      if(newStatus==="Delivered"&&!addOnly&&!BILLED_STATUSES.includes(t.status)){setArriving(t);return;}
+                      const wasActive=BILLED_STATUSES.includes(t.status);
+                      const nowActive=BILLED_STATUSES.includes(newStatus);
+                      try{
+                        await API.updateTripStatus(t.id,newStatus);
+                        setRemoteTrips(prev => prev ? prev.map(x=>x.id===t.id?{...x,status:newStatus}:x) : prev);
+                        setTrips(prev => prev.map(x=>x.id===t.id?{...x,status:newStatus}:x));
+                        await refreshParties();
+                        // Show informative toast
+                        if(newStatus==="Paid"){
+                          toast(`${t.vehicle} marked Paid. Ask Accounts to record the money received.`);
+                        } else if(!wasActive&&nowActive){
+                          toast(billedNote(t));
+                        } else if(wasActive&&!nowActive){
+                          toast(`↩︎ ${t.vehicle}: Status reversed — balances adjusted`);
+                        } else {
+                          toast(`Status: ${t.vehicle} → ${newStatus}`);
+                        }
+                      }catch(err){toast("Error: "+err.message);}
+  };
   const addClient = async name => { const r = await API.createClient({ name }); setClients(p => [...p, r.data]); return r.data; };
   const addVendor = async name => { const r = await API.createVendor({ name }); setVendors(p => [...p, r.data]); return r.data; };
+  // Counts for the status chips follow every other filter, so they add up to what the list shows.
+  const chipBase=trips.filter(t=>{
+    const txt=(t.vehicle+t.client+t.broker+t.product+(t.route||"")+(t.builty||"")).toLowerCase().includes(q.toLowerCase());
+    return txt&&(!fCl||t.client===fCl)&&(!fMo||t.date?.slice(0,7)===fMo)&&(!fYr||t.date?.slice(0,4)===fYr)&&(!fFrom||t.date>=fFrom)&&(!fTo||t.date<=fTo)&&(!fProv||(t.province||'Punjab')===fProv);
+  });
+  const chipN=statusCounts(chipBase,Object.keys(ST));
   return (
     <div>
+      <div className="chips" role="group" aria-label="Trip status">
+        <button type="button" className="chip" aria-pressed={!fSt} onClick={()=>sSt("")}>All<b>{chipBase.length.toLocaleString("en-PK")}</b></button>
+        {Object.keys(ST).map(st=><button key={st} type="button" className="chip" aria-pressed={fSt===st} onClick={()=>sSt(fSt===st?"":st)}>{st}<b>{chipN[st].toLocaleString("en-PK")}</b></button>)}
+      </div>
       <div className="fstrip" style={{flexWrap:"wrap",gap:7}}>
         <Srch v={q} oc={sq} ph="Vehicle, client, product, builty…"/>
         <select className="fsel" value={fCl} onChange={e=>sCl(e.target.value)}>
           <option value="">All Clients</option>{[...new Set(trips.map(t=>t.client))].map(c=><option key={c} value={c}>{c.split(",")[0]}</option>)}
         </select>
-        <select className="fsel" value={fSt} onChange={e=>sSt(e.target.value)}>
-          <option value="">All Status</option>{Object.keys(ST).map(s=><option key={s}>{s}</option>)}
+        <select className="fsel" aria-label="Period" value={fMo?`m:${fMo}`:fYr?`y:${fYr}`:(fFrom||fTo||showRange)?"range":""}
+          onChange={e=>{const v=e.target.value;sFMo("");sFYr("");sFFrom("");sFTo("");setShowRange(v==="range");
+            if(v.startsWith("m:"))sFMo(v.slice(2)); else if(v.startsWith("y:"))sFYr(v.slice(2));}}>
+          {periodOptions(trips).map(o=><option key={o.v} value={o.v}>{o.l}</option>)}
         </select>
-        <select className="fsel" value={fMo} onChange={e=>{sFMo(e.target.value);sFYr("");sFFrom("");sFTo("");}}>
-          <option value="">All Months</option>
-          {[...new Set(trips.map(t=>t.date?.slice(0,7)).filter(Boolean))].sort().reverse().map(m=>{
-            const [yr,mo]=m.split("-");
-            const mn=["","Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][parseInt(mo)];
-            return <option key={m} value={m}>{mn} {yr}</option>;
-          })}
-        </select>
-        <select className="fsel" value={fYr} onChange={e=>{sFYr(e.target.value);sFMo("");sFFrom("");sFTo("");}}>
-          <option value="">All Years</option>
-          {[...new Set(trips.map(t=>t.date?.slice(0,4)).filter(Boolean))].sort().reverse().map(y=><option key={y} value={y}>{y}</option>)}
-        </select>
-        <input type="date" value={fFrom} onChange={e=>{sFFrom(e.target.value);sFMo("");sFYr("");}}
-          style={{padding:"5px 9px",borderRadius:7,border:"1.5px solid var(--bd)",fontSize:13,background:"var(--bg)",color:"var(--tx)",cursor:"pointer",fontFamily:"inherit"}}/>
-        <span style={{fontSize:13,color:"var(--mu)"}}>—</span>
-        <input type="date" value={fTo} onChange={e=>{sFTo(e.target.value);sFMo("");sFYr("");}}
-          style={{padding:"5px 9px",borderRadius:7,border:"1.5px solid var(--bd)",fontSize:13,background:"var(--bg)",color:"var(--tx)",cursor:"pointer",fontFamily:"inherit"}}/>
-        {(fCl||fSt||fMo||fYr||fFrom||fTo||fProv)&&<button className="btn b-o" style={{fontSize:13,padding:"4px 10px"}} onClick={()=>{sCl("");sSt("");sFMo("");sFYr("");sFFrom("");sFTo("");sFProv("");}}>✕ Clear</button>}
+        {(showRange||fFrom||fTo)&&<>
+          <input type="date" className="fsel" aria-label="From date" value={fFrom} onChange={e=>{sFFrom(e.target.value);sFMo("");sFYr("");}}/>
+          <span style={{fontSize:13,color:"var(--mu)"}}>to</span>
+          <input type="date" className="fsel" aria-label="To date" value={fTo} onChange={e=>{sFTo(e.target.value);sFMo("");sFYr("");}}/>
+        </>}
+        {(fCl||fSt||fMo||fYr||fFrom||fTo||fProv)&&<button className="btn b-o" style={{fontSize:13,padding:"4px 10px"}} onClick={()=>{sCl("");sSt("");sFMo("");sFYr("");sFFrom("");sFTo("");sFProv("");setShowRange(false);}}>✕ Clear</button>}
         <select value={fProv} onChange={e=>sFProv(e.target.value)}
           style={{padding:"5px 10px",borderRadius:7,border:"1.5px solid var(--bd)",fontSize:13,background:"var(--bg)",color:"var(--tx)",cursor:"pointer"}}>
           <option value="">All Provinces</option>
@@ -1752,34 +1811,14 @@ const TripsPage = ({trips,setTrips,clients,setClients,vendors,setVendors,vehicle
                     )}
                   </td>
                   <td>
-                    <select value={t.status} onChange={async e=>{
-                      const newStatus=e.target.value;
-                      if(newStatus==="Paid"&&canRecordPayments){setPaying(t);return;}
-                      if(newStatus==="Delivered"&&!addOnly&&!BILLED_STATUSES.includes(t.status)){setArriving(t);return;}
-                      const wasActive=BILLED_STATUSES.includes(t.status);
-                      const nowActive=BILLED_STATUSES.includes(newStatus);
-                      try{
-                        await API.updateTripStatus(t.id,newStatus);
-                        setRemoteTrips(prev => prev ? prev.map(x=>x.id===t.id?{...x,status:newStatus}:x) : prev);
-                        setTrips(prev => prev.map(x=>x.id===t.id?{...x,status:newStatus}:x));
-                        await refreshParties();
-                        // Show informative toast
-                        if(newStatus==="Paid"){
-                          toast(`${t.vehicle} marked Paid. Ask Accounts to record the money received.`);
-                        } else if(!wasActive&&nowActive){
-                          toast(billedNote(t));
-                        } else if(wasActive&&!nowActive){
-                          toast(`↩︎ ${t.vehicle}: Status reversed — balances adjusted`);
-                        } else {
-                          toast(`Status: ${t.vehicle} → ${newStatus}`);
-                        }
-                      }catch(err){toast("Error: "+err.message);}
-                    }}
+                    <select value={t.status} onChange={e=>changeStatus(t,e.target.value)}
                       style={{border:"1px solid var(--bd)",borderRadius:7,padding:"3px 7px",fontSize:13,cursor:"pointer",background:"#fff",fontFamily:"inherit"}}>
                       {Object.keys(ST).map(s=><option key={s}>{s}</option>)}
                     </select>
                   </td>
+
                   <td className="rm-cell"><RowMenu label={`Actions for ${t.vehicle||"this trip"}`}>
+                    {(()=>{const order=Object.keys(ST),nx=order[order.indexOf(t.status)+1];return nx&&<button className="btn b-o b-xs" role="menuitem" onClick={()=>changeStatus(t,nx)}>→ Mark as {nx}</button>;})()}
                     {!addOnly&&<button className="btn b-o b-xs" role="menuitem" onClick={()=>{se(t);sm("form");}}>✏ Edit trip</button>}
                     <button className="btn b-o b-xs" role="menuitem" onClick={()=>{se(null);setCopied(copyOfTrip(t));sm("form");}}>📋 Copy as a new trip</button>
                     {!addOnly&&<button className="btn b-r b-xs" role="menuitem" onClick={()=>sd(t.id)}>🗑 Delete</button>}
@@ -1848,7 +1887,11 @@ const TripsPage = ({trips,setTrips,clients,setClients,vendors,setVendors,vehicle
         await refreshParties();
         toast(amount?`✅ ${pkr(amount)} received from ${paying.client}. ${paying.vehicle} is marked Paid.`:`${paying.vehicle} marked Paid`);
       }}/>}
-      {del&&<ConfirmDel msg="Move this trip to Recycle Bin? You can restore it later." onYes={async()=>{try{await API.deleteTrip(del);setTrips(p=>p.filter(x=>x.id!==del));setRemoteTrips(p=>p?p.filter(x=>x.id!==del):p);setReloadKey(k=>k+1);await refreshParties();sd(null);toast("Trip moved to Recycle Bin ♻");sBin(prev=>[...prev,{id:Date.now()}]);loadBin();}catch(e){toast("Error: "+e.message);}}} onNo={()=>sd(null)}/>}
+      {del&&<ConfirmDel msg="Move this trip to Recycle Bin? You can restore it later." onYes={async()=>{try{await API.deleteTrip(del);setTrips(p=>p.filter(x=>x.id!==del));setRemoteTrips(p=>p?p.filter(x=>x.id!==del):p);setReloadKey(k=>k+1);await refreshParties();const gone=del;sd(null);sBin(prev=>[...prev,{id:Date.now()}]);loadBin();
+        toast("Trip moved to the recycle bin",canRecordPayments?{undo:async()=>{
+          try{const r=await API.fetchRecycleBin();const it=(r.data||[]).find(b=>b.tripId===gone);if(!it)throw new Error("it is no longer in the recycle bin");
+            await API.restoreTrip(it.id);const t=await API.fetchTrips({all:"1"});setTrips(t.data||[]);setReloadKey(k=>k+1);await refreshParties();loadBin();toast("Trip brought back");}
+          catch(e){toast("Could not bring the trip back: "+e.message);}}}:undefined);}catch(e){toast("Error: "+e.message);}}} onNo={()=>sd(null)}/>}
       {showBin&&(
         <div className="mov"><div className="mod mod-lg">
           <div className="mh" style={{background:HERO}}>
@@ -1906,7 +1949,7 @@ const TripsPage = ({trips,setTrips,clients,setClients,vendors,setVendors,vehicle
   );
 };
 
-const ClientsPage = ({clients,setClients,trips,toast,addOnly=false,customBanks=[],setCustomBanks=()=>{}}) => {
+const ClientsPage = ({jump,clients,setClients,trips,toast,addOnly=false,customBanks=[],setCustomBanks=()=>{}}) => {
   const [q,sq]=useState(""); const [ledger,sL]=useState(null); const [payP,sP]=useState(null); const [editPay,sEP]=useState(null);
   const [editC,sEC]=useState(null); const [showForm,sf]=useState(false); const [del,sd]=useState(null);
   const [view,setView]=useState("list"); // list | heat
@@ -1928,6 +1971,13 @@ const ClientsPage = ({clients,setClients,trips,toast,addOnly=false,customBanks=[
       setStatement(buildClientLedger(party, trips, party._payments || []));
     }
   };
+  useEffect(()=>{
+    if(!jump||jump.page!=="clients") return;
+    if(jump.q!==undefined) sq(jump.q);
+    const c=jump.ledgerId&&clients.find(x=>x.id===jump.ledgerId);
+    if(c) openLedger(c);
+    if(jump.hint==="pay") toast("Press ⋯ on the client's row, then Record payment");
+  },[jump?.n]);
   const list=clients.filter(c=>c.name.toLowerCase().includes(q.toLowerCase()));
   const total=list.reduce((s,c)=>s+(Number(c.balance)||0),0);
   const heatRows=buildClientCreditHeat(clients, heatTrips || trips).filter(r=>!q||r.name.toLowerCase().includes(q.toLowerCase()));
@@ -2219,10 +2269,16 @@ const ClientsPage = ({clients,setClients,trips,toast,addOnly=false,customBanks=[
   );
 };
 
-const VendorsPage = ({vendors,setVendors,trips,toast,addOnly=false,customBanks=[],setCustomBanks=()=>{}}) => {
+const VendorsPage = ({jump,vendors,setVendors,trips,toast,addOnly=false,customBanks=[],setCustomBanks=()=>{}}) => {
   const [q,sq]=useState(""); const [fTy,sTy]=useState(""); const [ledger,sL]=useState(null);
   const [payP,sP]=useState(null); const [editPay,sEP]=useState(null); const [editV,sEV]=useState(null); const [showForm,sf]=useState(false); const [del,sd]=useState(null);
   const [statement, setStatement] = useState(null);
+  useEffect(()=>{
+    if(!jump||jump.page!=="vendors") return;
+    if(jump.q!==undefined) sq(jump.q);
+    const v=jump.ledgerId&&vendors.find(x=>x.id===jump.ledgerId);
+    if(v) openLedger(v);
+  },[jump?.n]);
   const list=vendors.filter(v=>(v.name+(v.type||"")).toLowerCase().includes(q.toLowerCase())&&(!fTy||v.type===fTy));
   const getBalance=(v)=>Number(v.balance)||0;
   const total=list.reduce((s,v)=>s+getBalance(v),0);
@@ -2361,7 +2417,7 @@ const VendorsPage = ({vendors,setVendors,trips,toast,addOnly=false,customBanks=[
 // One tap used to delete a cash entry with no question, and a deleted entry cannot be brought back.
 const okToDelete = e => ask(`Delete this entry?\n\n${fmtDate(e.date)}, ${e.cat}\n${pkr(e.amt)}${e.desc?`\n${e.desc}`:''}\n\nIt cannot be brought back.`,{yes:'Delete',danger:true});
 
-const ExpensesPage = ({expenses,setExpenses,trips=[],clients=[],vendors=[],staff=[],payroll=[],toast,addOnly=false}) => {
+const ExpensesPage = ({jump,expenses,setExpenses,trips=[],clients=[],vendors=[],staff=[],payroll=[],toast,addOnly=false}) => {
   const [tab,setTab]=useState("cashflow");
   const [dirModal,setDirModal]=useState(null); // which head is open for new entry
   const [dirForm,setDirForm]=useState({date:today(),amount:"",desc:"",method:"Cash",bank:""});
@@ -2382,6 +2438,7 @@ const ExpensesPage = ({expenses,setExpenses,trips=[],clients=[],vendors=[],staff
     dir_medical: "Mehar Yasin Medical Camp",
   };
   const [modal,sm]=useState(false);
+  useEffect(()=>{ if(jump?.page==='expenses'&&jump.open==='new'&&!addOnly){ setTab('cashflow'); sm(true); } },[jump?.n]);
   const [fMo,sFMo]=useState(today().slice(0,7));
   const [fYr,sFYr]=useState(today().slice(0,4));
   const [fFrom,sFFrom]=useState("");
@@ -4507,6 +4564,12 @@ function pageLine(page,{user,live,clients,vendors}) {
 }
 // The pages used most, in thumb reach at the bottom of a phone.
 const PHONE_BAR=[["dashboard","Home"],["trips","Trips"],["clients","Clients"],["vendors","Vendors"],["expenses","Cash"]];
+// What Search everything and the quick add button offer, by role.
+const ACTIONS=[
+  {id:"a-trip",label:"New trip",words:"add trip booking",page:"trips",glyph:"+",jump:{page:"trips",open:"new"},can:()=>true},
+  {id:"a-pay",label:"Record a payment",words:"receive money client pay",page:"clients",glyph:"Rs",jump:{page:"clients",hint:"pay"},can:r=>!isPageAddOnly(r,"clients")},
+  {id:"a-exp",label:"Add a cash flow entry",words:"expense spend cash",page:"expenses",glyph:"−",jump:{page:"expenses",open:"new"},can:r=>!isAddOnly(r)},
+];
 const NAV_GROUP={MAIN:"Overview",OPERATIONS:"Operations",ACCOUNTS:"Accounts","HR & ADMIN":"HR and admin",MANAGEMENT:"Management",SYSTEM:"System"};
 const PT={dashboard:"Dashboard",trips:"Trips",field:"Field desk",assets:"Assets",clients:"Clients",vendors:"Vendors",expenses:"Cash Flow",staff:"Staff & Payroll",reports:"Reports",fbr:"FBR invoices",settings:"Settings"};
 
@@ -4552,7 +4615,22 @@ export default function App() {
   const [customDests,sCDST]=useState([]);       // user-defined destinations/routes
   _setPrintDoc = setPrintDoc;
   const toastTimer=useRef(null); // a new message must not be wiped by the timer of the one before it
-  const toast=m=>{setToast(m);clearTimeout(toastTimer.current);toastTimer.current=setTimeout(()=>setToast(""),3000)};
+  const toast=(m,opts)=>{const msg=opts?{text:m,...opts}:m;setToast(msg);clearTimeout(toastTimer.current);
+    toastTimer.current=setTimeout(()=>setToast(""),opts?.undo?7000:noteTone(m)==='bad'?6000:3000)};
+  const [cmdOpen,setCmdOpen]=useState(false);
+  const [quickOpen,setQuickOpen]=useState(false);
+  const [jump,setJump]=useState(null); // a page to open with a search, a filter or a form ready
+  const goJump=j=>{setJump({...j,n:Date.now()});sp(j.page);setQuickOpen(false);window.scrollTo(0,0);};
+  const [themeMode,,setThemeMode]=useTheme();
+  useEffect(()=>{
+    const key=e=>{
+      const typing=/^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName)||e.target?.isContentEditable;
+      if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="k"){e.preventDefault();setCmdOpen(o=>!o);}
+      else if(e.key==="/"&&!typing&&!document.querySelector(".mov,.ask-ov")){e.preventDefault();setCmdOpen(true);}
+    };
+    window.addEventListener("keydown",key);
+    return ()=>window.removeEventListener("keydown",key);
+  },[]);
   const closeSb=()=>setSbOpen(false);
 
   // Load all data from API after login
@@ -4630,26 +4708,26 @@ export default function App() {
 
   if(!user) return <><style>{CSS}</style><LoginPage onLogin={handleLogin}/></>;
 
-  if(dataLoading) return (
-    <><style>{CSS}</style>
-    <div style={{minHeight:"100vh",display:"flex",alignItems:"center",justifyContent:"center",background:"var(--bg)"}}>
-      <div style={{textAlign:"center"}}>
-        <div style={{fontSize:48,marginBottom:16}}>🚛</div>
-        <div className="sf" style={{fontSize:20,fontWeight:700,color:"var(--nv)",marginBottom:8}}>PGT International ERP</div>
-        <div style={{color:"var(--mu)",fontSize:13}}>Loading your data…</div>
-      </div>
-    </div></>
-  );
-
   const live=trips.filter(t=>t.status==="In Transit").length;
+  const myActions=ACTIONS.filter(a=>canAccess(user.role,a.page)&&a.can(user.role)).map(a=>({...a,kind:"action"}));
+  const quickAdd=myActions.map(a=>({...a,run:()=>goJump(a.jump)}));
+  const searchData={trips,clients:canAccess(user.role,"clients")?clients:[],vendors:canAccess(user.role,"vendors")?vendors:[],
+    actions:myActions,pages:NAV.filter(n=>canAccess(user.role,n.id)).map(n=>({id:"p"+n.id,kind:"page",page:n.id,label:PT[n.id],words:n.l,icon:n.id}))};
+  const pickSearch=it=>{
+    if(it.kind==="trip") goJump({page:"trips",q:it.trip.vehicle||it.trip.builty||""});
+    else if(it.kind==="client") goJump({page:"clients",q:it.party.name,ledgerId:it.party.id});
+    else if(it.kind==="vendor") goJump({page:"vendors",q:it.party.name,ledgerId:it.party.id});
+    else if(it.kind==="action") goJump(it.jump);
+    else if(it.kind==="page") {sp(it.page);window.scrollTo(0,0);}
+  };
   // Filter nav items to only what this role can access
   const visibleNav = NAV.filter(n=>canAccess(user.role, n.id));
   const groups=[...new Set(visibleNav.map(n=>n.g))];
 
   return (
     <>
-      <style>{CSS+ASK_CSS}</style>
-      <Toast msg={toastMsg}/>
+      <style>{CSS+ASK_CSS+MODERN_CSS}</style>
+      <Toast msg={toastMsg} onClose={()=>setToast("")}/>
       <AskHost/>
       <PrintModal doc={printDoc} onClose={()=>setPrintDoc(null)}/>
       <div className="app">
@@ -4697,6 +4775,16 @@ export default function App() {
               </div>
             </div>
             <div style={{display:"flex",alignItems:"center",gap:9}}>
+              <button type="button" className="tb-search" onClick={()=>setCmdOpen(true)} aria-label="Search everything">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+                <span>Search everything</span><kbd>Ctrl K</kbd>
+              </button>
+              <button type="button" className="tb-icon" onClick={()=>setThemeMode(themeMode==="auto"?"dark":themeMode==="dark"?"light":"auto")}
+                aria-label={`Colours: ${themeMode==="auto"?"follow this device":themeMode}. Press to change.`} title={themeMode==="auto"?"Colours follow this device":themeMode==="dark"?"Dark":"Light"}>
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d={themeMode==="dark"?"M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5z":themeMode==="light"?"M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.4 1.4M17.6 17.6 19 19M19 5l-1.4 1.4M6.4 17.6 5 19":"M12 3a9 9 0 1 0 0 18zM12 3a9 9 0 0 1 0 18"}/>
+                </svg>
+              </button>
               <div className="tb-date">
                 {new Date().toLocaleDateString("en-PK",{day:"2-digit",month:"short",year:"numeric"})}
               </div>
@@ -4715,13 +4803,13 @@ export default function App() {
                   ← Go to My Dashboard
                 </button>
               </div>
-            ) : (<>
-            {page==="dashboard"&&<Dashboard trips={trips} clients={clients} vendors={vendors} assetBook={assetBook} expenses={expenses} payroll={payroll} staff={staff} go={sp} userRole={user.role}/>}
-            {page==="trips"&&<TripsPage userId={user.id} canRecordPayments={["Super Admin","Manager Finance","Accounts Manager"].includes(user.role)} customBanks={customBanks} trips={trips} setTrips={st} clients={clients} setClients={sc} vendors={vendors} setVendors={sv} vehicles={vehicles} staff={staff} toast={toast} customVtypes={customVtypes} setCVT={sCVT} customProducts={customProducts} setCPR={sCPR} customDests={customDests} setCDST={sCDST} addOnly={isAddOnly(user.role)}/>}
+            ) : dataLoading ? <PageSkeleton/> : (<div key={page} className="page-in">
+            {page==="dashboard"&&<Dashboard jump={goJump} trips={trips} clients={clients} vendors={vendors} assetBook={assetBook} expenses={expenses} payroll={payroll} staff={staff} go={sp} userRole={user.role}/>}
+            {page==="trips"&&<TripsPage jump={jump} userId={user.id} canRecordPayments={["Super Admin","Manager Finance","Accounts Manager"].includes(user.role)} customBanks={customBanks} trips={trips} setTrips={st} clients={clients} setClients={sc} vendors={vendors} setVendors={sv} vehicles={vehicles} staff={staff} toast={toast} customVtypes={customVtypes} setCVT={sCVT} customProducts={customProducts} setCPR={sCPR} customDests={customDests} setCDST={sCDST} addOnly={isAddOnly(user.role)}/>}
             {page==="field"&&<FieldPage toast={toast} canChange={!isAddOnly(user.role)}/>}
-            {page==="clients"&&<ClientsPage clients={clients} setClients={sc} trips={trips} toast={toast} addOnly={isPageAddOnly(user.role,"clients")} customBanks={customBanks} setCustomBanks={setCustomBanks}/>}
-            {page==="vendors"&&<VendorsPage vendors={vendors} setVendors={sv} trips={trips} toast={toast} addOnly={isPageAddOnly(user.role,"vendors")} customBanks={customBanks} setCustomBanks={setCustomBanks}/>}
-            {page==="expenses"&&<ExpensesPage expenses={expenses} setExpenses={sExp} trips={trips} clients={clients} vendors={vendors} staff={staff} payroll={payroll} toast={toast} addOnly={isAddOnly(user.role)}/>}
+            {page==="clients"&&<ClientsPage jump={jump} clients={clients} setClients={sc} trips={trips} toast={toast} addOnly={isPageAddOnly(user.role,"clients")} customBanks={customBanks} setCustomBanks={setCustomBanks}/>}
+            {page==="vendors"&&<VendorsPage jump={jump} vendors={vendors} setVendors={sv} trips={trips} toast={toast} addOnly={isPageAddOnly(user.role,"vendors")} customBanks={customBanks} setCustomBanks={setCustomBanks}/>}
+            {page==="expenses"&&<ExpensesPage jump={jump} expenses={expenses} setExpenses={sExp} trips={trips} clients={clients} vendors={vendors} staff={staff} payroll={payroll} toast={toast} addOnly={isAddOnly(user.role)}/>}
             {page==="staff"&&<StaffPage staff={staff} setStaff={ss} payroll={payroll} setPayroll={sPay} expenses={expenses} setExpenses={sExp} trips={trips} toast={toast} addOnly={isAddOnly(user.role)} userRole={user.role}/>}
             {page==="assets"&&<AssetsPage book={assetBook} setBook={setAssetBook} toast={toast} can={{edit:!isAddOnly(user.role),remove:["Super Admin","Manager Finance"].includes(user.role),money:["Super Admin","Manager Finance","Accounts Manager"].includes(user.role)}}
               onCash={({add,drop})=>sExp(p=>[...p.filter(x=>x.id!==drop&&x.id!==add?.id),...(add?[add]:[])])}
@@ -4729,16 +4817,22 @@ export default function App() {
             {page==="reports"&&<ReportsPage trips={trips} clients={clients} vendors={vendors} assets={assetBook.data} staff={staff} expenses={expenses} payroll={payroll} toast={toast} userRole={user.role}/>}
             {page==="fbr"&&<FbrDesk toast={toast} section="queue"/>}
             {page==="settings"&&<SettingsPage company={company} setCompany={sco} users={sysUsers} setUsers={setSysUsers} currentUser={user} toast={toast} trips={trips} clients={clients} vendors={vendors} assets={assetBook.data} staff={staff} expenses={expenses} payroll={payroll}/>}
-            </>)}
+            </div>)}
           </div>
         </div>
       </div>
+      <CommandBar open={cmdOpen} onClose={()=>setCmdOpen(false)} onPick={pickSearch} data={searchData}/>
+      {quickOpen&&<><div className="qa-ov" onClick={()=>setQuickOpen(false)}/>
+        <div className="qa" role="menu" aria-label="Quick add">
+          {quickAdd.map(a=><button key={a.id} type="button" role="menuitem" onClick={a.run}><i aria-hidden="true">{a.glyph}</i>{a.label}</button>)}
+        </div></>}
       <nav className="pbar" aria-label="Main pages">
-        {PHONE_BAR.filter(([id])=>canAccess(user.role,id)).slice(0,4).map(([id,l])=>(
-          <button key={id} type="button" className={page===id?"on":""} aria-current={page===id?"page":undefined} onClick={()=>{sp(id);closeSb();window.scrollTo(0,0);}}>
+        {PHONE_BAR.filter(([id])=>canAccess(user.role,id)).slice(0,3).flatMap(([id,l],i)=>[
+          ...(i===2&&quickAdd.length?[<button key="plus" type="button" className="p-plus" aria-expanded={quickOpen} aria-label="Quick add" onClick={()=>setQuickOpen(o=>!o)}><span className="pl"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span></button>]:[]),
+          <button key={id} type="button" className={page===id?"on":""} aria-current={page===id?"page":undefined} onClick={()=>{sp(id);closeSb();setQuickOpen(false);window.scrollTo(0,0);}}>
             <NavIcon id={id}/><span>{l}</span>
           </button>
-        ))}
+        ]).slice(0,5)}
         <button type="button" className={sbOpen?"on":""} onClick={()=>setSbOpen(o=>!o)} aria-label="All pages">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg><span>More</span>
         </button>
@@ -4756,4 +4850,4 @@ export default function App() {
 // This ensures UI is always in sync with the database
 
 // For checks of the trip form outside the app.
-export { TripModal, copyOfTrip, ClientsPage, VendorsPage, Dashboard, pageLine, CSS, NAV, NAV_GROUP, PT, PHONE_BAR };
+export { TripModal, copyOfTrip, ClientsPage, VendorsPage, Dashboard, TripsPage, Toast, pageLine, CSS, NAV, NAV_GROUP, PT, PHONE_BAR };
