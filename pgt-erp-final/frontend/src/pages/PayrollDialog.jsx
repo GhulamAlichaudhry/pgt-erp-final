@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import * as API from '../api.js';
+import { ask } from '../lib/ask.jsx';
 import { advanceFor, likelyEarlier, monthDays, monthKey, monthLabel, monthsText, shiftMonth } from '../lib/payrollMonth.js';
 
 const pkr = n => `Rs ${Math.round(Number(n) || 0).toLocaleString('en-PK')}`;
@@ -109,7 +110,7 @@ export default function PayrollDialog({ payroll, startMonth, missing = [], canRu
     if (busy || done || blocked || !paid.length) return;
     const typed = plan.maybe ? `\n\nCheck first: this salary may already be saved as ${plan.maybe.month}.`
       : plan.typed.length ? `\n\nCheck first: Cash Flow already has ${pkr(typedSum(plan.typed))} under Salaries for this month.` : '';
-    if (!window.confirm(`Save payroll for ${label}?\n\n${paid.length} staff\nSalaries ${pkr(total.gross)}, taken off the profit of ${label}\nPaid out ${pkr(total.net)}, taken off cash on ${day(date)}${typed}`)) return;
+    if (!(await ask(`Save payroll for ${label}?\n\n${paid.length} staff\nSalaries ${pkr(total.gross)}, taken off the profit of ${label}\nPaid out ${pkr(total.net)}, taken off cash on ${day(date)}${typed}`,{yes:'Save payroll'}))) return;
     setBusy(true); setError('');
     try {
       const lines = paid.map(({ staffId, gross, otherDeduction, advanceDeducted }) => ({ staffId, gross, otherDeduction, advanceDeducted }));
@@ -232,7 +233,7 @@ export function PayrollRecord({ run, payroll, canUndo, onClose, onMoved, onUndon
   const months = [...new Set([own, ...[0, -1, -2, -3].map(n => shiftMonth(paidMonth, n)).filter(m => !taken.has(m))])].filter(Boolean).sort().reverse();
   const looksEarlier = likelyEarlier(payroll.filter(r => monthKey(r.month) === own))?.id === run.id && !taken.has(shiftMonth(own, -1));
   const move = async () => {
-    if (busy || ym === own || !window.confirm(`Change this payroll from ${run.month} to ${monthLabel(ym)}?\n\nIts salaries of ${pkr(run.gross)} will count in the profit of ${monthLabel(ym)} instead of ${run.month}. The amounts and Cash Flow stay the same.`)) return;
+    if (busy || ym === own || !(await ask(`Change this payroll from ${run.month} to ${monthLabel(ym)}?\n\nIts salaries of ${pkr(run.gross)} will count in the profit of ${monthLabel(ym)} instead of ${run.month}. The amounts and Cash Flow stay the same.`,{yes:'Change month'}))) return;
     setBusy(true); setError('');
     try {
       const { data } = await API.movePayroll(run.id, ym);
@@ -242,7 +243,7 @@ export function PayrollRecord({ run, payroll, canUndo, onClose, onMoved, onUndon
     } catch (e) { setError(e.message); setBusy(false); }
   };
   const undo = async () => {
-    if (busy || !window.confirm(`Undo payroll for ${run.month}?\n\nThis takes the salaries of ${pkr(run.gross)} back out of the profit report and removes the ${pkr(run.net)} entry from Cash Flow.${!run.advances ? '' : lines?.length ? ` Advances of ${pkr(run.advances)} will be owed again.` : ` This old payroll has no staff list, so its ${pkr(run.advances)} of advances cannot be put back by the app.`} You can then run ${run.month} again.`)) return;
+    if (busy || !(await ask(`Undo payroll for ${run.month}?\n\nThis takes the salaries of ${pkr(run.gross)} back out of the profit report and removes the ${pkr(run.net)} entry from Cash Flow.${!run.advances ? '' : lines?.length ? ` Advances of ${pkr(run.advances)} will be owed again.` : ` This old payroll has no staff list, so its ${pkr(run.advances)} of advances cannot be put back by the app.`} You can then run ${run.month} again.`,{yes:'Undo payroll',danger:true}))) return;
     setBusy(true); setError('');
     try {
       const { data } = await API.undoPayroll(run.id);

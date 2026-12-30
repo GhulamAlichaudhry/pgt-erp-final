@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import * as API from '../api.js';
+import { ask } from '../lib/ask.jsx';
 
 export { AskPgt } from './AskPanel.jsx';
 
@@ -143,7 +144,7 @@ export function AgentKeysPanel({ toast }) {
   };
 
   const revoke = async (id) => {
-    if (!window.confirm('Revoke this key? The owner bot will stop working until a new key is created.')) return;
+    if (!(await ask('Revoke this key?\n\nThe owner bot will stop working until a new key is created.',{yes:'Revoke key',danger:true}))) return;
     try {
       await API.revokeAgentKey(id);
       if (secret) setSecret('');

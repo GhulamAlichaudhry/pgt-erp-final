@@ -27,6 +27,7 @@ import DataHealth, { PaidTripsCard } from './pages/DataHealth.jsx';
 import FbrDesk from './pages/FbrDesk.jsx';
 import { AskPgt, AgentKeysPanel } from './pages/AskPgt.jsx';
 import { PROVINCES } from './lib/fbrCatalog.js';
+import { ask, tell, AskHost, ASK_CSS } from './lib/ask.jsx';
 import { fbrComplianceHtml } from './lib/fbrPrint.js';
 import {
   MARGIN_WARN_PCT,
@@ -601,7 +602,7 @@ const TripModal = ({init,clients,vendors,vehicles,staff=[],trips=[],customVtypes
 
   const applyCustomDriver = () => {
     const name = customDriverName.trim();
-    if (!name) { alert("Enter driver name"); return; }
+    if (!name) { tell("Enter driver name"); return; }
     sf(p => ({ ...p, driverId: "", driverName: name, driverPhone: customDriverPhone.trim() }));
     sADR(false);
   };
@@ -613,7 +614,7 @@ const TripModal = ({init,clients,vendors,vehicles,staff=[],trips=[],customVtypes
     try {
       const party = list.find(x=>x.name.toLowerCase()===n.toLowerCase()) || await add(n);
       upd(field, party.name); done();
-    } catch(e) { alert(e.status===403 ? "Your login cannot add a new name. Ask your manager to add it first." : e.message); }
+    } catch(e) { tell(e.status===403 ? "Your login cannot add a new name. Ask your manager to add it first." : e.message); }
   };
   const saveNewClient = () => addParty("client", newClientName, clients, addClient, ()=>{sNCL("");sACL(false);});
   const saveNewVendor = () => addParty("broker", newVendorName, vendors, addVendor, ()=>{sNVN("");sAVN(false);});
@@ -716,10 +717,10 @@ const TripModal = ({init,clients,vendors,vehicles,staff=[],trips=[],customVtypes
   const needs = k => tried && !String(f[k]??"").trim();
   const saveTrip = async (next=false) => {
     const missing = missingNow();
-    if(missing.length){ setTried(true); alert("Please fill in: "+missing.join(", ")); return; }
+    if(missing.length){ setTried(true); tell("Please fill in: "+missing.join(", ")); return; }
     const cFr  = parseFloat(f.cFreight)||0;
     const vFr  = parseFloat(f.vFreight)||0;
-    if(!cFr && !vFr && !window.confirm("No freight is written for the client or the vendor.\n\nSave this trip without freight?")) return;
+    if(!cFr && !vFr && !(await ask("Save this trip without freight?\n\nNo freight is written for the client or the vendor.",{yes:"Save without freight",no:"Go back"}))) return;
     const mu   = parseFloat(f.munshiyana)||0;
     const ls   = parseFloat(f.localShift)||0;
     const ch   = parseFloat(f.clientHalting)||0;
@@ -732,7 +733,7 @@ const TripModal = ({init,clients,vendors,vehicles,staff=[],trips=[],customVtypes
     let drvName = f.driverName || null;
     let drvPhone = f.driverPhone || null;
     if (addingDriver || (!drvId && customDriverName.trim())) {
-      if (!customDriverName.trim() && !drvName) { alert("Enter driver name or pick staff"); return; }
+      if (!customDriverName.trim() && !drvName) { tell("Enter driver name or pick staff"); return; }
       if (customDriverName.trim()) {
         drvId = null;
         drvName = customDriverName.trim();
@@ -765,15 +766,15 @@ const TripModal = ({init,clients,vendors,vehicles,staff=[],trips=[],customVtypes
     };
     const {warnings,blockers}=findTripAnomalies(payload,trips,isEdit?f.id:null);
     if(blockers.length){
-      const ok=window.confirm(blockers.join("\n")+"\n\nSave anyway as a confirmed duplicate?");
+      const ok=(await ask("Save anyway as a confirmed duplicate?\n\n"+blockers.join("\n"),{yes:"Save as duplicate",no:"Go back"}));
       if(!ok) return;
       payload.confirmDuplicate=true;
     } else if(warnings.length){
-      const ok=window.confirm(warnings.join("\n")+"\n\nContinue saving this trip?");
+      const ok=(await ask("Save this trip anyway?\n\n"+warnings.join("\n"),{yes:"Save trip",no:"Go back"}));
       if(!ok) return;
     }
     if(builtyNote){
-      if(!window.confirm(builtyNote+"\n\nSave with this builty number anyway?")) return;
+      if(!(await ask("Save with this builty number anyway?\n\n"+builtyNote,{yes:"Save with this builty",no:"Go back"}))) return;
       payload.confirmBuilty=true;
     }
     // The form closes only after the trip is saved, so nothing typed is lost if saving fails.
@@ -799,7 +800,7 @@ const TripModal = ({init,clients,vendors,vehicles,staff=[],trips=[],customVtypes
   const plus = (title, onClick) => <button type="button" className="tf-plus" title={title} aria-label={title} onClick={onClick}>+</button>;
   const addOption = async (category, value, setList, field, done) => {
     const v = value.trim(); if(!v) return;
-    try{ const r=await API.createOption({category,value:v}); setList(p=>[...p,r.data]); if(field) upd(field,v); done(); }catch(err){ alert(err.message); }
+    try{ const r=await API.createOption({category,value:v}); setList(p=>[...p,r.data]); if(field) upd(field,v); done(); }catch(err){ tell(err.message); }
   };
   const smallAdd = (show, value, setValue, onAdd, onCancel, ph) => show && (
     <div className="tf-add"><input className="fc" autoFocus placeholder={ph} value={value} onChange={e=>setValue(e.target.value)}
@@ -1119,7 +1120,7 @@ const PaymentModal = ({party,type,onClose,onSave,initPayment=null,customBanks:pr
       </div>
       <div className="mft">
         <button className="btn b-o" onClick={onClose}>Cancel</button>
-        <button className="btn b-g" onClick={()=>{if(!amt||amt<=0){alert("Enter valid amount");return;} onSave({...f,amount:amt,id:isEdit?initPayment.id:uid(),isEdited:isEdit,oldAmount:isEdit?initPayment.amount:undefined,editedAt:isEdit?new Date().toLocaleString():undefined});onClose();}}>✓ {isEdit?"Update":"Save"} Payment</button>
+        <button className="btn b-g" onClick={()=>{if(!amt||amt<=0){tell("Enter valid amount");return;} onSave({...f,amount:amt,id:isEdit?initPayment.id:uid(),isEdited:isEdit,oldAmount:isEdit?initPayment.amount:undefined,editedAt:isEdit?new Date().toLocaleString():undefined});onClose();}}>✓ {isEdit?"Update":"Save"} Payment</button>
       </div>
     </div></div>
   );
@@ -1172,7 +1173,7 @@ const LedgerModal = ({party,entries,type,onClose,onPayment,canPay=true,onEditPay
               <button className="btn b-o b-sm" disabled title="Phone required">💬 Send Reminder</button>
             )}
             <button className="btn b-o b-sm" onClick={()=>{
-              navigator.clipboard?.writeText(wa.message).then(()=>toast&&toast("Reminder text copied")).catch(()=>alert(wa.message));
+              navigator.clipboard?.writeText(wa.message).then(()=>toast&&toast("Reminder text copied")).catch(()=>tell(wa.message));
             }}>📋 Copy Text</button>
           </div>
         )}
@@ -1732,7 +1733,7 @@ const TripsPage = ({trips,setTrips,clients,setClients,vendors,setVendors,vehicle
             r = await saveOnce(t);
           } catch(e) {
             if(e.code==='POSSIBLE_DUPLICATE'){
-              const ok=window.confirm((e.blockers||[e.message]).join('\n')+'\n\nServer blocked this as a possible duplicate. Save anyway?');
+              const ok=(await ask('This looks like a trip that is already saved. Save anyway?\n\n'+(e.blockers||[e.message]).join('\n'),{yes:'Save anyway',no:'Go back'}));
               if(!ok) throw e;
               r = await saveOnce({...t, confirmDuplicate:true});
             } else throw e;
@@ -1811,7 +1812,7 @@ const TripsPage = ({trips,setTrips,clients,setClients,vendors,setVendors,vehicle
                           sBin(p=>p.filter(x=>x.id!==item.id));
                           toast("✅ Trip restored: "+s.vehicle);
                         }catch(e){toast("Restore failed: "+e.message);}}}>↩ Restore</button>
-                        <button className="btn b-r b-xs" title="Permanently delete" onClick={async()=>{if(!confirm("Permanently delete this trip? Cannot be undone."))return;try{
+                        <button className="btn b-r b-xs" title="Permanently delete" onClick={async()=>{if(!(await ask("Delete this trip for good?\n\nIt cannot be brought back.",{yes:"Delete for good",danger:true})))return;try{
                           await API.wipeDeletedTrip(item.id);
                           sBin(p=>p.filter(x=>x.id!==item.id));
                           toast("Permanently deleted");
@@ -1994,7 +1995,7 @@ const ClientsPage = ({clients,setClients,trips,toast,addOnly=false,customBanks=[
         </div>
       </div>
       <div className="mft"><button className="btn b-o" onClick={onClose}>Cancel</button>
-        <button className="btn b-p" onClick={()=>{if(!f.name.trim()){alert("Name required");return;} onSave({...f,ob:f.ob||0,id:isE?f.id:uid()});onClose();}}>✓ Save</button></div>
+        <button className="btn b-p" onClick={()=>{if(!f.name.trim()){tell("Name required");return;} onSave({...f,ob:f.ob||0,id:isE?f.id:uid()});onClose();}}>✓ Save</button></div>
     </div></div>);
   };
   return (
@@ -2195,7 +2196,7 @@ const VendorsPage = ({vendors,setVendors,trips,toast,addOnly=false,customBanks=[
         <div className="fgp"><label className="flab">Opening Balance (Rs)</label><input className="fc" type="number" placeholder="0" value={f.ob||0} onChange={e=>sf2(p=>({...p,ob:parseFloat(e.target.value)||0}))}/><div style={{fontSize:9,color:"var(--mu)",marginTop:2}}>Amount already owed to vendor before using this system</div></div>
       </div>
       <div className="mft"><button className="btn b-o" onClick={onClose}>Cancel</button>
-        <button className="btn b-p" onClick={()=>{if(!f.name.trim()){alert("Name required");return;} onSave({...f,ob:f.ob||0,id:isE?f.id:uid()});onClose();}}>✓ Save</button></div>
+        <button className="btn b-p" onClick={()=>{if(!f.name.trim()){tell("Name required");return;} onSave({...f,ob:f.ob||0,id:isE?f.id:uid()});onClose();}}>✓ Save</button></div>
     </div></div>);
   };
   return (
@@ -2284,7 +2285,7 @@ const VendorsPage = ({vendors,setVendors,trips,toast,addOnly=false,customBanks=[
 };
 
 // One tap used to delete a cash entry with no question, and a deleted entry cannot be brought back.
-const okToDelete = e => window.confirm(`Delete this entry?\n\n${fmtDate(e.date)}, ${e.cat}\n${pkr(e.amt)}${e.desc?`\n${e.desc}`:''}\n\nIt cannot be brought back.`);
+const okToDelete = e => ask(`Delete this entry?\n\n${fmtDate(e.date)}, ${e.cat}\n${pkr(e.amt)}${e.desc?`\n${e.desc}`:''}\n\nIt cannot be brought back.`,{yes:'Delete',danger:true});
 
 const ExpensesPage = ({expenses,setExpenses,trips=[],clients=[],vendors=[],staff=[],payroll=[],toast,addOnly=false}) => {
   const [tab,setTab]=useState("cashflow");
@@ -2628,7 +2629,7 @@ const ExpensesPage = ({expenses,setExpenses,trips=[],clients=[],vendors=[],staff
                           <td><span style={{fontSize:10,background:"var(--bg)",padding:"2px 9px",borderRadius:5,fontWeight:600,color:"var(--mu)"}}>{e.bank||"Cash"}</span></td>
                           <td style={{textAlign:"right",fontWeight:800,fontFamily:"'Sora',sans-serif",color:h.color}}>{pkr(e.runBal)}</td>
                           <td>{!addOnly&&<button className="btn b-r b-xs" onClick={async()=>{
-                            if(!okToDelete(e)) return;
+                            if(!(await okToDelete(e))) return;
                             try{await API.deleteExpense(e.id);setExpenses(p=>p.filter(x=>x.id!==e.id));toast("Entry deleted");}catch(err){toast("Error: "+err.message);}
                           }} title="Delete" aria-label="Delete">🗑</button>}</td>
                         </tr>
@@ -2722,7 +2723,7 @@ const ExpensesPage = ({expenses,setExpenses,trips=[],clients=[],vendors=[],staff
                     <td style={{textAlign:"right",color:"var(--gn)",fontWeight:700}}>{e.type==="in"?pkr(e.amt):"—"}</td>
                     <td style={{textAlign:"right",color:"var(--rd)",fontWeight:700}}>{e.type==="out"?pkr(e.amt):"—"}</td>
                     <td style={{textAlign:"right",fontWeight:800,color:e.runBal>=0?"var(--nv)":"var(--rd)"}}>{pkr(e.runBal)}</td>
-                    <td>{!addOnly&&<button className="btn b-r b-xs" onClick={async()=>{if(!okToDelete(e)) return;try{await API.deleteExpense(e.id);se(p=>p.filter(x=>x.id!==e.id));toast("Entry deleted");}catch(err){toast("Error: "+err.message);}}} title="Delete" aria-label="Delete">🗑</button>}</td>
+                    <td>{!addOnly&&<button className="btn b-r b-xs" onClick={async()=>{if(!(await okToDelete(e))) return;try{await API.deleteExpense(e.id);se(p=>p.filter(x=>x.id!==e.id));toast("Entry deleted");}catch(err){toast("Error: "+err.message);}}} title="Delete" aria-label="Delete">🗑</button>}</td>
                   </tr>
                 ))}
               </tbody>
@@ -2779,8 +2780,8 @@ const ExpensesPage = ({expenses,setExpenses,trips=[],clients=[],vendors=[],staff
               <button className="btn b-o" onClick={()=>setDirModal(null)}>Cancel</button>
               <button className="btn b-p" style={{background:h.color}} onClick={async()=>{
                 const amt=parseFloat(dirForm.amount);
-                if(!amt||amt<=0){alert("Enter a valid amount");return;}
-                if(!dirForm.desc.trim()){alert("Enter a description");return;}
+                if(!amt||amt<=0){tell("Enter a valid amount");return;}
+                if(!dirForm.desc.trim()){tell("Enter a description");return;}
                 try{
                   const r=await API.createExpense({
                     date:dirForm.date, cat:headCategory[dirModal],
@@ -2856,7 +2857,7 @@ const ExpensesPage = ({expenses,setExpenses,trips=[],clients=[],vendors=[],staff
         <div className="mft">
           <button className="btn b-o" onClick={()=>sm(false)}>Cancel</button>
           <button className="btn b-p" onClick={async()=>{
-            if(!parseFloat(f.amt)){alert("Enter amount");return;}
+            if(!parseFloat(f.amt)){tell("Enter amount");return;}
             try{
               const r=await API.createExpense({...f,amt:parseFloat(f.amt)||0});
               se(p=>[...p,r.data||{...f,id:uid(),amt:parseFloat(f.amt)}]);
@@ -2944,7 +2945,7 @@ const StaffPage = ({staff,setStaff:ss,payroll,setPayroll,expenses=[],setExpenses
         </div>
       </div>
       <div className="mft"><button className="btn b-o" onClick={onClose}>Cancel</button>
-        <button className="btn b-p" onClick={()=>{if(!f.name.trim()){alert("Name required");return;} onSave(f);onClose();}}>✓ {isE?"Update":"Add Staff"}</button>
+        <button className="btn b-p" onClick={()=>{if(!f.name.trim()){tell("Name required");return;} onSave(f);onClose();}}>✓ {isE?"Update":"Add Staff"}</button>
       </div>
     </div></div>);
   };
@@ -2977,7 +2978,7 @@ const StaffPage = ({staff,setStaff:ss,payroll,setPayroll,expenses=[],setExpenses
         </div>}
       </div>
       <div className="mft"><button className="btn b-o" onClick={onClose}>Cancel</button>
-        <button className="btn b-am" onClick={()=>{if(!amt){alert("Enter amount");return;} onSave(f);onClose();}}>{isRepay?"↩ Record Repayment":"💵 Record Advance"}</button>
+        <button className="btn b-am" onClick={()=>{if(!amt){tell("Enter amount");return;} onSave(f);onClose();}}>{isRepay?"↩ Record Repayment":"💵 Record Advance"}</button>
       </div>
     </div></div>);
   };
@@ -3132,7 +3133,7 @@ const StaffPage = ({staff,setStaff:ss,payroll,setPayroll,expenses=[],setExpenses
                     <td><span style={{fontSize:11,fontWeight:700,background:rec.type==="repayment"?"#F0FDF4":"#FFFBEB",color:rec.type==="repayment"?"#166534":"#B45309",padding:"2px 8px",borderRadius:20}}>{rec.type==="repayment"?"↩ Repayment":"💵 Advance"}</span></td>
                     <td style={{color:"var(--mu)"}}>{rec.note||"—"}</td>
                     <td style={{textAlign:"right",fontWeight:700,color:rec.type==="repayment"?"var(--gn)":"var(--am)"}}>{rec.type==="repayment"?"-":""}{pkr(rec.amount)}</td>
-                    <td>{!addOnly&&<button className="btn b-r b-xs" onClick={async()=>{if(!confirm("Remove this record?"))return;try{
+                    <td>{!addOnly&&<button className="btn b-r b-xs" onClick={async()=>{if(!(await ask("Remove this record?",{yes:"Remove",danger:true})))return;try{
                       await API.deleteAdvance(rec.id);
                       sAH(p=>p.filter(x=>x.id!==rec.id));
                       const delta=rec.type==="repayment"?Math.abs(rec.amount):-Math.abs(rec.amount);
@@ -4097,8 +4098,8 @@ const SettingsPage = ({company,setCompany,users,setUsers,currentUser,toast,trips
         <div className="mft">
           <button className="btn b-o" onClick={onClose}>Cancel</button>
           <button className="btn b-p" onClick={()=>{
-            if(!uf.name.trim()||!uf.email.trim()){alert("Name and email required");return;}
-            if(!isE&&!uf.password.trim()){alert("Password required for new users");return;}
+            if(!uf.name.trim()||!uf.email.trim()){tell("Name and email required");return;}
+            if(!isE&&!uf.password.trim()){tell("Password required for new users");return;}
             const initials2=uf.name.trim().split(" ").map(w=>w[0]||"").join("").toUpperCase().slice(0,2);
             onSave({...uf,id:isE?uf.id:uid(),initials:initials2});
             onClose();
@@ -4549,8 +4550,9 @@ export default function App() {
 
   return (
     <>
-      <style>{CSS}</style>
+      <style>{CSS+ASK_CSS}</style>
       <Toast msg={toastMsg}/>
+      <AskHost/>
       <PrintModal doc={printDoc} onClose={()=>setPrintDoc(null)}/>
       <div className="app">
         <div className={`sb-overlay ${sbOpen?"show":""}`} onClick={closeSb}/>

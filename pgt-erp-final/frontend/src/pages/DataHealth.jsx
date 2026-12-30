@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import * as API from '../api.js';
+import { ask } from '../lib/ask.jsx';
 
 const pkr = n => 'Rs ' + Number(n || 0).toLocaleString('en-PK');
 const muted = { fontSize: 12, color: 'var(--mu)' };
@@ -25,7 +26,7 @@ export function PaidTripsCard({ toast, clientId = null, compact = false, initial
   const mark = async list => {
     const ids = list.flatMap(r => r.trips.map(t => t.id));
     const who = list.length === 1 ? list[0].client : `${list.length} clients`;
-    if (!window.confirm(`Mark ${ids.length} trip${ids.length === 1 ? '' : 's'} of ${who} as Paid?\n\nThe money received already covers them in full, oldest first. Balances and profit stay the same.`)) return;
+    if (!(await ask(`Mark ${ids.length} trip${ids.length === 1 ? '' : 's'} of ${who} as Paid?\n\nThe money received already covers them in full, oldest first. Balances and profit stay the same.`,{yes:'Mark as Paid'}))) return;
     setBusy(true);
     try {
       const r = await API.markTripsPaid(ids);
@@ -76,10 +77,10 @@ function SimilarGroup({ kind, group, canMerge, toast, busy, setBusy }) {
   const [keep, setKeep] = useState(group.ids[0]);
   const keptName = group.names[group.ids.indexOf(keep)];
   const merge = async (id, name) => {
-    const ask = `Merge "${name}" into "${keptName}"?\n\n`
+    const question = `Merge "${name}" into "${keptName}"?\n\n`
       + `All trips, payments and the opening balance of "${name}" move to "${keptName}", and "${name}" leaves the list. `
       + 'Company totals stay the same.\n\nThe app cannot undo a merge. Download a backup first (Settings > Backup) if you have not today.';
-    if (!window.confirm(ask)) return;
+    if (!(await ask(question,{yes:'Merge',danger:true}))) return;
     setBusy(true);
     try {
       const r = kind === 'client' ? await API.mergeClient(id, keep) : await API.mergeVendor(id, keep);

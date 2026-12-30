@@ -1,3 +1,4 @@
+import { ask } from './lib/ask.jsx';
 // src/api.js — Centralised API client for PGT ERP
 // All requests go through here. Token refresh is automatic.
 
@@ -101,16 +102,18 @@ async function request(path, opts = {}, retry = true) {
 
 // ── SECOND "YES" FOR LOOK-ALIKE NAMES AND TINY AMOUNTS ─────────────
 // The server answers 409 with one of these codes when a save looks like a mistake.
-// The person sees what looks wrong and chooses; OK sends the same save again with the flag.
+// The person sees what looks wrong and chooses; the yes button sends the same save again with the flag.
 const CHECKS = {
   SIMILAR_NAME: {
     flag: 'confirmSimilar',
-    ask: 'Press OK to add it as a new name anyway.\nPress Cancel to go back and pick the name that is already there.',
+    yes: 'Add as a new name',
+    back: 'Pick the existing name',
     no: 'Not added. Pick the name that is already in the list.',
   },
   SMALL_AMOUNT: {
     flag: 'confirmSmall',
-    ask: 'Press OK if this amount is right.\nPress Cancel to go back and fix it.',
+    yes: 'The amount is right',
+    back: 'Fix the amount',
     no: 'Not saved. Check the amount.',
   },
 };
@@ -120,7 +123,7 @@ export const withSecondYes = send => async data => {
   } catch (e) {
     const check = e.status === 409 && CHECKS[e.code];
     if (!check) throw e;
-    if (!window.confirm(`${e.message}\n\n${check.ask}`)) {
+    if (!(await ask(e.message, { yes: check.yes, no: check.back }))) {
       const stop = new Error(check.no);
       stop.cancelled = true;
       throw stop;
