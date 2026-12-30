@@ -131,7 +131,7 @@ export default function DataHealth({ toast, role, initial = null, paid = null })
             {items.map(([l, n]) => (
               <div key={l} style={{ padding: '10px 12px', borderRadius: 10, background: n ? '#FFFBEB' : '#F0FDF4', border: `1px solid ${n ? '#FDE68A' : '#BBF7D0'}` }}>
                 <div style={{ fontSize: 20, fontWeight: 800, color: n ? '#B45309' : '#166534' }}>{n}</div>
-                <div style={{ fontSize: 12 }}>{l}</div>
+                <div style={{ fontSize: 13 }}>{l}</div>
               </div>
             ))}
           </div>

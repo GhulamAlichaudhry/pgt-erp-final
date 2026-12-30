@@ -51,7 +51,7 @@ export function AskHost() {
 export const ASK_CSS = `
 .ask-ov{position:fixed;inset:0;z-index:1000;background:#0D1A3366;display:flex;align-items:center;justify-content:center;padding:18px;backdrop-filter:blur(2px)}
 .ask{width:100%;max-width:440px;background:#fff;border-radius:18px;box-shadow:0 30px 70px -30px #0D1A3399;padding:20px 22px 18px}
-.ask-head{font:700 17px/1.35 'Sora',sans-serif;color:var(--nv);white-space:pre-line}
+.ask-head{font:700 16px/1.35 'Sora',sans-serif;color:var(--nv);white-space:pre-line}
 .ask-body{margin-top:8px;font-size:14px;line-height:1.55;color:var(--tx);white-space:pre-line}
 .ask-row{display:flex;justify-content:flex-end;gap:10px;margin-top:18px;flex-wrap:wrap}
 .ask-row .btn{min-height:42px;justify-content:center}

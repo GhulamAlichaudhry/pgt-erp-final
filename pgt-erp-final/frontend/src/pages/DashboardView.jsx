@@ -7,94 +7,94 @@ import NavIcon from '../lib/NavIcon.jsx';
 const EXP_TIP = "Entries in the expense register for this month. Staff salaries show here only after payroll is run, while company profit takes them from the staff list until then.";
 
 const DASH_CSS = `
-.dv{--p:#fff;--ln:#E4E9F1;--ink:#0F1B33;--t2:#5B6982;--soft:#F1F4F9;--link:#1D4ED8;--ok:#0B7A5B;--bad:#C8323C;
+.dv{--p:#fff;--ln:#E4E9F1;--ink:#0D1A33;--t2:#64748B;--soft:#F1F4F9;--link:#1D4ED8;--ok:#0B7F63;--bad:#991B1B;
   max-width:1360px;margin:0 auto;font-variant-numeric:tabular-nums;color:var(--ink)}
-html[data-dash=dark] .dv{--p:#121D33;--ln:#22304C;--ink:#EEF2FA;--t2:#9AA9C4;--soft:#1A2741;--link:#8FB4FF;--ok:#3DDBA8;--bad:#FF8189}
-html[data-dash=dark] body,html[data-dash=dark] .mn{background:#0A1222}
-html[data-dash=dark] .topbar{background:#0F192D;border-color:#22304C}
-html[data-dash=dark] .tb-title{color:#EEF2FA}
-html[data-dash=dark] .tb-sub{color:#9AA9C4}
-html[data-dash=dark] .topbar>div:last-child>div{background:#1A2741!important;border-color:#22304C!important;color:#C6D0E3!important}
+html[data-dash=dark] .dv{--p:#0D1A33;--ln:#1B2A4A;--ink:#EFF6FF;--t2:#94A3B8;--soft:#1B2A4A;--link:#BFDBFE;--ok:#BBF7D0;--bad:#FECACA}
+html[data-dash=dark] body,html[data-dash=dark] .mn{background:#0D1A33}
+html[data-dash=dark] .topbar{background:#0D1A33;border-color:#1B2A4A}
+html[data-dash=dark] .tb-title{color:#EFF6FF}
+html[data-dash=dark] .tb-sub{color:#94A3B8}
+html[data-dash=dark] .topbar>div:last-child>div{background:#1B2A4A!important;border-color:#1B2A4A!important;color:#CBD5E1!important}
 .dv button{font-family:inherit;color:inherit;background:none;border:none;text-align:left}
 .dv button:not(:disabled){cursor:pointer}
 .dv button:focus-visible,.dv select:focus-visible,.dv input:focus-visible{outline:2px solid #FFB020;outline-offset:2px}
 
 .dv-hero{position:relative;overflow:hidden;border-radius:22px;color:#fff;margin-bottom:16px;
-  background:radial-gradient(90% 130% at 100% 0%,#23457F 0%,transparent 60%),#0D1A33;box-shadow:0 18px 40px -18px #0D1A3399}
-html[data-dash=dark] .dv-hero{box-shadow:inset 0 0 0 1px #2A3C60}
+  background:radial-gradient(90% 130% at 100% 0%,#243558 0%,transparent 60%),#0D1A33;box-shadow:0 18px 40px -18px #0D1A3399}
+html[data-dash=dark] .dv-hero{box-shadow:inset 0 0 0 1px #243558}
 .dv-top{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:18px 24px 0}
 .dv-act{display:flex;flex-wrap:wrap;gap:6px}
-.dv .dv-act button{display:flex;align-items:center;gap:7px;height:36px;padding:0 13px;border-radius:10px;font-size:13px;font-weight:600;color:#D5DEEF;transition:background .15s}
-.dv .dv-act button:hover{background:#ffffff17}
+.dv .dv-act button{display:flex;align-items:center;gap:7px;height:36px;padding:0 13px;border-radius:10px;font-size:13px;font-weight:600;color:#CBD5E1;transition:background .15s}
+.dv .dv-act button:hover{background:#FFFFFF17}
 .dv .dv-act button.go{background:#FFB020;color:#1B1300}
 .dv .dv-act button.go:hover{background:#FFC24D}
 .dv-flt{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-left:auto}
-.dv-in{height:36px;padding:0 10px;border-radius:10px;border:1px solid #ffffff24;font-size:12.5px;background:#ffffff12;color:#fff;color-scheme:dark}
+.dv-in{height:36px;padding:0 10px;border-radius:10px;border:1px solid #FFFFFF24;font-size:13px;background:#FFFFFF12;color:#fff;color-scheme:dark}
 .dv-in option{background:#0D1A33;color:#fff}
-.dv-dates{display:flex;align-items:center;gap:6px;font-size:12px;color:#A9B8D3}
-.dv .dv-clear{height:36px;padding:0 8px;color:#FFC24D;font-size:12.5px;font-weight:600}
-.dv .dv-mode{width:36px;height:36px;border-radius:10px;border:1px solid #ffffff24;display:grid;place-items:center;color:#fff}
-.dv .dv-mode:hover{background:#ffffff17}
+.dv-dates{display:flex;align-items:center;gap:6px;font-size:13px;color:#B6C0D3}
+.dv .dv-clear{height:36px;padding:0 8px;color:#FFC24D;font-size:13px;font-weight:600}
+.dv .dv-mode{width:36px;height:36px;border-radius:10px;border:1px solid #FFFFFF24;display:grid;place-items:center;color:#fff}
+.dv .dv-mode:hover{background:#FFFFFF17}
 .dv-hb{display:grid;grid-template-columns:minmax(270px,34%) minmax(0,1fr);gap:12px 28px;padding:26px 24px 20px;align-items:center}
-.dv-lab{font-size:14px;color:#B9C6DE}
+.dv-lab{font-size:14px;color:#B6C0D3}
 .dv .dv-big{display:block;font-family:'Sora',sans-serif;line-height:1.08;font-weight:700;letter-spacing:-1.6px;margin:8px 0 14px;white-space:nowrap}
 .dv-chips{display:flex;flex-wrap:wrap;gap:8px}
-.dv-chip{padding:6px 12px;border-radius:99px;background:#ffffff14;font-size:13px;font-weight:600}
-.dv-chip.g{background:#2FD6A02B;color:#6FF0C6}
-.dv-chip.b{background:#FF6B7430;color:#FFB1B6}
+.dv-chip{padding:6px 12px;border-radius:99px;background:#FFFFFF14;font-size:13px;font-weight:600}
+.dv-chip.g{background:#16A34A2B;color:#BBF7D0}
+.dv-chip.b{background:#DC262630;color:#FECACA}
 .dv-duo{display:grid;grid-template-columns:repeat(2,max-content);gap:14px 28px;margin-top:24px}
-.dv-note{margin-top:12px;font-size:12.5px;color:#FFD489;max-width:340px}
-.dv-duo span{display:block;font-size:12.5px;color:#A9B8D3;margin-bottom:3px}
+.dv-note{margin-top:12px;font-size:13px;color:#FDE68A;max-width:340px}
+.dv-duo span{display:block;font-size:13px;color:#B6C0D3;margin-bottom:3px}
 .dv-duo b{font-family:'Sora',sans-serif;font-size:16px;font-weight:600}
-.dv-key{display:flex;gap:16px;justify-content:flex-end;font-size:12.5px;color:#C6D2E8;margin-bottom:4px}
+.dv-key{display:flex;gap:16px;justify-content:flex-end;font-size:13px;color:#CBD5E1;margin-bottom:4px}
 .dv-key span{display:flex;align-items:center;gap:7px}
 .dv-key i{width:9px;height:9px;border-radius:50%}
 .dv-plot{position:relative;touch-action:pan-y}
-.dv-tip{position:absolute;top:0;pointer-events:none;background:#fff;color:#0F1B33;border-radius:12px;padding:10px 13px;font-size:12.5px;min-width:158px;box-shadow:0 10px 30px #0006}
+.dv-tip{position:absolute;top:0;pointer-events:none;background:#fff;color:#0D1A33;border-radius:12px;padding:10px 13px;font-size:13px;min-width:158px;box-shadow:0 10px 30px #00000066}
 .dv-tip strong{display:block;margin-bottom:5px;font-size:13px}
 .dv-tip div{display:flex;justify-content:space-between;gap:16px;line-height:1.65}
 .dv-draw{stroke-dasharray:1;stroke-dashoffset:0;animation:dvdraw 1s ease-out}
 @keyframes dvdraw{from{stroke-dashoffset:1}}
-.dv-mos{display:grid;grid-template-columns:repeat(var(--n,3),1fr);border-top:1px solid #ffffff1a;background:#0000001f}
-.dv-mo{padding:13px 24px;font-size:12.5px;color:#A9B8D3;display:flex;flex-wrap:wrap;gap:3px 14px}
-.dv-mo+.dv-mo{border-left:1px solid #ffffff1a}
+.dv-mos{display:grid;grid-template-columns:repeat(var(--n,3),1fr);border-top:1px solid #FFFFFF1A;background:#0000001F}
+.dv-mo{padding:13px 24px;font-size:13px;color:#B6C0D3;display:flex;flex-wrap:wrap;gap:3px 14px}
+.dv-mo+.dv-mo{border-left:1px solid #FFFFFF1A}
 .dv-mo strong{color:#fff;font-weight:600;min-width:64px}
 .dv-mo b{color:#fff;font-weight:600}
 
 .dv-c{background:var(--p);border:1px solid var(--ln);border-radius:20px;padding:20px 22px;min-width:0}
 .dv-ch{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:14px}
-.dv-ch h2{font-family:'Sora',sans-serif;font-size:15px;font-weight:700;letter-spacing:-.2px}
-.dv-ch span{font-size:12.5px;color:var(--t2)}
-.dv .dv-all{color:var(--link);font-size:12.5px;font-weight:600}
+.dv-ch h2{font-family:'Sora',sans-serif;font-size:16px;font-weight:700;letter-spacing:-.2px}
+.dv-ch span{font-size:13px;color:var(--t2)}
+.dv .dv-all{color:var(--link);font-size:13px;font-weight:600}
 .dv .dv-all:hover{text-decoration:underline}
 
 .dv-road{margin-bottom:16px}
 .dv-stops{position:relative;display:grid;grid-template-columns:repeat(5,1fr)}
-.dv-lane{position:absolute;left:10%;right:10%;top:20px;height:16px;border-radius:9px;background:#25324B}
+.dv-lane{position:absolute;left:10%;right:10%;top:20px;height:16px;border-radius:9px;background:#1E293B}
 .dv-lane::after{content:"";position:absolute;left:8px;right:8px;top:7px;height:2px;background:repeating-linear-gradient(90deg,#FFB020 0 14px,transparent 14px 28px);background-size:28px 2px;animation:dvroad 1.6s linear infinite}
 @keyframes dvroad{to{background-position:28px 0}}
 .dv-stop{position:relative;text-align:center}
-.dv-node{width:56px;height:56px;margin:0 auto 10px;border-radius:50%;display:grid;place-items:center;font-family:'Sora',sans-serif;font-size:19px;font-weight:700;color:#fff;border:4px solid var(--p);box-sizing:border-box}
-.dv-stop b{display:block;font-size:13.5px;font-weight:600}
-.dv-stop small{font-size:12.5px;color:var(--t2)}
+.dv-node{width:56px;height:56px;margin:0 auto 10px;border-radius:50%;display:grid;place-items:center;font-family:'Sora',sans-serif;font-size:20px;font-weight:700;color:#fff;border:4px solid var(--p);box-sizing:border-box}
+.dv-stop b{display:block;font-size:13px;font-weight:600}
+.dv-stop small{font-size:13px;color:var(--t2)}
 
 .dv-grid{display:grid;grid-template-columns:1.02fr .92fr 1.1fr 1.2fr;gap:16px;margin-bottom:16px}
 .dv-cash{display:grid;gap:16px}
 .dv .dv-money{display:flex;flex-direction:column;justify-content:center;border-radius:20px;padding:18px 20px;color:#fff;transition:transform .18s;width:100%}
 .dv .dv-money:not(:disabled):hover{transform:translateY(-3px)}
-.dv .dv-money.in{background:linear-gradient(140deg,#0B7F63,#075A4B)}
-.dv .dv-money.out{background:linear-gradient(140deg,#C2414B,#8E2440)}
-.dv-money .l{display:flex;justify-content:space-between;align-items:center;font-size:13.5px;font-weight:500}
-.dv-money .v{font-family:'Sora',sans-serif;font-size:21px;font-weight:700;letter-spacing:-.6px;margin:10px 0 4px;overflow-wrap:anywhere}
-.dv-money .s{font-size:12.5px;color:#ffffffd9}
+.dv .dv-money.in{background:linear-gradient(140deg,#0B7F63,#0B7F63)}
+.dv .dv-money.out{background:linear-gradient(140deg,#991B1B,#991B1B)}
+.dv-money .l{display:flex;justify-content:space-between;align-items:center;font-size:13px;font-weight:500}
+.dv-money .v{font-family:'Sora',sans-serif;font-size:20px;font-weight:700;letter-spacing:-.6px;margin:10px 0 4px;overflow-wrap:anywhere}
+.dv-money .s{font-size:13px;color:#FFFFFFD9}
 .dv-ring{position:relative;width:142px;height:142px;margin:2px auto 16px}
-.dv-ring div{position:absolute;inset:0;display:grid;place-content:center;text-align:center;font-size:12.5px;color:var(--t2)}
-.dv-ring b{font-family:'Sora',sans-serif;font-size:27px;line-height:1.1;color:var(--ink);letter-spacing:-.8px}
+.dv-ring div{position:absolute;inset:0;display:grid;place-content:center;text-align:center;font-size:13px;color:var(--t2)}
+.dv-ring b{font-family:'Sora',sans-serif;font-size:26px;line-height:1.1;color:var(--ink);letter-spacing:-.8px}
 .dv-rw{display:flex;align-items:center;gap:9px;font-size:13px;padding:4px 0}
 .dv-rw i{width:9px;height:9px;border-radius:3px}
 .dv-rw span{flex:1}
-.dv-cl{display:flex;align-items:center;gap:11px;padding:7px 0;font-size:13.5px}
-.dv-av{width:34px;height:34px;border-radius:11px;display:grid;place-items:center;font-size:12px;font-weight:700;color:#fff;flex-shrink:0}
+.dv-cl{display:flex;align-items:center;gap:11px;padding:7px 0;font-size:13px}
+.dv-av{width:34px;height:34px;border-radius:11px;display:grid;place-items:center;font-size:13px;font-weight:700;color:#fff;flex-shrink:0}
 .dv-cl .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dv .dv-al{display:flex;align-items:center;gap:11px;width:100%;padding:7px 8px;margin:0 -8px;border-radius:12px;font-size:13px;line-height:1.35;box-sizing:content-box}
 .dv .dv-al:not(:disabled):hover{background:var(--soft)}
@@ -105,12 +105,12 @@ html[data-dash=dark] .dv-hero{box-shadow:inset 0 0 0 1px #2A3C60}
 .dv-tr{padding:20px 0 6px;overflow:hidden}
 .dv-tr .dv-ch{padding:0 22px;margin-bottom:8px}
 .dv table thead tr{background:none}
-.dv table th{font-size:12px;font-weight:500;text-transform:none;letter-spacing:0;color:var(--t2);border-color:var(--ln);padding:9px 14px}
-.dv table td{border-color:var(--ln);padding:11px 14px;font-size:13.5px}
+.dv table th{font-size:13px;font-weight:500;text-transform:none;letter-spacing:0;color:var(--t2);border-color:var(--ln);padding:9px 14px}
+.dv table td{border-color:var(--ln);padding:11px 14px;font-size:13px}
 .dv table tbody tr:hover{background:var(--soft)}
 .dv table th:first-child,.dv table td:first-child{padding-left:22px}
 .dv-who{display:flex;align-items:center;gap:10px}
-.dv-who .dv-av{width:28px;height:28px;border-radius:9px;font-size:10.5px}
+.dv-who .dv-av{width:28px;height:28px;border-radius:9px;font-size:13px}
 .dv .r{text-align:right}
 
 @media(max-width:1240px){
@@ -123,11 +123,11 @@ html[data-dash=dark] .dv-hero{box-shadow:inset 0 0 0 1px #2A3C60}
   .dv-act{flex-wrap:nowrap;overflow-x:auto;width:100%;scrollbar-width:none}
   .dv .dv-act button{flex-shrink:0}
   .dv-flt{width:100%}.dv-in{flex:1;min-width:0}.dv-dates{order:5;width:100%}
-  .dv-mos{grid-template-columns:1fr}.dv-mo{padding:10px 16px}.dv-mo+.dv-mo{border-left:none;border-top:1px solid #ffffff1a}
+  .dv-mos{grid-template-columns:1fr}.dv-mo{padding:10px 16px}.dv-mo+.dv-mo{border-left:none;border-top:1px solid #FFFFFF1A}
   .dv-c{padding:18px 16px}.dv-tr{padding:18px 0 4px}
   .dv-node{width:46px;height:46px;font-size:16px;border-width:3px}
   .dv-lane{top:16px;height:14px}.dv-lane::after{top:6px}
-  .dv-stop b{font-size:12px}
+  .dv-stop b{font-size:13px}
   .dv-grid{grid-template-columns:minmax(0,1fr)}
   .dv-cash{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
   .dv .dv-money{padding:14px}.dv-money .v{font-size:16px}
@@ -313,7 +313,7 @@ export default function DashboardView({
           </div>
           <div style={{ minWidth: 0 }}>
             <div className="dv-key">{SERIES.map(s => <span key={s.k}><i style={{ background: s.c }} />{s.l}</span>)}</div>
-            {chartMonths.length ? <TrendChart data={chartMonths} fmt={fmtAmt} /> : <div style={{ padding: '70px 0', textAlign: 'center', color: '#B9C6DE', fontSize: 14 }}>No trips in this period.</div>}
+            {chartMonths.length ? <TrendChart data={chartMonths} fmt={fmtAmt} /> : <div style={{ padding: '70px 0', textAlign: 'center', color: '#B6C0D3', fontSize: 14 }}>No trips in this period.</div>}
           </div>
         </div>
         <div className="dv-mos" style={{ '--n': Math.max(monthData.length, 1) }}>

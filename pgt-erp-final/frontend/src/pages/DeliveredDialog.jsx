@@ -38,13 +38,13 @@ export default function DeliveredDialog({ trip, onClose, onDone }) {
 
   const ask = (k, text) => (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
-      <span style={{ fontSize: 15.5, fontWeight: 700, color: 'var(--nv)' }}>{text}</span>
-      <div role="group" aria-label={text} style={{ display: 'flex', border: '1px solid #B6C2D4', borderRadius: 12, overflow: 'hidden' }}>
+      <span style={{ fontSize: 16, fontWeight: 700, color: 'var(--nv)' }}>{text}</span>
+      <div role="group" aria-label={text} style={{ display: 'flex', border: '1px solid #B6C0D3', borderRadius: 12, overflow: 'hidden' }}>
         {[[false, w.no], [true, w.yes]].map(([v, t]) => <button key={t} type="button" aria-pressed={on[k] === v} disabled={busy} onClick={() => { setOn({ ...on, [k]: v }); setError(''); }}
-          style={{ flex: 1, minHeight: 46, border: 0, cursor: 'pointer', fontSize: 15, fontWeight: 600, background: on[k] === v ? '#1B2A4A' : '#fff', color: on[k] === v ? '#fff' : '#1B2A4A' }}>{t}</button>)}
+          style={{ flex: 1, minHeight: 46, border: 0, cursor: 'pointer', fontSize: 16, fontWeight: 600, background: on[k] === v ? '#1B2A4A' : '#fff', color: on[k] === v ? '#fff' : '#1B2A4A' }}>{t}</button>)}
       </div>
       {on[k] && <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2,minmax(0,1fr))', gap: 11 }}>
-        {SIDES[k].map((x, i) => <label key={x} className="fgp" style={{ fontSize: 13.5, color: 'var(--mu)' }}>{i ? w.getsRs : w.paysRs}
+        {SIDES[k].map((x, i) => <label key={x} className="fgp" style={{ fontSize: 13, color: 'var(--mu)' }}>{i ? w.getsRs : w.paysRs}
           <input className="fc" dir="ltr" inputMode="numeric" autoComplete="off" style={{ fontSize: 16, height: 46 }} value={f[x]} disabled={busy} onChange={e => { setF({ ...f, [x]: e.target.value }); setError(''); }} /></label>)}
       </div>}
     </div>
@@ -54,14 +54,14 @@ export default function DeliveredDialog({ trip, onClose, onDone }) {
     <div className="mov"><div className="mod mod-sm" role="dialog" aria-modal="true" aria-label={w.delivered(trip.vehicle)} dir={lang === 'ur' ? 'rtl' : 'ltr'} lang={lang}
       style={{ fontFamily: "'DM Sans','Noto Naskh Arabic','Segoe UI',Tahoma,sans-serif" }}>
       <div className="mh" style={{ background: '#0D1A33', gap: 12 }}>
-        <div><strong style={{ display: 'block', color: '#fff', fontSize: 18 }}>{w.delivered(trip.vehicle)}</strong><span style={{ color: '#D3DCEB', fontSize: 13.5 }}><bdi>{[trip.client, trip.route].filter(Boolean).join(', ')}</bdi></span></div>
+        <div><strong style={{ display: 'block', color: '#fff', fontSize: 20 }}>{w.delivered(trip.vehicle)}</strong><span style={{ color: '#CBD5E1', fontSize: 13 }}><bdi>{[trip.client, trip.route].filter(Boolean).join(', ')}</bdi></span></div>
         <button type="button" className="mx" aria-label={w.close} onClick={onClose} disabled={busy} style={{ width: 40, height: 40, flexShrink: 0 }}>×</button>
       </div>
       <div className="mb" style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
         {ask('halt', w.waited)}
         {ask('weigh', w.weighed)}
-        {error && <div role="alert" style={{ color: '#A11D26', fontSize: 14.5, fontWeight: 700 }}>{error}</div>}
-        <button type="button" className="btn b-am" style={{ minHeight: 54, fontSize: 17, justifyContent: 'center' }} disabled={busy} autoFocus onClick={save}>{busy ? w.busy : w.saveDelivered}</button>
+        {error && <div role="alert" style={{ color: '#991B1B', fontSize: 14, fontWeight: 700 }}>{error}</div>}
+        <button type="button" className="btn b-am" style={{ minHeight: 54, fontSize: 16, justifyContent: 'center' }} disabled={busy} autoFocus onClick={save}>{busy ? w.busy : w.saveDelivered}</button>
       </div>
     </div></div>
   );

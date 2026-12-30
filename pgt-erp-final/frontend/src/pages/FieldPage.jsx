@@ -68,7 +68,7 @@ export default function FieldPage({ toast, canChange = false }) {
         {['Booked', 'In Transit', 'Delivered'].map(s => (
           <button key={s} className={`btn ${status === s ? 'b-p' : 'b-o'}`} onClick={() => setStatus(s)}>{s}</button>
         ))}
-        <span style={{ marginLeft: 'auto', fontSize: 12, color: 'var(--mu)' }}>{total} trips</span>
+        <span style={{ marginLeft: 'auto', fontSize: 13, color: 'var(--mu)' }}>{total} trips</span>
       </div>
       <div className="card"><div className="tw">
         <table>
@@ -92,7 +92,7 @@ export default function FieldPage({ toast, canChange = false }) {
                     <input type="file" accept="image/*" hidden onChange={e => onFile(t, e.target.files?.[0])} />
                   </label>
                   {t.isGSTInvoice && <button className="btn b-o b-xs" disabled={busy === t.id} onClick={() => register(t)}>FBR invoice</button>}
-                  {(docs[t.id] || []).length > 0 && <span style={{ fontSize: 11 }}>{docs[t.id].length} file(s)</span>}
+                  {(docs[t.id] || []).length > 0 && <span style={{ fontSize: 13 }}>{docs[t.id].length} file(s)</span>}
                 </div></td>
               </tr>
             ))}

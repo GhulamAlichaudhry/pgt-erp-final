@@ -22,7 +22,7 @@ export default function AuditPanel({ toast }) {
     <div className="card">
       <div className="ch"><div className="ct">Audit trail</div></div>
       <div className="cp">
-        <div style={{ fontSize: 12, color: 'var(--mu)', marginBottom: 10 }}>
+        <div style={{ fontSize: 13, color: 'var(--mu)', marginBottom: 10 }}>
           {total} recorded changes. A reset keeps this history.
         </div>
         <div className="tw">

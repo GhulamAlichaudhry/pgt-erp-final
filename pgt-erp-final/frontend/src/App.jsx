@@ -28,6 +28,7 @@ import FbrDesk from './pages/FbrDesk.jsx';
 import { AskPgt, AgentKeysPanel } from './pages/AskPgt.jsx';
 import { PROVINCES } from './lib/fbrCatalog.js';
 import { ask, tell, AskHost, ASK_CSS } from './lib/ask.jsx';
+import { RowMenu, useTableHelper } from './lib/RowMenu.jsx';
 import { fbrComplianceHtml } from './lib/fbrPrint.js';
 import {
   MARGIN_WARN_PCT,
@@ -183,83 +184,83 @@ const CSS = `
 @font-face{font-family:'DM Sans';font-weight:600;src:url('/fonts/pgt-icons.woff2') format('woff2');unicode-range:U+2139,U+23F0,U+23F1,U+267B,U+2696,U+2699,U+26A0,U+26D4,U+2705,U+2709,U+270F,U+2713,U+2715,U+274C,U+2795,U+2B07,U+1F3C5,U+1F3E0,U+1F3E2,U+1F3E5,U+1F3E6,U+1F464,U+1F465,U+1F477,U+1F4A1,U+1F4AC,U+1F4B0,U+1F4B3,U+1F4B5,U+1F4B8,U+1F4BE,U+1F4C4,U+1F4C5,U+1F4C8,U+1F4CA,U+1F4CB,U+1F4CD,U+1F4D0,U+1F4D2,U+1F4DE,U+1F4E4,U+1F4E5,U+1F4E6,U+1F4F1,U+1F504,U+1F50D,U+1F510,U+1F512,U+1F513,U+1F525,U+1F527,U+1F534,U+1F5A8,U+1F5D1,U+1F5FA,U+1F69B,U+1F6E1,U+1F932,U+1F9ED,U+1F9FE}
 @font-face{font-family:'DM Sans';font-weight:700;src:url('/fonts/pgt-icons.woff2') format('woff2');unicode-range:U+2139,U+23F0,U+23F1,U+267B,U+2696,U+2699,U+26A0,U+26D4,U+2705,U+2709,U+270F,U+2713,U+2715,U+274C,U+2795,U+2B07,U+1F3C5,U+1F3E0,U+1F3E2,U+1F3E5,U+1F3E6,U+1F464,U+1F465,U+1F477,U+1F4A1,U+1F4AC,U+1F4B0,U+1F4B3,U+1F4B5,U+1F4B8,U+1F4BE,U+1F4C4,U+1F4C5,U+1F4C8,U+1F4CA,U+1F4CB,U+1F4CD,U+1F4D0,U+1F4D2,U+1F4DE,U+1F4E4,U+1F4E5,U+1F4E6,U+1F4F1,U+1F504,U+1F50D,U+1F510,U+1F512,U+1F513,U+1F525,U+1F527,U+1F534,U+1F5A8,U+1F5D1,U+1F5FA,U+1F69B,U+1F6E1,U+1F932,U+1F9ED,U+1F9FE}
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
-:root{--nv:#1B2A4A;--nv2:#243558;--am:#C77700;--am2:#F59E0B;--gn:#16A34A;--rd:#DC2626;--bg:#F1F4F9;--wh:#FFF;--bd:#E4E9F1;--tx:#1E293B;--mu:#64748B;--lt:#F8FAFC}
+:root{--nv:#1B2A4A;--nv2:#243558;--am:#C77700;--am2:#FFB020;--gn:#16A34A;--rd:#DC2626;--bg:#F1F4F9;--wh:#FFF;--bd:#E4E9F1;--tx:#1E293B;--mu:#64748B;--lt:#F8FAFC}
 body{font-family:'DM Sans',sans-serif;background:var(--bg);color:var(--tx);font-size:14px}
 ::-webkit-scrollbar{width:5px;height:5px}::-webkit-scrollbar-thumb{background:#CBD5E1;border-radius:8px}
 input,select,textarea,button{font-family:inherit}
 .sf{font-family:'Sora',sans-serif}
 .app{display:flex;min-height:100vh}
-.sb{width:236px;background:#101C33;display:flex;flex-direction:column;position:fixed;height:100vh;z-index:100}
-.sb-head{padding:18px 14px;border-bottom:1px solid #fff2}
+.sb{width:236px;background:#0D1A33;display:flex;flex-direction:column;position:fixed;height:100vh;z-index:100}
+.sb-head{padding:18px 14px;border-bottom:1px solid #FFFFFF22}
 .sb-logo{display:flex;align-items:center;gap:10px}
-.sb-icon{width:36px;height:36px;border-radius:11px;background:#FFB020;color:#1B1300;display:flex;align-items:center;justify-content:center;font-size:18px;flex-shrink:0}
+.sb-icon{width:36px;height:36px;border-radius:11px;background:#FFB020;color:#1B1300;display:flex;align-items:center;justify-content:center;font-size:20px;flex-shrink:0}
 .sb-name{font-family:'Sora',sans-serif;font-size:13px;font-weight:800;color:#fff;line-height:1.2}
-.sb-sub{font-size:9px;color:#fff5;font-weight:500}
+.sb-sub{font-size:13px;color:#FFFFFF55;font-weight:500}
 .sb-nav{flex:1;overflow-y:auto;padding:8px}
-.nb-grp{font-size:11px;font-weight:500;color:#8593AD;padding:14px 10px 5px}
+.nb-grp{font-size:13px;font-weight:500;color:#94A3B8;padding:14px 10px 5px}
 .ni{display:flex;align-items:center;gap:11px;padding:9px 10px;border-radius:8px;cursor:pointer;color:#B6C0D3;font-size:13px;font-weight:500;transition:all .15s;margin-bottom:1px}
-.ni:hover{background:#fff1;color:#fff}
-.ni.on{background:#ffffff1a;color:#fff;font-weight:600}
-.ni.on svg{color:#F59E0B}
-.nbdg{margin-left:auto;background:#FFB020;color:#1B1300;border-radius:20px;font-size:9px;font-weight:800;padding:2px 7px}
-.sb-foot{padding:10px 12px;border-top:1px solid #fff2}
-.sb-user{display:flex;align-items:center;gap:9px;padding:8px;border-radius:9px;background:#fff1}
-.sb-av{width:32px;height:32px;border-radius:50%;background:linear-gradient(135deg,#D97706,#b45309);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:800;color:#fff;flex-shrink:0}
-.sb-uname{font-size:12px;font-weight:700;color:#ffffffdd}
-.sb-role{font-size:10px;color:#fff5}
+.ni:hover{background:#FFFFFF11;color:#fff}
+.ni.on{background:#FFFFFF1A;color:#fff;font-weight:600}
+.ni.on svg{color:#FFB020}
+.nbdg{margin-left:auto;background:#FFB020;color:#1B1300;border-radius:20px;font-size:13px;font-weight:800;padding:2px 7px}
+.sb-foot{padding:10px 12px;border-top:1px solid #FFFFFF22}
+.sb-user{display:flex;align-items:center;gap:9px;padding:8px;border-radius:9px;background:#FFFFFF11}
+.sb-av{width:32px;height:32px;border-radius:50%;background:linear-gradient(135deg,#C77700,#b45309);display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:800;color:#fff;flex-shrink:0}
+.sb-uname{font-size:13px;font-weight:700;color:#FFFFFFDD}
+.sb-role{font-size:13px;color:#FFFFFF55}
 .mn{margin-left:236px;flex:1;min-width:0;display:flex;flex-direction:column;min-height:100vh}
 .topbar{background:#fff;border-bottom:1px solid var(--bd);height:58px;padding:0 24px;display:flex;align-items:center;justify-content:space-between;position:sticky;top:0;z-index:50}
 .tb-title{font-family:'Sora',sans-serif;font-size:16px;font-weight:700;color:var(--nv)}
-.tb-sub{font-size:11px;color:var(--mu);margin-top:1px}
+.tb-sub{font-size:13px;color:var(--mu);margin-top:1px}
 .page{padding:22px 24px;flex:1}
 .btn{display:inline-flex;align-items:center;gap:6px;padding:9px 15px;border-radius:11px;font-size:13px;font-weight:600;cursor:pointer;border:none;transition:all .15s;white-space:nowrap}
 .btn:active{transform:scale(.97)}
-.b-p{background:#0D1A33;color:#fff}.b-p:hover{background:#21365F}
+.b-p{background:#0D1A33;color:#fff}.b-p:hover{background:#243558}
 .btn:disabled{opacity:.45;cursor:default}
 .btn:focus-visible,.tab:focus-visible{outline:2px solid #FFB020;outline-offset:2px}
 .b-o{background:#fff;color:var(--nv);border:1px solid var(--bd)}.b-o:hover{border-color:var(--nv);background:var(--lt)}
-.b-g{background:#0B7F63;color:#fff}.b-g:hover{background:#075A4B}
-.b-r{background:#FEF2F2;color:var(--rd);border:1px solid #FBD5D5}.b-r:hover{background:#FEE2E2}
+.b-g{background:#0B7F63;color:#fff}.b-g:hover{background:#0B7F63}
+.b-r{background:#FEF2F2;color:var(--rd);border:1px solid #FECACA}.b-r:hover{background:#FEF2F2}
 .b-am{background:#FFB020;color:#1B1300}.b-am:hover{background:#FFC24D}
 .b-pu{background:#FFB020;color:#1B1300}.b-pu:hover{background:#FFC24D}
-.b-teal{background:#0D9488;color:#fff}.b-teal:hover{background:#0F766E}
-.b-sm{padding:7px 12px;font-size:12.5px}
-.b-xs{padding:6px 10px;font-size:12px;border-radius:9px}
+.b-teal{background:#0B7F63;color:#fff}.b-teal:hover{background:#0B7F63}
+.b-sm{padding:7px 12px;font-size:13px}
+.b-xs{padding:6px 10px;font-size:13px;border-radius:9px}
 .kg{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:18px}
 .kc{background:#fff;border:1px solid var(--bd);border-radius:18px;padding:18px 20px}
 .stat{background:#fff;border:1px solid var(--bd);border-radius:18px;padding:16px 18px;display:flex;align-items:center;gap:13px;min-width:0}
 .stat>div:last-child{min-width:0}
 .stat>div:last-child>div:first-child{white-space:nowrap;font-size:clamp(14px,1.25vw,18px)!important}
-.stat-i{width:42px;height:42px;border-radius:13px;display:grid;place-items:center;font-size:18px;flex-shrink:0}
-.stat-l{font-size:12.5px;color:var(--mu);margin-top:3px}
-.ki{width:42px;height:42px;border-radius:13px;display:flex;align-items:center;justify-content:center;font-size:18px;margin-bottom:10px}
-.kv{font-family:'Sora',sans-serif;font-size:21px;font-weight:700;letter-spacing:-.5px;color:var(--nv)}
-.kl{font-size:12.5px;color:var(--mu);margin-top:2px}
-.kd{font-size:12px;margin-top:4px;color:var(--mu)}
+.stat-i{width:42px;height:42px;border-radius:13px;display:grid;place-items:center;font-size:20px;flex-shrink:0}
+.stat-l{font-size:13px;color:var(--mu);margin-top:3px}
+.ki{width:42px;height:42px;border-radius:13px;display:flex;align-items:center;justify-content:center;font-size:20px;margin-bottom:10px}
+.kv{font-family:'Sora',sans-serif;font-size:20px;font-weight:700;letter-spacing:-.5px;color:var(--nv)}
+.kl{font-size:13px;color:var(--mu);margin-top:2px}
+.kd{font-size:13px;margin-top:4px;color:var(--mu)}
 .card{background:#fff;border:1px solid var(--bd);border-radius:18px;overflow:hidden}
 .ch{padding:16px 20px;border-bottom:1px solid var(--bd);display:flex;align-items:center;justify-content:space-between;gap:10px}
-.ct{font-family:'Sora',sans-serif;font-size:14.5px;font-weight:700;color:var(--nv)}
+.ct{font-family:'Sora',sans-serif;font-size:14px;font-weight:700;color:var(--nv)}
 .cp{padding:16px 18px}
 .tw{overflow-x:auto}
 table{width:100%;border-collapse:collapse}
 thead tr{background:#F8FAFC}
-th{text-align:left;padding:11px 14px;font-size:12px;font-weight:500;color:var(--mu);border-bottom:1px solid var(--bd);white-space:nowrap}
+th{text-align:left;padding:11px 14px;font-size:13px;font-weight:500;color:var(--mu);border-bottom:1px solid var(--bd);white-space:nowrap}
 td{padding:12px 14px;font-size:13px;border-bottom:1px solid #F1F5F9;white-space:nowrap;vertical-align:middle;font-variant-numeric:tabular-nums}
-tbody tr:hover{background:#FAFBFE}
+tbody tr:hover{background:#F8FAFC}
 tbody tr:last-child td{border-bottom:none}
-.bdg{display:inline-flex;align-items:center;gap:4px;padding:3px 9px;border-radius:20px;font-size:11px;font-weight:700}
+.bdg{display:inline-flex;align-items:center;gap:4px;padding:3px 9px;border-radius:20px;font-size:13px;font-weight:700}
 .bdt{width:5px;height:5px;border-radius:50%}
 .fstrip{display:flex;align-items:center;gap:8px;margin-bottom:14px;flex-wrap:wrap}
-.fsel{border:1px solid var(--bd);border-radius:11px;padding:9px 11px;font-size:12.5px;color:var(--tx);outline:none;background:#fff;cursor:pointer}
+.fsel{border:1px solid var(--bd);border-radius:11px;padding:9px 11px;font-size:13px;color:var(--tx);outline:none;background:#fff;cursor:pointer}
 .srch{position:relative}
 .srch input{border:1px solid var(--bd);border-radius:11px;padding:9px 11px 9px 34px;font-size:13px;outline:none;width:210px;background:#fff;transition:all .15s}
 .srch span{position:absolute;left:9px;top:50%;transform:translateY(-50%);color:var(--mu);font-size:13px;pointer-events:none}
 .ss{display:flex;gap:12px;margin-bottom:16px;flex-wrap:wrap}
 .sp{background:#fff;border:1px solid var(--bd);border-radius:16px;padding:14px 18px;min-width:130px;flex:1}
-.spl{font-size:12.5px;color:var(--mu)}
-.spv{font-family:'Sora',sans-serif;font-size:19px;letter-spacing:-.4px;font-weight:700;color:var(--nv);margin-top:1px}
+.spl{font-size:13px;color:var(--mu)}
+.spv{font-family:'Sora',sans-serif;font-size:20px;letter-spacing:-.4px;font-weight:700;color:var(--nv);margin-top:1px}
 .mov{position:fixed;inset:0;background:#00000070;display:flex;align-items:center;justify-content:center;z-index:200;padding:16px;backdrop-filter:blur(2px)}
-.mod{background:#fff;border-radius:20px;width:100%;max-width:740px;max-height:90vh;overflow-y:auto;box-shadow:0 24px 60px #0000003a}
+.mod{background:#fff;border-radius:20px;width:100%;max-width:740px;max-height:90vh;overflow-y:auto;box-shadow:0 24px 60px #0000003A}
 .mod-sm{max-width:480px}
 .mod-lg{max-width:920px}
 .mh{padding:16px 20px;border-bottom:1px solid var(--bd);display:flex;align-items:center;justify-content:space-between;position:sticky;top:0;background:#fff;z-index:1;border-radius:20px 20px 0 0}
@@ -273,14 +274,14 @@ tbody tr:last-child td{border-bottom:none}
 .fg3{grid-template-columns:1fr 1fr 1fr}
 .fg4{grid-template-columns:1fr 1fr 1fr 1fr}
 .fgp{display:flex;flex-direction:column;gap:4px}
-.flab{font-size:12.5px;font-weight:500;color:var(--mu)}
+.flab{font-size:13px;font-weight:500;color:var(--mu)}
 .flab .r{color:var(--rd)}
-.fc{border:1px solid #D5DCE7;border-radius:11px;padding:10px 12px;font-size:13px;color:var(--tx);outline:none;transition:border .15s;background:#fff;width:100%}
-.fc:focus,.srch input:focus,.fsel:focus,.lin:focus{border-color:#2F6BE0;box-shadow:0 0 0 3px #2F6BE022}
-.fc-b{background:#EFF6FF;border-color:#93C5FD;color:#1D4ED8;font-weight:700}
-.fc-g{background:#F0FDF4;border-color:#86EFAC;color:#166534;font-weight:700}
+.fc{border:1px solid #CBD5E1;border-radius:11px;padding:10px 12px;font-size:13px;color:var(--tx);outline:none;transition:border .15s;background:#fff;width:100%}
+.fc:focus,.srch input:focus,.fsel:focus,.lin:focus{border-color:#1E40AF;box-shadow:0 0 0 3px #1E40AF22}
+.fc-b{background:#EFF6FF;border-color:#BFDBFE;color:#1D4ED8;font-weight:700}
+.fc-g{background:#F0FDF4;border-color:#BBF7D0;color:#166534;font-weight:700}
 .sec{background:var(--lt);border:1px solid var(--bd);border-radius:14px;padding:16px;margin-bottom:12px}
-.sec-t{font-family:'Sora',sans-serif;font-size:13.5px;font-weight:700;color:var(--nv);margin-bottom:10px}
+.sec-t{font-family:'Sora',sans-serif;font-size:13px;font-weight:700;color:var(--nv);margin-bottom:10px}
 .lhdr{border-radius:16px;padding:18px 20px;margin-bottom:13px;display:flex;justify-content:space-between;align-items:center}
 .lp{font-family:'Sora',sans-serif;font-size:14px;font-weight:700}
 .lb{font-family:'Sora',sans-serif;font-size:20px;font-weight:800;color:var(--am2)}
@@ -288,21 +289,21 @@ tbody tr:last-child td{border-bottom:none}
 .bg2{display:flex;align-items:flex-end;gap:3px;flex:1}
 .bbar{border-radius:4px 4px 0 0;min-width:10px;cursor:pointer}
 .blabs{display:flex;justify-content:space-around;margin-top:5px}
-.blab{font-size:10px;color:var(--mu);text-align:center;flex:1}
+.blab{font-size:13px;color:var(--mu);text-align:center;flex:1}
 .rg{display:grid;grid-template-columns:repeat(3,1fr);gap:13px}
 .rc{background:#fff;border:1px solid var(--bd);border-radius:12px;padding:16px;transition:all .15s}
-.rc:hover{border-color:#6366F1;box-shadow:0 4px 18px #6366f115;transform:translateY(-2px)}
+.rc:hover{border-color:#1D4ED8;box-shadow:0 4px 18px #1D4ED815;transform:translateY(-2px)}
 .rci{width:42px;height:42px;border-radius:11px;display:flex;align-items:center;justify-content:center;font-size:20px;margin-bottom:10px}
 .tog{width:38px;height:21px;border-radius:20px;cursor:pointer;position:relative;border:none;transition:background .2s}
-.tog::after{content:"";position:absolute;width:15px;height:15px;border-radius:50%;background:#fff;top:3px;left:3px;transition:transform .2s;box-shadow:0 1px 3px #0003}
+.tog::after{content:"";position:absolute;width:15px;height:15px;border-radius:50%;background:#fff;top:3px;left:3px;transition:transform .2s;box-shadow:0 1px 3px #00000033}
 .tog.on{background:var(--gn)}.tog.on::after{transform:translateX(17px)}
 .tog.off{background:#CBD5E1}
 .pp{display:inline-flex;align-items:center;gap:6px;border-radius:8px;padding:5px 11px;margin-bottom:12px;font-size:13px;font-weight:700}
-.lw{min-height:100vh;display:flex;align-items:center;justify-content:center;background:radial-gradient(80% 90% at 85% 0%,#23457F 0%,transparent 60%),#0D1A33}
-.lc{background:#fff;border-radius:20px;padding:42px;width:420px;box-shadow:0 32px 80px #0000004d}
+.lw{min-height:100vh;display:flex;align-items:center;justify-content:center;background:radial-gradient(80% 90% at 85% 0%,#243558 0%,transparent 60%),#0D1A33}
+.lc{background:#fff;border-radius:20px;padding:42px;width:420px;box-shadow:0 32px 80px #0000004D}
 .lin{width:100%;border:1.5px solid var(--bd);border-radius:9px;padding:11px 13px;font-size:14px;color:var(--tx);outline:none;transition:all .18s;background:var(--bg)}
 .lin:focus{border-color:var(--nv);background:#fff}
-.lbtn{width:100%;background:#FFB020;color:#1B1300;border:none;border-radius:12px;padding:13px;font-size:15px;font-weight:700;font-family:'Sora',sans-serif;cursor:pointer;transition:all .18s;margin-top:8px}
+.lbtn{width:100%;background:#FFB020;color:#1B1300;border:none;border-radius:12px;padding:13px;font-size:16px;font-weight:700;font-family:'Sora',sans-serif;cursor:pointer;transition:all .18s;margin-top:8px}
 .lbtn:hover{background:#FFC24D;transform:translateY(-1px)}
 .g2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
 .g23{display:grid;grid-template-columns:2fr 1fr;gap:14px}
@@ -312,12 +313,12 @@ tbody tr:last-child td{border-bottom:none}
 .toast{position:fixed;top:18px;right:18px;z-index:999;background:#fff;border:1px solid var(--bd);border-radius:12px;padding:12px 16px;box-shadow:0 8px 24px #00000020;display:flex;align-items:center;gap:10px;font-size:13px;font-weight:600;border-left:4px solid var(--gn);min-width:280px;animation:tin .25s ease}
 @keyframes tin{from{opacity:0;transform:translateX(40px)}to{opacity:1;transform:none}}
 hr.dv{border:none;border-top:1px solid var(--bd);margin:14px 0}
-.tabs{display:flex;gap:4px;margin-bottom:16px;background:#E6EBF3;border-radius:14px;padding:4px;max-width:100%;overflow-x:auto;scrollbar-width:none}
+.tabs{display:flex;gap:4px;margin-bottom:16px;background:#E4E9F1;border-radius:14px;padding:4px;max-width:100%;overflow-x:auto;scrollbar-width:none}
 .tab{padding:9px 16px;font-size:13px;font-weight:600;cursor:pointer;border:none;background:none;color:var(--mu);border-radius:11px;white-space:nowrap;flex-shrink:0;transition:background .15s}
 .tab:hover{color:var(--nv)}
 .tab.on{color:var(--nv);background:#fff;box-shadow:0 1px 3px #0D1A3322}
-.adv-warn{background:#FFFBEB;border:1px solid #FDE68A;border-radius:8px;padding:4px 9px;font-size:11px;color:#B45309;font-weight:700}
-.adv-ok{background:#F0FDF4;border:1px solid #BBF7D0;border-radius:8px;padding:4px 9px;font-size:11px;color:#166534;font-weight:700}
+.adv-warn{background:#FFFBEB;border:1px solid #FDE68A;border-radius:8px;padding:4px 9px;font-size:13px;color:#B45309;font-weight:700}
+.adv-ok{background:#F0FDF4;border:1px solid #BBF7D0;border-radius:8px;padding:4px 9px;font-size:13px;color:#166534;font-weight:700}
 
 /* ── HAMBURGER ──────────────────────────────────────────── */
 .hmb{display:none;flex-direction:column;gap:5px;cursor:pointer;padding:6px;border-radius:8px;border:none;background:var(--bg)}
@@ -362,7 +363,7 @@ hr.dv{border:none;border-top:1px solid var(--bd);margin:14px 0}
   .kc{padding:12px 13px}
   .kv{font-size:16px}
   .stat{padding:13px;gap:10px}
-  .stat-i{width:34px;height:34px;border-radius:11px;font-size:15px}
+  .stat-i{width:34px;height:34px;border-radius:11px;font-size:16px}
   .spv{font-size:16px}
   .sp{padding:12px 14px}
 
@@ -371,7 +372,7 @@ hr.dv{border:none;border-top:1px solid var(--bd);margin:14px 0}
 
   /* Filter strip: wrap */
   .fstrip{flex-wrap:wrap;gap:6px}
-  .fstrip .btn{font-size:12px;padding:7px 11px}
+  .fstrip .btn{font-size:13px;padding:7px 11px}
   .srch input{width:100% !important}
   .srch{flex:1 1 100%;min-width:0}
   .fsel{flex:1 1 40%;min-width:0}
@@ -388,12 +389,12 @@ hr.dv{border:none;border-top:1px solid var(--bd);margin:14px 0}
 
   /* Tables: scroll */
   .tw{overflow-x:auto;-webkit-overflow-scrolling:touch}
-  td,th{font-size:12px;padding:8px 10px}
+  td,th{font-size:13px;padding:8px 10px}
 
   /* Cards */
   .card{border-radius:10px}
   .ch{flex-wrap:wrap;gap:8px;padding:11px 13px}
-  .ch .btn{font-size:11px;padding:5px 9px}
+  .ch .btn{font-size:13px;padding:5px 9px}
 
   /* Modal: full screen */
   .mov{padding:0;align-items:flex-end}
@@ -424,8 +425,8 @@ hr.dv{border:none;border-top:1px solid var(--bd);margin:14px 0}
   .resp-6col{grid-template-columns:repeat(3,1fr) !important}
 
   /* Payroll table action buttons */
-  .b-xs{padding:3px 7px;font-size:10px}
-  .resp-report-grid .btn{min-height:40px;font-size:12.5px;border-radius:11px}
+  .b-xs{padding:3px 7px;font-size:13px}
+  .resp-report-grid .btn{min-height:40px;font-size:13px;border-radius:11px}
   .rep-dl{align-items:flex-start !important}
   .rep-dl>div{text-align:left !important}
 }
@@ -473,7 +474,7 @@ hr.dv{border:none;border-top:1px solid var(--bd);margin:14px 0}
   td,th{white-space:nowrap}
 
   /* Action buttons in tables: smaller */
-  .b-xs{padding:2px 6px;font-size:10px}
+  .b-xs{padding:2px 6px;font-size:13px}
 
   /* Modal footer: stack buttons */
   .mft{flex-wrap:wrap;gap:8px}
@@ -499,6 +500,80 @@ hr.dv{border:none;border-top:1px solid var(--bd);margin:14px 0}
   div[style*="repeat(4,1fr)"]{grid-template-columns:repeat(2,1fr) !important}
   .fg3{grid-template-columns:1fr 1fr}
 }
+
+/* ── ONE LOOK FOR EVERY PAGE (Dec 2026) ─────────────────────
+   Text sizes: 13 small, 14 body, 16 titles, 20 figures, 26 big figures.
+   Colours: navy, amber for the main button, blue for client money,
+   orange for vendor money, green for profit and paid, red for late and remove. */
+:root{--bl:#1D4ED8;--bl-t:#EFF6FF;--or:#C2410C;--or-t:#FFF7ED;--gn-t:#F0FDF4;--rd-t:#FEF2F2;--am-t:#FFFBEB;--sh:0 1px 2px #0D1A330F,0 4px 14px -6px #0D1A331A}
+body{line-height:1.45;-webkit-font-smoothing:antialiased}
+.sb-sub,.nbdg,.sb-role{font-size:13px}
+.nbdg{padding:1px 8px}
+
+/* Page header: title, one plain line, then the page's own buttons */
+.topbar{height:auto;min-height:68px;padding:12px 28px;gap:16px}
+.tb-title{font-size:20px;line-height:1.25;letter-spacing:-.3px;font-weight:700;margin:0}
+.tb-sub{font-size:14px;color:var(--mu);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tb-date{font-size:13px;color:var(--mu);background:var(--lt);padding:6px 12px;border-radius:999px;border:1px solid var(--bd);white-space:nowrap}
+.page{padding:24px 28px 40px}
+.b-main{background:#FFB020;color:#1B1300;font-weight:700;padding:10px 18px;box-shadow:0 1px 0 #0D1A331A}.b-main:hover{background:#FFC24D}
+.card,.stat,.kc,.sp{box-shadow:var(--sh)}
+.card{border-radius:16px}
+.ch{padding:14px 20px}
+.ct{font-size:16px}
+.fstrip{gap:10px;margin-bottom:16px}
+
+/* Calm tables: quiet headings, numbers on the right, one ⋯ menu per row */
+th{font-size:13px;font-weight:600;color:var(--mu);background:var(--lt);padding:11px 16px}
+td{font-size:14px;padding:12px 16px;border-bottom:1px solid #F1F5F9}
+th[data-num],td[data-num]{text-align:right}
+tbody tr{transition:background .12s}
+tbody tr:hover{background:#F8FAFC}
+tr.row-go{cursor:pointer}
+tr.row-go:hover td:nth-child(2){color:var(--bl)}
+.rm-cell{width:52px;text-align:right}
+.rm{display:inline-flex}
+.rm-btn{width:34px;height:34px;border-radius:10px;border:1px solid transparent;background:none;color:var(--mu);cursor:pointer;display:grid;place-items:center}
+.rm-btn:hover,.rm-btn[aria-expanded="true"]{background:var(--bg);border-color:var(--bd);color:var(--nv)}
+.rm-btn:focus-visible{outline:2px solid #FFB020;outline-offset:2px}
+.rm-menu{position:fixed;z-index:300;min-width:210px;background:#fff;border:1px solid var(--bd);border-radius:14px;padding:6px;box-shadow:0 18px 40px -16px #0D1A3366;display:flex;flex-direction:column;gap:2px}
+.rm-menu .btn,.rm-menu a.btn{width:100%;justify-content:flex-start;background:none;border:0;color:var(--tx);font-size:14px;font-weight:500;padding:9px 12px;border-radius:9px;text-decoration:none}
+.rm-menu .btn:hover,.rm-menu .btn:focus-visible{background:var(--bg);outline:none}
+.rm-menu .btn.b-r{color:var(--rd)}.rm-menu .btn.b-r:hover{background:var(--rd-t)}
+.gst-tag{margin-left:8px;font-size:13px;font-weight:600;color:var(--bl);background:var(--bl-t);border:1px solid #BFDBFE;padding:1px 8px;border-radius:999px;vertical-align:1px}
+
+/* Phone: bottom bar for the main pages */
+.pbar{display:none}
+@media(max-width:768px){
+  .topbar{min-height:60px;padding:10px 14px}
+  .tb-title{font-size:16px}
+  .tb-sub{display:block;font-size:13px}
+  .tb-date{display:none}
+  .page{padding:14px 12px calc(88px + env(safe-area-inset-bottom))}
+  .pbar{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:120;background:#fff;border-top:1px solid var(--bd);padding:6px 6px calc(6px + env(safe-area-inset-bottom));box-shadow:0 -6px 20px -12px #0D1A3340}
+  .pbar button{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;border:0;background:none;color:var(--mu);font-size:13px;font-weight:600;padding:6px 2px;border-radius:12px;cursor:pointer;min-height:52px}
+  .pbar button.on{color:var(--nv);background:var(--am-t)}
+  .pbar button.on svg{color:#C77700}
+  .b-main{padding:11px 16px}
+  .aq-fab{bottom:calc(84px + env(safe-area-inset-bottom))!important}
+  .toast{top:auto;bottom:calc(84px + env(safe-area-inset-bottom));left:12px;right:12px}
+
+  /* Tables become cards: one card per row, the column name on the left */
+  table[data-cards],table[data-cards] tbody,table[data-cards] tr,table[data-cards] td{display:block;width:100%}
+  table[data-cards] thead{display:none}
+  table[data-cards] tbody tr{position:relative;background:#fff;border:1px solid var(--bd);border-radius:14px;margin:0 0 10px;padding:10px 14px;box-shadow:var(--sh)}
+  .tw:has(table[data-cards]){padding:10px 10px 0;background:var(--bg)}
+  table[data-cards] td{display:flex;justify-content:space-between;align-items:center;gap:14px;padding:5px 0;border:0;white-space:normal;text-align:right;font-size:14px}
+  table[data-cards] td::before{content:attr(data-label);flex-shrink:0;text-align:left;font-size:13px;font-weight:500;color:var(--mu)}
+  table[data-cards] td[data-label=""]::before{content:none}
+  table[data-cards] td[data-label="#"]{display:none}
+  table[data-cards] td:nth-child(2){font-size:16px;font-weight:700;color:var(--nv)}
+  table[data-cards] td.rm-cell{position:absolute;top:6px;right:6px;width:auto;padding:0}
+  table[data-cards] td:nth-child(2){padding-right:40px}
+  table[data-cards] tr:hover{background:#fff}
+  table[data-cards] tfoot,table[data-cards] tfoot tr,table[data-cards] tfoot td{display:block;width:100%}
+}
+
 `;
 
 // ─── SHARED COMPONENTS ─────────────────────────────────────
@@ -522,7 +597,7 @@ const Choices = ({label,options,value,onPick,faded=false}) => (
   <div role="group" aria-label={label} style={{opacity:faded?.5:1,display:"flex",border:"1px solid var(--bd)",borderRadius:11,overflow:"hidden",background:"#fff"}}>
     {options.map(([v,text],i)=>(
       <button key={v} type="button" aria-pressed={value===v} onClick={()=>onPick(v)}
-        style={{flex:1,minHeight:42,padding:"0 6px",border:0,borderLeft:i?"1px solid var(--bd)":0,cursor:"pointer",fontSize:13.5,fontWeight:value===v?700:500,
+        style={{flex:1,minHeight:42,padding:"0 6px",border:0,borderLeft:i?"1px solid var(--bd)":0,cursor:"pointer",fontSize:13,fontWeight:value===v?700:500,
           background:value===v?"#1B2A4A":"transparent",color:value===v?"#fff":"var(--tx)"}}>{text}</button>
     ))}
   </div>
@@ -694,10 +769,10 @@ const TripModal = ({init,clients,vendors,vehicles,staff=[],trips=[],customVtypes
   const builtyNote = isEdit&&builtyKey(init.builty)===builtyKey(f.builty) ? "" : builtyMessage(f.builty,tripsWithBuilty(trips,f.builty,isEdit?f.id:null));
   // Freight mode toggle helper
   const ModeBtn = ({mode, current, onChange, labels}) => (
-    <div style={{display:"flex",gap:0,marginBottom:10,borderRadius:7,overflow:"hidden",border:"1.5px solid #E2E8F0"}}>
+    <div style={{display:"flex",gap:0,marginBottom:10,borderRadius:7,overflow:"hidden",border:"1.5px solid #E4E9F1"}}>
       {["lumpSum","perTon"].map(m=>(
         <button key={m} type="button"
-          style={{flex:1,padding:"5px 0",fontSize:11,fontWeight:700,cursor:"pointer",border:"none",
+          style={{flex:1,padding:"5px 0",fontSize:13,fontWeight:700,cursor:"pointer",border:"none",
             background:current===m?"#1B2A4A":"#F8FAFC",
             color:current===m?"#fff":"#64748B",transition:"all .15s"}}
           onClick={()=>onChange(m)}>
@@ -983,45 +1058,45 @@ const TripModal = ({init,clients,vendors,vehicles,staff=[],trips=[],customVtypes
 // The one trip form: three numbered parts, the same box sizes everywhere, and the totals always in view.
 const TF_CSS = `
 .tf .mb{padding:14px 20px 6px}
-.tf-added{font-size:12px;font-weight:600;opacity:.85}
-.tf-info{background:#EFF6FF;border:1px solid #BFDBFE;color:#1E3A8A;border-radius:10px;padding:9px 12px;font-size:12.5px;line-height:1.5;margin-bottom:12px}
+.tf-added{font-size:13px;font-weight:600;opacity:.85}
+.tf-info{background:#EFF6FF;border:1px solid #BFDBFE;color:#1E40AF;border-radius:10px;padding:9px 12px;font-size:13px;line-height:1.5;margin-bottom:12px}
 .tf-sec{border:1px solid var(--bd);border-radius:14px;padding:14px 16px 16px;margin-bottom:12px;background:#fff}
 .tf-sec h3{display:flex;align-items:center;gap:9px;font:700 14px 'Sora',sans-serif;color:var(--nv);margin:0 0 12px}
-.tf-sec h3 span{width:24px;height:24px;border-radius:50%;background:var(--nv);color:#fff;display:grid;place-items:center;font-size:12px}
+.tf-sec h3 span{width:24px;height:24px;border-radius:50%;background:var(--nv);color:#fff;display:grid;place-items:center;font-size:13px}
 .tf-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px 14px;align-items:start}
 .tf-grid+.tf-grid,.tf-jobs+.tf-grid,.tf-money+.tf-grid{margin-top:12px}
 .tf-box{display:flex;flex-direction:column;gap:5px;min-width:0}
 .tf-box.need .fc{border-color:#DC2626;background:#FEF2F2}
-.tf-lab{font-size:12px;font-weight:600;color:var(--mu)}
+.tf-lab{font-size:13px;font-weight:600;color:var(--mu)}
 .tf-lab i{color:#DC2626;font-style:normal}
 .tf .fc{height:40px;padding:0 11px;font-size:14px}
 .tf-pick{display:flex;gap:6px;min-width:0}.tf-pick>.fc{flex:1;min-width:0}
-.tf-plus{flex:0 0 40px;height:40px;border:1px solid #D5DCE7;border-radius:11px;background:#F8FAFC;color:var(--nv);font-size:18px;font-weight:700;cursor:pointer}
+.tf-plus{flex:0 0 40px;height:40px;border:1px solid #CBD5E1;border-radius:11px;background:#F8FAFC;color:var(--nv);font-size:20px;font-weight:700;cursor:pointer}
 .tf-plus:hover{border-color:var(--nv)}
 .tf-add,.tf-driver{display:flex;gap:6px;flex-wrap:wrap}.tf-add .fc{flex:1;min-width:120px}.tf-driver .fc{flex:1 1 120px}
 .tf-ok{height:40px;padding:0 14px;border:0;border-radius:11px;background:var(--gn);color:#fff;font-weight:700;cursor:pointer}
-.tf-no{height:40px;width:40px;border:1px solid #D5DCE7;border-radius:11px;background:#fff;cursor:pointer}
-.tf-hint{font-size:11.5px;color:var(--mu);line-height:1.35}
-.tf-warn{font-size:11.5px;color:#B45309;font-weight:600;line-height:1.35}
-.tf-tick{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--tx);margin-top:4px}.tf-tick input{width:17px;height:17px;accent-color:#1D4ED8}
+.tf-no{height:40px;width:40px;border:1px solid #CBD5E1;border-radius:11px;background:#fff;cursor:pointer}
+.tf-hint{font-size:13px;color:var(--mu);line-height:1.35}
+.tf-warn{font-size:13px;color:#B45309;font-weight:600;line-height:1.35}
+.tf-tick{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--tx);margin-top:4px}.tf-tick input{width:17px;height:17px;accent-color:#1D4ED8}
 .tf-jobs{margin-top:12px;padding:10px 12px;border-radius:12px;background:var(--lt)}
 .tf-jobs>div{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:8px;margin-top:8px}
 .tf-jobs button{text-align:start;padding:8px 11px;border:1.5px solid var(--bd);border-radius:10px;background:#fff;cursor:pointer;font-family:inherit;display:flex;flex-direction:column;gap:1px;color:var(--nv)}
 .tf-jobs button[aria-pressed=true]{border-color:var(--am);background:#FFFBEB}
-.tf-jobs strong{font-size:13px}.tf-jobs span{font-size:12px;color:var(--tx)}.tf-jobs small{font-size:11px;color:var(--mu)}
+.tf-jobs strong{font-size:13px}.tf-jobs span{font-size:13px;color:var(--tx)}.tf-jobs small{font-size:13px;color:var(--mu)}
 .tf-money{display:flex;flex-direction:column;gap:8px}
 .tf-mrow{display:grid;grid-template-columns:minmax(120px,1fr) minmax(0,1.3fr) minmax(0,1.3fr);gap:10px 14px;align-items:center}
-.tf-mrow.head b{font-size:12.5px;color:var(--nv)}
-.tf-mode{display:flex;border:1px solid #D5DCE7;border-radius:11px;overflow:hidden;height:40px}
-.tf-mode button{flex:1;border:0;background:#fff;font-size:12.5px;font-weight:600;color:var(--mu);cursor:pointer}
-.tf-mode button+button{border-left:1px solid #D5DCE7}
+.tf-mrow.head b{font-size:13px;color:var(--nv)}
+.tf-mode{display:flex;border:1px solid #CBD5E1;border-radius:11px;overflow:hidden;height:40px}
+.tf-mode button{flex:1;border:0;background:#fff;font-size:13px;font-weight:600;color:var(--mu);cursor:pointer}
+.tf-mode button+button{border-left:1px solid #CBD5E1}
 .tf-mode button[aria-pressed=true]{background:var(--nv);color:#fff}
 .tf-auto{height:40px;display:flex;align-items:center;padding:0 11px;border-radius:11px;background:var(--lt);font-weight:700;color:var(--nv);font-variant-numeric:tabular-nums}
-.tf-checks{border:1px solid #FDE68A;background:#FFFBEB;border-radius:12px;padding:9px 12px;font-size:12.5px;color:#92400E;display:flex;flex-direction:column;gap:3px;margin-bottom:8px}
-.tf-checks .bad{color:#B91C1C;font-weight:700}
+.tf-checks{border:1px solid #FDE68A;background:#FFFBEB;border-radius:12px;padding:9px 12px;font-size:13px;color:#92400E;display:flex;flex-direction:column;gap:3px;margin-bottom:8px}
+.tf-checks .bad{color:#DC2626;font-weight:700}
 .tf-foot{position:sticky;bottom:0;background:#fff;border-top:1px solid var(--bd);padding:10px 20px 12px;display:flex;align-items:center;gap:14px;flex-wrap:wrap;z-index:1}
 .tf-sum{display:flex;gap:18px;flex:1;min-width:0;flex-wrap:wrap}
-.tf-sum div{display:flex;flex-direction:column}.tf-sum small{font-size:11px;color:var(--mu)}.tf-sum b{font-size:15px;color:var(--nv);font-variant-numeric:tabular-nums}
+.tf-sum div{display:flex;flex-direction:column}.tf-sum small{font-size:13px;color:var(--mu)}.tf-sum b{font-size:16px;color:var(--nv);font-variant-numeric:tabular-nums}
 .tf-sum .good b{color:#166534}.tf-sum .warn b{color:#B45309}.tf-sum .bad b{color:#DC2626}
 .tf-btns{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
 /* App colours: navy for trip, amber for vehicle, blue for the client, orange for the vendor, green for profit */
@@ -1031,19 +1106,19 @@ const TF_CSS = `
 .tf-sec.money{border-top-color:var(--gn)}.tf-sec.money h3 span{background:var(--gn)}
 .tf-sec h3 span{background:var(--nv)}
 .tf-plus{background:#FFB020;border-color:#FFB020;color:#1B1300}.tf-plus:hover{background:#FFC24D;border-color:#FFC24D}
-.tf-jobs{background:#FFF7E6;border:1px solid #FDE3A7}
-.tf-jobs button[aria-pressed=true]{border-color:#FFB020;background:#FFF1D6}
+.tf-jobs{background:#FFFBEB;border:1px solid #FED7AA}
+.tf-jobs button[aria-pressed=true]{border-color:#FFB020;background:#FFFBEB}
 .tf-mrow.head b{padding:6px 10px;border-radius:9px;text-align:center}
-.tf-mrow.head b:nth-child(2){background:#DBEAFE;color:#1D4ED8}.tf-mrow.head b:nth-child(3){background:#FFEDD5;color:#B45309}
-.tf-mrow>:nth-child(2) .fc,.tf-mrow>.fc:nth-child(2){background:#F5F9FF;border-color:#BFDBFE}
-.tf-mrow>:nth-child(3) .fc,.tf-mrow>.fc:nth-child(3){background:#FFFAF3;border-color:#FED7AA}
+.tf-mrow.head b:nth-child(2){background:#DBEAFE;color:#1D4ED8}.tf-mrow.head b:nth-child(3){background:#FFFBEB;color:#B45309}
+.tf-mrow>:nth-child(2) .fc,.tf-mrow>.fc:nth-child(2){background:#F1F5F9;border-color:#BFDBFE}
+.tf-mrow>:nth-child(3) .fc,.tf-mrow>.fc:nth-child(3){background:#FFF7ED;border-color:#FED7AA}
 .tf-mrow>.tf-mode:nth-child(2) button[aria-pressed=true]{background:#1D4ED8}
 .tf-mrow>.tf-mode:nth-child(3) button[aria-pressed=true]{background:#C2410C}
-.tf-mrow>output:nth-child(2){background:#DBEAFE;color:#1D4ED8}.tf-mrow>output:nth-child(3){background:#FFEDD5;color:#B45309}
+.tf-mrow>output:nth-child(2){background:#DBEAFE;color:#1D4ED8}.tf-mrow>output:nth-child(3){background:#FFFBEB;color:#B45309}
 .tf-foot{background:linear-gradient(90deg,#0D1A33,#1B2A4A);border-top:0}
 .tf-sum small{color:#B6C0D3}.tf-sum b{color:#fff}
-.tf-sum .good b{color:#4ADE80}.tf-sum .warn b{color:#FCD34D}.tf-sum .bad b{color:#FCA5A5}
-.tf-foot .b-o{background:transparent;color:#fff;border-color:#ffffff55}.tf-foot .b-o:hover{background:#ffffff1a}
+.tf-sum .good b{color:#16A34A}.tf-sum .warn b{color:#FFC24D}.tf-sum .bad b{color:#FECACA}
+.tf-foot .b-o{background:transparent;color:#fff;border-color:#FFFFFF55}.tf-foot .b-o:hover{background:#FFFFFF1A}
 .tf-foot .b-p{background:#FFB020;color:#1B1300}.tf-foot .b-p:hover{background:#FFC24D}
 @media(max-width:760px){
   .tf-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -1081,7 +1156,7 @@ const PaymentModal = ({party,type,onClose,onSave,initPayment=null,customBanks:pr
       <div className="mb">
         <div style={{background:"var(--bg)",borderRadius:9,padding:"11px 14px",marginBottom:14}}>
           <div style={{fontWeight:700,fontSize:14,color:"var(--nv)"}}>{party.name}</div>
-          <div style={{fontSize:12,color:"var(--mu)",marginTop:2}}>Balance: <strong style={{color:type==="client"?"var(--nv)":"var(--rd)"}}>{pkr(party.balance)}</strong></div>
+          <div style={{fontSize:13,color:"var(--mu)",marginTop:2}}>Balance: <strong style={{color:type==="client"?"var(--nv)":"var(--rd)"}}>{pkr(party.balance)}</strong></div>
         </div>
         <div className="fg" style={{gap:11}}>
           <div className="fg fg2">
@@ -1095,7 +1170,7 @@ const PaymentModal = ({party,type,onClose,onSave,initPayment=null,customBanks:pr
               {f.bank&&f.bank.trim()&&!allBanks.includes(f.bank.trim())&&(
                 <button type="button" title="Save this bank to your list"
                   onClick={()=>saveBankLocal(f.bank.trim())}
-                  style={{padding:"0 9px",background:"var(--am)",color:"#fff",border:"none",borderRadius:7,cursor:"pointer",fontSize:11,fontWeight:700,flexShrink:0,whiteSpace:"nowrap"}}>
+                  style={{padding:"0 9px",background:"var(--am)",color:"#fff",border:"none",borderRadius:7,cursor:"pointer",fontSize:13,fontWeight:700,flexShrink:0,whiteSpace:"nowrap"}}>
                   + Save
                 </button>
               )}
@@ -1103,7 +1178,7 @@ const PaymentModal = ({party,type,onClose,onSave,initPayment=null,customBanks:pr
             <datalist id="bank-opts-list">
               {allBanks.map(b=><option key={b} value={b}/>)}
             </datalist>
-            <div style={{fontSize:9,color:"var(--mu)",marginTop:2}}>Type any bank name. Click "+ Save" to add it to your list permanently.</div>
+            <div style={{fontSize:13,color:"var(--mu)",marginTop:2}}>Type any bank name. Click "+ Save" to add it to your list permanently.</div>
           </div>
           <div className="fg fg2">
             <div className="fgp"><label className="flab">Method</label>
@@ -1146,20 +1221,20 @@ const LedgerModal = ({party,entries,type,onClose,onPayment,canPay=true,onEditPay
       <div className="mb">
         <div className="lhdr" style={{background:HERO}}>
           <div>
-            <div style={{fontSize:10,color:"#fff8",marginBottom:3}}>{isC?"CLIENT":"VENDOR"} ACCOUNT STATEMENT</div>
+            <div style={{fontSize:13,color:"#FFFFFF88",marginBottom:3}}>{isC?"CLIENT":"VENDOR"} ACCOUNT STATEMENT</div>
             <div className="lp" style={{color:"#fff"}}>{party.name}</div>
-            <div style={{fontSize:11,color:"#fff8",marginTop:2}}>{party.phone||""}{party.bank?` | Bank: ${party.bank}`:""}</div>
+            <div style={{fontSize:13,color:"#FFFFFF88",marginTop:2}}>{party.phone||""}{party.bank?` | Bank: ${party.bank}`:""}</div>
           </div>
           <div style={{textAlign:"right"}}>
-            <div style={{fontSize:10,color:"#fff8",marginBottom:3}}>{isC?"RECEIVABLE":"PAYABLE"} BALANCE</div>
+            <div style={{fontSize:13,color:"#FFFFFF88",marginBottom:3}}>{isC?"RECEIVABLE":"PAYABLE"} BALANCE</div>
             <div className="lb">{pkr(Math.abs(bal))}</div>
           </div>
         </div>
         {wa && (
           <div style={{marginBottom:12,padding:"10px 12px",borderRadius:9,border:"1.5px solid #BBF7D0",background:"#F0FDF4",display:"flex",gap:10,alignItems:"center",flexWrap:"wrap"}}>
             <div style={{flex:1,minWidth:180}}>
-              <div style={{fontSize:12,fontWeight:800,color:"#166534"}}>WhatsApp payment reminder</div>
-              <div style={{fontSize:10,color:"#64748B",marginTop:2}}>
+              <div style={{fontSize:13,fontWeight:800,color:"#166534"}}>WhatsApp payment reminder</div>
+              <div style={{fontSize:13,color:"#64748B",marginTop:2}}>
                 {wa.waNumber ? `Opens chat with ${party.phone}` : "Add a phone number on the client to enable WhatsApp"}
               </div>
             </div>
@@ -1183,11 +1258,11 @@ const LedgerModal = ({party,entries,type,onClose,onPayment,canPay=true,onEditPay
           </select>
           <span style={{display:"flex",flex:"0 1 310px",gap:6,alignItems:"center"}}>
             <input type="date" aria-label="From date" className="fsel" style={{flex:"1 1 0",minWidth:0,marginBottom:0}} value={per.from} onChange={e=>setPer({mo:'',from:e.target.value,to:per.to})}/>
-            <span style={{fontSize:11,color:"var(--mu)"}}>to</span>
+            <span style={{fontSize:13,color:"var(--mu)"}}>to</span>
             <input type="date" aria-label="To date" className="fsel" style={{flex:"1 1 0",minWidth:0,marginBottom:0}} value={per.to} onChange={e=>setPer({mo:'',from:per.from,to:e.target.value})}/>
           </span>
           {some&&<button className="btn b-o b-sm" onClick={()=>setPer({mo:'',from:'',to:''})}>✕ Clear</button>}
-          {some&&<span style={{fontSize:11,color:"var(--mu)"}}>{led.trips} trips, {led.payments} payments</span>}
+          {some&&<span style={{fontSize:13,color:"var(--mu)"}}>{led.trips} trips, {led.payments} payments</span>}
         </div>
         <div className="tw">
           <table>
@@ -1203,26 +1278,26 @@ const LedgerModal = ({party,entries,type,onClose,onPayment,canPay=true,onEditPay
                 <td style={{textAlign:"right",fontWeight:800,fontFamily:"'Sora',sans-serif",color:led.opening>=0?"var(--nv)":"var(--rd)"}}>{pkr(led.opening)}</td></tr>}
               {led.rows.map((e,i)=>(
                 <tr key={e.id}>
-                  <td className="c-mu" style={{fontSize:10}}>{i+1}</td><td className="c-mu">{e.date}</td>
-                  <td style={{fontFamily:"monospace",fontSize:11,fontWeight:700,color:isC?"var(--nv)":"#6D28D9"}}>{e.vno}</td>
+                  <td className="c-mu" style={{fontSize:13}}>{i+1}</td><td className="c-mu">{e.date}</td>
+                  <td style={{fontFamily:"monospace",fontSize:13,fontWeight:700,color:isC?"var(--nv)":"#1D4ED8"}}>{e.vno}</td>
                   <td style={{maxWidth:220,whiteSpace:"normal"}}>
                     {e.desc}
-                    {e.detail&&<div style={{fontSize:10.5,color:"var(--mu)",marginTop:2}}>{e.detail}</div>}
-                    {e.editedAt&&<div style={{fontSize:9,color:"#94A3B8",marginTop:2}}>✏ Edited {e.editedAt} by {e.editedBy||'user'} (was {pkr(e.oldAmount||0)})</div>}
+                    {e.detail&&<div style={{fontSize:13,color:"var(--mu)",marginTop:2}}>{e.detail}</div>}
+                    {e.editedAt&&<div style={{fontSize:13,color:"#94A3B8",marginTop:2}}>✏ Edited {e.editedAt} by {e.editedBy||'user'} (was {pkr(e.oldAmount||0)})</div>}
                   </td>
                   <td className="c-nv fw7" style={{textAlign:"right"}}>
                     {e.debit?pkr(e.debit):"—"}
-                    {amountParts(e).length>1&&<div style={{fontSize:9.5,fontWeight:500,color:"#64748B",marginTop:2,lineHeight:1.45}}>
+                    {amountParts(e).length>1&&<div style={{fontSize:13,fontWeight:500,color:"#64748B",marginTop:2,lineHeight:1.45}}>
                       {amountParts(e).map(([l,v],j)=><div key={l} style={{color:v<0?"#B45309":"#64748B"}}>{v<0?"− ":j?"+ ":""}{l}: {pkr(Math.abs(v))}</div>)}
                     </div>}
                   </td>
-                  {!isC&&<td style={{textAlign:"right",fontSize:11,color:e.munshiyana?"#B45309":"var(--mu)"}}>{e.munshiyana?pkr(e.munshiyana):"—"}</td>}
+                  {!isC&&<td style={{textAlign:"right",fontSize:13,color:e.munshiyana?"#B45309":"var(--mu)"}}>{e.munshiyana?pkr(e.munshiyana):"—"}</td>}
                   <td className="c-gn fw7" style={{textAlign:"right"}}>
                     {e.credit?pkr(e.credit):"—"}
                     {e.credit>0&&canPay&&onEditPayment&&<button
                       onClick={()=>onEditPayment(e)}
                       title="Edit this payment"
-                      style={{marginLeft:6,background:"var(--am)",border:"none",borderRadius:5,padding:"2px 7px",fontSize:10,cursor:"pointer",color:"#fff",fontWeight:700}}>✏ Edit</button>}
+                      style={{marginLeft:6,background:"var(--am)",border:"none",borderRadius:5,padding:"2px 7px",fontSize:13,cursor:"pointer",color:"#fff",fontWeight:700}}>✏ Edit</button>}
                   </td>
                   <td style={{textAlign:"right",fontWeight:800,fontFamily:"'Sora',sans-serif",color:e.balance>=0?"var(--nv)":"var(--rd)"}}>{pkr(e.balance)}</td>
                 </tr>
@@ -1231,7 +1306,7 @@ const LedgerModal = ({party,entries,type,onClose,onPayment,canPay=true,onEditPay
               {some&&<tr style={{background:"var(--lt)",fontWeight:800}}><td colSpan={4} style={{textAlign:"right"}}>Total, {when}</td><td style={{textAlign:"right"}}>{pkr(led.debit)}</td>{!isC&&<td/>}<td style={{textAlign:"right"}}>{pkr(led.credit)}</td><td style={{textAlign:"right"}}>{pkr(led.closing)}</td></tr>}
             </tbody>
           </table>
-          {!isC&&<div style={{padding:"7px 11px",background:"#FFFBEB",borderTop:"1px solid #FDE68A",fontSize:10,color:"#92400E"}}>
+          {!isC&&<div style={{padding:"7px 11px",background:"#FFFBEB",borderTop:"1px solid #FDE68A",fontSize:13,color:"#92400E"}}>
             Payable = freight + halting + weigh station − munshiyana
           </div>}
         </div>
@@ -1280,7 +1355,7 @@ const MultiLineChart = ({data, lines, labels, h=200}) => {
         {Array.from({length:yTicks}).map((_,i)=>{
           const v=minV+(maxV-minV)*(i/(yTicks-1));
           const yp=H-((v-minV)/(maxV-minV||1))*(H-10)-5;
-          return <line key={i} x1={0} y1={yp} x2={W} y2={yp} stroke="#E2E8F0" strokeWidth="1"/>;
+          return <line key={i} x1={0} y1={yp} x2={W} y2={yp} stroke="#E4E9F1" strokeWidth="1"/>;
         })}
         {/* Area fills */}
         {lines.map(l=>(
@@ -1609,18 +1684,18 @@ const TripsPage = ({trips,setTrips,clients,setClients,vendors,setVendors,vehicle
           {[...new Set(trips.map(t=>t.date?.slice(0,4)).filter(Boolean))].sort().reverse().map(y=><option key={y} value={y}>{y}</option>)}
         </select>
         <input type="date" value={fFrom} onChange={e=>{sFFrom(e.target.value);sFMo("");sFYr("");}}
-          style={{padding:"5px 9px",borderRadius:7,border:"1.5px solid var(--bd)",fontSize:12,background:"var(--bg)",color:"var(--tx)",cursor:"pointer",fontFamily:"inherit"}}/>
-        <span style={{fontSize:11,color:"var(--mu)"}}>—</span>
+          style={{padding:"5px 9px",borderRadius:7,border:"1.5px solid var(--bd)",fontSize:13,background:"var(--bg)",color:"var(--tx)",cursor:"pointer",fontFamily:"inherit"}}/>
+        <span style={{fontSize:13,color:"var(--mu)"}}>—</span>
         <input type="date" value={fTo} onChange={e=>{sFTo(e.target.value);sFMo("");sFYr("");}}
-          style={{padding:"5px 9px",borderRadius:7,border:"1.5px solid var(--bd)",fontSize:12,background:"var(--bg)",color:"var(--tx)",cursor:"pointer",fontFamily:"inherit"}}/>
-        {(fCl||fSt||fMo||fYr||fFrom||fTo||fProv)&&<button className="btn b-o" style={{fontSize:11,padding:"4px 10px"}} onClick={()=>{sCl("");sSt("");sFMo("");sFYr("");sFFrom("");sFTo("");sFProv("");}}>✕ Clear</button>}
+          style={{padding:"5px 9px",borderRadius:7,border:"1.5px solid var(--bd)",fontSize:13,background:"var(--bg)",color:"var(--tx)",cursor:"pointer",fontFamily:"inherit"}}/>
+        {(fCl||fSt||fMo||fYr||fFrom||fTo||fProv)&&<button className="btn b-o" style={{fontSize:13,padding:"4px 10px"}} onClick={()=>{sCl("");sSt("");sFMo("");sFYr("");sFFrom("");sFTo("");sFProv("");}}>✕ Clear</button>}
         <select value={fProv} onChange={e=>sFProv(e.target.value)}
-          style={{padding:"5px 10px",borderRadius:7,border:"1.5px solid var(--bd)",fontSize:11,background:"var(--bg)",color:"var(--tx)",cursor:"pointer"}}>
+          style={{padding:"5px 10px",borderRadius:7,border:"1.5px solid var(--bd)",fontSize:13,background:"var(--bg)",color:"var(--tx)",cursor:"pointer"}}>
           <option value="">All Provinces</option>
           {["Punjab","Karachi","Sindh","KPK","Balochistan","AJK","Other"].map(p=><option key={p} value={p}>{p}</option>)}
         </select>
-        <button className="btn b-p" style={{marginLeft:"auto"}} onClick={()=>{se(null);setCopied(null);sm("form");}}>➕ New Trip</button>
-        {!addOnly&&<button className="btn b-o" style={{position:"relative"}} onClick={()=>{setBin(true);loadBin();}}>🗑 Recycle Bin{binItems.length>0&&<span style={{position:"absolute",top:-5,right:-5,background:"#DC2626",color:"#fff",borderRadius:"50%",width:16,height:16,fontSize:9,display:"flex",alignItems:"center",justifyContent:"center",fontWeight:800}}>{binItems.length}</span>}</button>}
+        <button className="btn b-main" style={{marginLeft:"auto"}} onClick={()=>{se(null);setCopied(null);sm("form");}}>+ New Trip</button>
+        {!addOnly&&<button className="btn b-o" style={{position:"relative"}} onClick={()=>{setBin(true);loadBin();}}>🗑 Recycle Bin{binItems.length>0&&<span style={{position:"absolute",top:-5,right:-5,background:"#DC2626",color:"#fff",borderRadius:"50%",width:16,height:16,fontSize:13,display:"flex",alignItems:"center",justifyContent:"center",fontWeight:800}}>{binItems.length}</span>}</button>}
         <button className="btn b-o" onClick={async()=>{
           const r = await API.fetchTrips(filterParams()).catch(()=>({ data: localList }));
           const rows = r.data || localList;
@@ -1631,7 +1706,7 @@ const TripsPage = ({trips,setTrips,clients,setClients,vendors,setVendors,vehicle
           toast("Log Book exported to CSV/Excel!");
         }}>⬇ Export</button>
       </div>
-      <div style={{display:"flex",gap:8,alignItems:"center",margin:"8px 0",fontSize:12,color:"var(--mu)"}}>
+      <div style={{display:"flex",gap:8,alignItems:"center",margin:"8px 0",fontSize:13,color:"var(--mu)"}}>
         <span>{tripTotal} trips · page {pageNo + 1} of {Math.max(1, Math.ceil(tripTotal / pageSize))}</span>
         <button className="btn b-o b-xs" disabled={pageNo===0} onClick={()=>setPageNo(p=>Math.max(0,p-1))}>Previous</button>
         <button className="btn b-o b-xs" disabled={(pageNo+1)*pageSize>=tripTotal} onClick={()=>setPageNo(p=>p+1)}>Next</button>
@@ -1644,36 +1719,36 @@ const TripsPage = ({trips,setTrips,clients,setClients,vendors,setVendors,vehicle
       <div className="card">
         <div className="tw">
           <table>
-            <thead><tr><th>#</th><th>Date</th><th>Vehicle</th><th>Type</th><th>Client</th><th>Broker</th><th>Builty</th><th>Product</th><th>Route</th><th>Province</th><th style={{textAlign:"right"}}>Wt(T)</th><th style={{textAlign:"right"}}>Co.Freight</th><th style={{textAlign:"right"}}>V.Freight</th><th style={{textAlign:"right"}}>Munsh.</th><th style={{textAlign:"right"}}>Profit</th><th>Status</th><th>Actions</th></tr></thead>
+            <thead><tr><th>#</th><th>Date</th><th>Vehicle</th><th>Type</th><th>Client</th><th>Broker</th><th>Builty</th><th>Product</th><th>Route</th><th>Province</th><th style={{textAlign:"right"}}>Wt(T)</th><th style={{textAlign:"right"}}>Co.Freight</th><th style={{textAlign:"right"}}>V.Freight</th><th style={{textAlign:"right"}}>Munsh.</th><th style={{textAlign:"right"}}>Profit</th><th>Status</th><th className="rm-cell" aria-label="Actions"></th></tr></thead>
             <tbody>
               {!list.length&&<tr><td colSpan={17} style={{textAlign:"center",padding:30,color:"var(--mu)"}}>No trips found</td></tr>}
               {list.map(t=>(
                 <tr key={t.id}>
-                  <td className="c-mu" style={{fontSize:10}}>{t.id}</td><td className="c-mu">{t.date}</td>
+                  <td className="c-mu" style={{fontSize:13}}>{t.id}</td><td className="c-mu">{t.date}</td>
                   <td className="sf c-nv fw8">{t.vehicle}</td>
-                  <td><span style={{fontSize:10,background:"var(--bg)",padding:"2px 7px",borderRadius:5,color:"var(--mu)",fontWeight:700}}>{(t.vtype||"").split(" ")[0]}</span></td>
+                  <td><span style={{fontSize:13,background:"var(--bg)",padding:"2px 7px",borderRadius:5,color:"var(--mu)",fontWeight:700}}>{(t.vtype||"").split(" ")[0]}</span></td>
                   <td style={{maxWidth:110,overflow:"hidden",textOverflow:"ellipsis"}}>{t.client.split(",")[0]}</td>
                   <td className="c-mu" style={{maxWidth:90,overflow:"hidden",textOverflow:"ellipsis"}}>{(t.broker||"").split(" ").slice(0,2).join(" ")}</td>
-                  <td style={{fontFamily:"monospace",fontSize:11}}>{t.builty||"—"}</td><td>{t.product}</td>
+                  <td style={{fontFamily:"monospace",fontSize:13}}>{t.builty||"—"}</td><td>{t.product}</td>
                   <td className="c-mu" style={{maxWidth:130,overflow:"hidden",textOverflow:"ellipsis"}}>{t.route}</td>
-                  <td><span style={{fontSize:10,fontWeight:700,padding:"2px 8px",borderRadius:10,whiteSpace:"nowrap",
-                    background:t.province==="Karachi"?"#FEF2F2":t.province==="Punjab"?"#EFF6FF":"#F3F4F6",
-                    color:t.province==="Karachi"?"#DC2626":t.province==="Punjab"?"#1D4ED8":"#6B7280"}}>
+                  <td><span style={{fontSize:13,fontWeight:700,padding:"2px 8px",borderRadius:10,whiteSpace:"nowrap",
+                    background:t.province==="Karachi"?"#FEF2F2":t.province==="Punjab"?"#EFF6FF":"#F1F5F9",
+                    color:t.province==="Karachi"?"#DC2626":t.province==="Punjab"?"#1D4ED8":"#64748B"}}>
                     {t.province||"Punjab"}</span></td>
                   <td style={{textAlign:"right"}}>{t.weight||"—"}</td>
                   <td style={{textAlign:"right"}}>
                     <div style={{fontWeight:800,color:"var(--nv)"}}>{pkr(t.cFreight)}</div>
-                    <div style={{fontSize:9,color:"#64748B",marginTop:1}}>{t.freightMode==="perTon"?`⚖ ${t.cRate?.toLocaleString()}/T`:"💰 Lump Sum"}</div>
+                    <div style={{fontSize:13,color:"#64748B",marginTop:1}}>{t.freightMode==="perTon"?`⚖ ${t.cRate?.toLocaleString()}/T`:"💰 Lump Sum"}</div>
                   </td>
                   <td style={{textAlign:"right"}}>
                     <div style={{color:"#64748B"}}>{pkr(t.vFreight)}</div>
-                    {t.haltingCharges>0&&<div style={{fontSize:9,color:"#B45309",marginTop:1}}>⏱ Halt: {pkr(t.haltingCharges)}</div>}
+                    {t.haltingCharges>0&&<div style={{fontSize:13,color:"#B45309",marginTop:1}}>⏱ Halt: {pkr(t.haltingCharges)}</div>}
                   </td>
-                  <td style={{textAlign:"right",color:"#64748B",fontSize:11}}>{pkr(t.munshiyana)}</td>
+                  <td style={{textAlign:"right",color:"#64748B",fontSize:13}}>{pkr(t.munshiyana)}</td>
                   <td style={{textAlign:"right",fontWeight:800,color:t.profit>=0?"var(--gn)":"var(--rd)"}}>
                     <div>{pkr(t.profit)}</div>
                     {isLowMarginTrip(t)&&(
-                      <div style={{fontSize:9,color:"#B45309",fontWeight:700,marginTop:1}} title={`Margin ${tripMarginPct(t).toFixed(1)}%`}>⚠ {tripMarginPct(t).toFixed(0)}%</div>
+                      <div style={{fontSize:13,color:"#B45309",fontWeight:700,marginTop:1}} title={`Margin ${tripMarginPct(t).toFixed(1)}%`}>⚠ {tripMarginPct(t).toFixed(0)}%</div>
                     )}
                   </td>
                   <td>
@@ -1694,21 +1769,21 @@ const TripsPage = ({trips,setTrips,clients,setClients,vendors,setVendors,vehicle
                         } else if(!wasActive&&nowActive){
                           toast(billedNote(t));
                         } else if(wasActive&&!nowActive){
-                          toast(`↩ ${t.vehicle}: Status reversed — balances adjusted`);
+                          toast(`↩︎ ${t.vehicle}: Status reversed — balances adjusted`);
                         } else {
                           toast(`Status: ${t.vehicle} → ${newStatus}`);
                         }
                       }catch(err){toast("Error: "+err.message);}
                     }}
-                      style={{border:"1px solid var(--bd)",borderRadius:7,padding:"3px 7px",fontSize:11,cursor:"pointer",background:"#fff",fontFamily:"inherit"}}>
+                      style={{border:"1px solid var(--bd)",borderRadius:7,padding:"3px 7px",fontSize:13,cursor:"pointer",background:"#fff",fontFamily:"inherit"}}>
                       {Object.keys(ST).map(s=><option key={s}>{s}</option>)}
                     </select>
                   </td>
-                  <td><div style={{display:"flex",gap:4}}>
-                    <button className="btn b-o b-xs" onClick={()=>{se(null);setCopied(copyOfTrip(t));sm("form");}} title="Make a new trip like this one">Copy</button>
-                    {!addOnly&&<button className="btn b-o b-xs" onClick={()=>{se(t);sm("form");}} title="Edit" aria-label="Edit">✏</button>}
-                    {!addOnly&&<button className="btn b-r b-xs" onClick={()=>sd(t.id)} title="Delete" aria-label="Delete">🗑</button>}
-                  </div></td>
+                  <td className="rm-cell"><RowMenu label={`Actions for ${t.vehicle||"this trip"}`}>
+                    {!addOnly&&<button className="btn b-o b-xs" role="menuitem" onClick={()=>{se(t);sm("form");}}>✏ Edit trip</button>}
+                    <button className="btn b-o b-xs" role="menuitem" onClick={()=>{se(null);setCopied(copyOfTrip(t));sm("form");}}>📋 Copy as a new trip</button>
+                    {!addOnly&&<button className="btn b-r b-xs" role="menuitem" onClick={()=>sd(t.id)}>🗑 Delete</button>}
+                  </RowMenu></td>
                 </tr>
               ))}
             </tbody>
@@ -1781,7 +1856,7 @@ const TripsPage = ({trips,setTrips,clients,setClients,vendors,setVendors,vehicle
             <MX onClick={()=>setBin(false)}/>
           </div>
           <div className="mb">
-            <div style={{padding:"8px 11px",background:"#FFFBEB",border:"1px solid #FDE68A",borderRadius:8,fontSize:12,color:"#B45309",marginBottom:14}}>
+            <div style={{padding:"8px 11px",background:"#FFFBEB",border:"1px solid #FDE68A",borderRadius:8,fontSize:13,color:"#B45309",marginBottom:14}}>
               ⚠ Trips are kept here indefinitely. Restore to bring them back, or permanently delete to clear.
             </div>
             {binLoading&&<div style={{textAlign:"center",padding:30,color:"var(--mu)"}}>Loading…</div>}
@@ -1794,15 +1869,15 @@ const TripsPage = ({trips,setTrips,clients,setClients,vendors,setVendors,vehicle
                     const s=JSON.parse(item.snapshot||"{}");
                     const delDate=new Date(item.deletedAt).toLocaleDateString("en-PK");
                     return(<tr key={item.id}>
-                      <td style={{fontSize:10,color:"var(--mu)"}}>{item.id}</td>
-                      <td style={{fontSize:10,fontFamily:"monospace",color:"var(--mu)"}}>#{s.id}</td>
+                      <td style={{fontSize:13,color:"var(--mu)"}}>{item.id}</td>
+                      <td style={{fontSize:13,fontFamily:"monospace",color:"var(--mu)"}}>#{s.id}</td>
                       <td>{s.date}</td>
                       <td className="sf c-nv fw8">{s.vehicle}</td>
                       <td>{(s.client||"").split(",")[0]}</td>
                       <td>{s.product}</td>
-                      <td style={{fontSize:11,color:"var(--mu)",maxWidth:110,overflow:"hidden",textOverflow:"ellipsis"}}>{s.route}</td>
+                      <td style={{fontSize:13,color:"var(--mu)",maxWidth:110,overflow:"hidden",textOverflow:"ellipsis"}}>{s.route}</td>
                       <td style={{textAlign:"right",fontWeight:700}}>{pkr(s.cFreight||0)}</td>
-                      <td style={{fontSize:11,color:"var(--mu)"}}>{delDate}</td>
+                      <td style={{fontSize:13,color:"var(--mu)"}}>{delDate}</td>
                       <td><div style={{display:"flex",gap:5}}>
                         <button className="btn b-p b-xs" title="Restore trip" onClick={async()=>{try{
                           const r=await API.restoreTrip(item.id);
@@ -1811,7 +1886,7 @@ const TripsPage = ({trips,setTrips,clients,setClients,vendors,setVendors,vehicle
                           await refreshParties();
                           sBin(p=>p.filter(x=>x.id!==item.id));
                           toast("✅ Trip restored: "+s.vehicle);
-                        }catch(e){toast("Restore failed: "+e.message);}}}>↩ Restore</button>
+                        }catch(e){toast("Restore failed: "+e.message);}}}>↩︎ Restore</button>
                         <button className="btn b-r b-xs" title="Permanently delete" onClick={async()=>{if(!(await ask("Delete this trip for good?\n\nIt cannot be brought back.",{yes:"Delete for good",danger:true})))return;try{
                           await API.wipeDeletedTrip(item.id);
                           sBin(p=>p.filter(x=>x.id!==item.id));
@@ -1909,7 +1984,7 @@ const ClientsPage = ({clients,setClients,trips,toast,addOnly=false,customBanks=[
           <div className="fgp"><label className="flab">Credit Days</label><input className="fc" type="number" value={f.creditDays} onChange={e=>sf2(p=>({...p,creditDays:parseInt(e.target.value)||30}))}/></div>
         </div>
         {/* GST Settings — clearly separated card */}
-        <div style={{marginTop:14,borderRadius:10,border:`2px solid ${f.isGSTClient?"#1D4ED8":"#E2E8F0"}`,overflow:"hidden",transition:"all .2s"}}>
+        <div style={{marginTop:14,borderRadius:10,border:`2px solid ${f.isGSTClient?"#1D4ED8":"#E4E9F1"}`,overflow:"hidden",transition:"all .2s"}}>
           <div style={{background:f.isGSTClient?"#1B2A4A":"var(--bg)",padding:"10px 14px",display:"flex",alignItems:"center",gap:10,cursor:"pointer"}}
             onClick={()=>sf2(p=>({...p,isGSTClient:!p.isGSTClient}))}>
             <div style={{width:20,height:20,borderRadius:4,background:f.isGSTClient?"var(--am)":"#fff",border:`2px solid ${f.isGSTClient?"var(--am)":"#CBD5E1"}`,
@@ -1917,12 +1992,12 @@ const ClientsPage = ({clients,setClients,trips,toast,addOnly=false,customBanks=[
               {f.isGSTClient&&<span style={{color:"#fff",fontSize:13,fontWeight:900,lineHeight:1}}>✓</span>}
             </div>
             <div style={{flex:1}}>
-              <div style={{fontSize:12,fontWeight:800,color:f.isGSTClient?"#fff":"var(--nv)"}}>GST Client</div>
-              <div style={{fontSize:10,color:f.isGSTClient?"#94A3B8":"var(--mu)"}}>
+              <div style={{fontSize:13,fontWeight:800,color:f.isGSTClient?"#fff":"var(--nv)"}}>GST Client</div>
+              <div style={{fontSize:13,color:f.isGSTClient?"#94A3B8":"var(--mu)"}}>
                 {f.isGSTClient?"GST will be applied on all invoices for this client":"Click to enable GST invoicing for this client"}
               </div>
             </div>
-            {f.isGSTClient&&<span style={{fontSize:11,background:"var(--am)",color:"#1B2A4A",padding:"3px 10px",borderRadius:20,fontWeight:800}}>
+            {f.isGSTClient&&<span style={{fontSize:13,background:"var(--am)",color:"#1B2A4A",padding:"3px 10px",borderRadius:20,fontWeight:800}}>
               GST {f.gstPct||"16"}%{f.gstDeduct20?" (−20%)":""}
             </span>}
           </div>
@@ -1942,16 +2017,16 @@ const ClientsPage = ({clients,setClients,trips,toast,addOnly=false,customBanks=[
                     onClick={e=>{e.stopPropagation();sf2(p=>({...p,gstDeduct20:!p.gstDeduct20}));}}>
                     <div style={{width:16,height:16,borderRadius:3,background:f.gstDeduct20?"#1D4ED8":"#fff",border:`2px solid ${f.gstDeduct20?"#1D4ED8":"#CBD5E1"}`,
                       display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>
-                      {f.gstDeduct20&&<span style={{color:"#fff",fontSize:11,fontWeight:900}}>✓</span>}
+                      {f.gstDeduct20&&<span style={{color:"#fff",fontSize:13,fontWeight:900}}>✓</span>}
                     </div>
                     <div>
-                      <div style={{fontSize:11,fontWeight:700,color:"#1e40af"}}>Deduct 20% from GST</div>
-                      <div style={{fontSize:9,color:"var(--mu)"}}>Reduces GST by 20% before adding</div>
+                      <div style={{fontSize:13,fontWeight:700,color:"#1e40af"}}>Deduct 20% from GST</div>
+                      <div style={{fontSize:13,color:"var(--mu)"}}>Reduces GST by 20% before adding</div>
                     </div>
                   </div>
                 </div>
                 <div className="fgp" style={{display:"flex",flexDirection:"column",justifyContent:"center"}}>
-                  <div style={{background:"#fff",borderRadius:7,padding:"8px 10px",border:"1px solid #BFDBFE",fontSize:10}}>
+                  <div style={{background:"#fff",borderRadius:7,padding:"8px 10px",border:"1px solid #BFDBFE",fontSize:13}}>
                     <div style={{color:"var(--mu)",marginBottom:2}}>Example on Rs 100,000</div>
                     {(()=>{const x=computeGstInvoice({cFreight:100000,gstPct:f.gstPct,gstDeduct20:f.gstDeduct20,isGSTInvoice:true,whtPct:whtRateOn(today())});return <>
                       <div style={{color:"#166534"}}>+ GST: {pkr(x.gstAmount)}</div>
@@ -1989,7 +2064,7 @@ const ClientsPage = ({clients,setClients,trips,toast,addOnly=false,customBanks=[
                   </select>
                 </div>
               </div>
-              <div style={{fontSize:10,color:"#1e40af",marginTop:8}}>Province is the FBR province, not the trip city. Karachi is Sindh. NTN is required for a registered buyer.</div>
+              <div style={{fontSize:13,color:"#1e40af",marginTop:8}}>Province is the FBR province, not the trip city. Karachi is Sindh. NTN is required for a registered buyer.</div>
             </div>
           )}
         </div>
@@ -2006,11 +2081,11 @@ const ClientsPage = ({clients,setClients,trips,toast,addOnly=false,customBanks=[
         <div style={{display:"flex",gap:4,background:"var(--bg)",borderRadius:8,padding:3,border:"1px solid var(--bd)"}}>
           {[["list","📋 List"],["heat","🔥 Credit Heat"]].map(([k,l])=>(
             <button key={k} type="button" onClick={()=>setView(k)}
-              style={{padding:"5px 12px",borderRadius:6,border:"none",cursor:"pointer",fontSize:11,fontWeight:700,fontFamily:"inherit",
+              style={{padding:"5px 12px",borderRadius:6,border:"none",cursor:"pointer",fontSize:13,fontWeight:700,fontFamily:"inherit",
                 background:view===k?"#1B2A4A":"transparent",color:view===k?"#fff":"var(--mu)"}}>{l}</button>
           ))}
         </div>
-        <button className="btn b-p" style={{marginLeft:"auto"}} onClick={()=>{sEC(null);sf(true);}}>➕ Add Client</button>
+        <button className="btn b-main" style={{marginLeft:"auto"}} onClick={()=>{sEC(null);sf(true);}}>+ Add Client</button>
         <button className="btn b-o" onClick={()=>{
           printHTML(`<div class="hdr"><div><div style="font-size:10px;opacity:.75">PARTIES BALANCE REPORT</div><div style="font-size:18px;font-weight:900">${CO.name}</div><div style="font-size:11px;opacity:.75">${CO.address} · NTN: ${CO.ntn}</div></div><div class="bal"><div style="font-size:11px;opacity:.75">TOTAL RECEIVABLE</div><div class="bv">${pkr(total)}</div></div></div>
           <table><thead><tr><th>#</th><th>Client Name</th><th>Contact</th><th>Phone</th><th>Credit Days</th><th class="r">Opening Bal.</th><th class="r">Outstanding Balance</th></tr></thead><tbody>
@@ -2037,11 +2112,11 @@ const ClientsPage = ({clients,setClients,trips,toast,addOnly=false,customBanks=[
           <div className="ch" style={{background:HERO}}>
             <div>
               <div className="ct sf" style={{color:"#fff",fontSize:14}}>Client credit heat map</div>
-              <div style={{fontSize:11,color:"#fff8"}}>Balance × aging vs credit days — click a row to open ledger</div>
+              <div style={{fontSize:13,color:"#FFFFFF88"}}>Balance × aging vs credit days — click a row to open ledger</div>
             </div>
             <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>
               {Object.entries(bandStyle).map(([k,s])=>(
-                <span key={k} style={{fontSize:10,fontWeight:700,padding:"3px 8px",borderRadius:20,background:s.bg,color:s.fg}}>{s.l}</span>
+                <span key={k} style={{fontSize:13,fontWeight:700,padding:"3px 8px",borderRadius:20,background:s.bg,color:s.fg}}>{s.l}</span>
               ))}
             </div>
           </div>
@@ -2057,15 +2132,15 @@ const ClientsPage = ({clients,setClients,trips,toast,addOnly=false,customBanks=[
                     <tr key={r.id} style={{background:bs.bg,cursor:"pointer"}} onClick={()=>client&&openLedger(client)}>
                       <td className="c-mu">{i+1}</td>
                       <td className="c-nv fw7">{r.name}</td>
-                      <td><span style={{fontSize:10,fontWeight:800,padding:"2px 8px",borderRadius:10,background:"#fff",color:bs.fg,border:`1px solid ${bs.fg}33`}}>{bs.l}</span></td>
+                      <td><span style={{fontSize:13,fontWeight:800,padding:"2px 8px",borderRadius:10,background:"#fff",color:bs.fg,border:`1px solid ${bs.fg}33`}}>{bs.l}</span></td>
                       <td style={{textAlign:"right",fontWeight:800,color:r.balance>0?"var(--nv)":"var(--mu)"}}>{r.balance?pkr(r.balance):"—"}</td>
                       <td style={{textAlign:"right"}}>{r.balance>0?r.daysOut:"—"}</td>
                       <td style={{textAlign:"right",fontWeight:700,color:r.overdueBy>0?"#DC2626":"var(--mu)"}}>{r.balance>0?r.overdueBy:"—"}</td>
                       <td style={{textAlign:"right"}}>{r.creditDays}</td>
                       <td style={{textAlign:"right"}}>{r.tripVol}</td>
                       <td style={{minWidth:90}}>
-                        <div style={{height:8,background:"#E2E8F0",borderRadius:4,overflow:"hidden"}}>
-                          <div style={{height:"100%",width:Math.max(4,r.heatScore)+"%",background:r.band==="critical"?"#DC2626":r.band==="late"?"#EA580C":r.band==="watch"?"#F59E0B":"#22C55E",borderRadius:4}}/>
+                        <div style={{height:8,background:"#E4E9F1",borderRadius:4,overflow:"hidden"}}>
+                          <div style={{height:"100%",width:Math.max(4,r.heatScore)+"%",background:r.band==="critical"?"#DC2626":r.band==="late"?"#C2410C":r.band==="watch"?"#FFB020":"#16A34A",borderRadius:4}}/>
                         </div>
                       </td>
                       <td onClick={e=>e.stopPropagation()}>
@@ -2088,27 +2163,26 @@ const ClientsPage = ({clients,setClients,trips,toast,addOnly=false,customBanks=[
       ) : (
       <div className="card">
         <div className="ch" style={{background:HERO}}>
-          <div><div className="ct sf" style={{color:"#fff",fontSize:14}}>Parties balance</div><div style={{fontSize:11,color:"#fff8"}}>{CO.name} · NTN: {CO.ntn}</div></div>
-          <div style={{textAlign:"right"}}><div style={{fontSize:12,color:"#B9C6DE"}}>Total receivable</div><div className="sf fw8" style={{fontSize:22,color:"#fff",letterSpacing:"-.5px"}}>{pkr(total)}</div></div>
+          <div><div className="ct sf" style={{color:"#fff",fontSize:14}}>Parties balance</div><div style={{fontSize:13,color:"#FFFFFF88"}}>{CO.name} · NTN: {CO.ntn}</div></div>
+          <div style={{textAlign:"right"}}><div style={{fontSize:13,color:"#B6C0D3"}}>Total receivable</div><div className="sf fw8" style={{fontSize:20,color:"#fff",letterSpacing:"-.5px"}}>{pkr(total)}</div></div>
         </div>
         <div className="tw">
           <table>
-            <thead><tr><th>#</th><th>Client Name</th><th>Contact</th><th>Phone</th><th style={{textAlign:"right"}}>Trips</th><th style={{textAlign:"right"}}>Opening Bal.</th><th style={{textAlign:"right"}}>Outstanding</th><th>Actions</th></tr></thead>
+            <thead><tr><th>#</th><th>Client Name</th><th>Contact</th><th>Phone</th><th style={{textAlign:"right"}}>Trips</th><th style={{textAlign:"right"}}>Opening Bal.</th><th style={{textAlign:"right"}}>Outstanding</th><th className="rm-cell" aria-label="Actions"></th></tr></thead>
             <tbody>
               {list.map((c,i)=>(
-                <tr key={c.id}>
-                  <td className="c-mu">{i+1}</td><td className="c-nv fw7">{c.name}</td><td>{c.contact}</td>
-                  <td style={{fontFamily:"monospace",fontSize:11,color:"var(--mu)"}}>{c.phone||"—"}</td>
+                <tr key={c.id} className="row-go" onClick={()=>openLedger(c)} title="Open ledger">
+                  <td className="c-mu">{i+1}</td><td className="c-nv fw7">{c.name}{c.isGSTClient&&<span className="gst-tag">GST {c.gstPct||16}%</span>}</td><td>{c.contact}</td>
+                  <td style={{fontFamily:"monospace",fontSize:13,color:"var(--mu)"}}>{c.phone||"—"}</td>
                   <td style={{textAlign:"right",fontWeight:700}}>{c.tripCount ?? "—"}</td>
                   <td style={{textAlign:"right",color:"var(--mu)"}}>{pkr(c.ob)}</td>
-                  <td style={{textAlign:"right"}}><span className="sf fw8" style={{fontSize:15,color:(Number(c.balance)||0)>0?"var(--nv)":(Number(c.balance)||0)<0?"var(--rd)":"var(--mu)"}}>{(Number(c.balance)||0)===0?"—":pkr(c.balance)}</span></td>
-                  <td><div style={{display:"flex",gap:4,alignItems:"center"}}>
-                    {c.isGSTClient&&<span style={{fontSize:9,background:"#1D4ED8",color:"#fff",padding:"2px 6px",borderRadius:10,fontWeight:700,flexShrink:0}}>GST {c.gstPct||16}%</span>}
-                    <button className="btn b-o b-xs" onClick={()=>openLedger(c)}>📒 Ledger</button>
-                    {!addOnly&&<button className="btn b-am b-xs" onClick={()=>sP(c)}>💳 Pay</button>}
-                    {!addOnly&&<button className="btn b-o b-xs" onClick={()=>{sEC(c);sf(true);}} title="Edit" aria-label="Edit">✏</button>}
-                    {!addOnly&&<button className="btn b-r b-xs" onClick={()=>sd(c.id)} title="Delete" aria-label="Delete">🗑</button>}
-                  </div></td>
+                  <td style={{textAlign:"right"}}><span className="sf fw8" style={{fontSize:16,color:(Number(c.balance)||0)>0?"var(--nv)":(Number(c.balance)||0)<0?"var(--rd)":"var(--mu)"}}>{(Number(c.balance)||0)===0?"—":pkr(c.balance)}</span></td>
+                  <td className="rm-cell"><RowMenu label={`Actions for ${c.name}`}>
+                    <button className="btn b-o b-xs" role="menuitem" onClick={()=>openLedger(c)}>📒 Open ledger</button>
+                    {!addOnly&&<button className="btn b-o b-xs" role="menuitem" onClick={()=>sP(c)}>💳 Record payment</button>}
+                    {!addOnly&&<button className="btn b-o b-xs" role="menuitem" onClick={()=>{sEC(c);sf(true);}}>✏ Edit client</button>}
+                    {!addOnly&&<button className="btn b-r b-xs" role="menuitem" onClick={()=>sd(c.id)}>🗑 Delete</button>}
+                  </RowMenu></td>
                 </tr>
               ))}
             </tbody>
@@ -2193,7 +2267,7 @@ const VendorsPage = ({vendors,setVendors,trips,toast,addOnly=false,customBanks=[
           <div className="fgp"><label className="flab">Phone</label><input className="fc" value={f.phone} onChange={e=>sf2(p=>({...p,phone:e.target.value}))}/></div>
           <div className="fgp"><label className="flab">Bank</label><input className="fc" value={f.bank} onChange={e=>sf2(p=>({...p,bank:e.target.value}))}/></div>
         </div>
-        <div className="fgp"><label className="flab">Opening Balance (Rs)</label><input className="fc" type="number" placeholder="0" value={f.ob||0} onChange={e=>sf2(p=>({...p,ob:parseFloat(e.target.value)||0}))}/><div style={{fontSize:9,color:"var(--mu)",marginTop:2}}>Amount already owed to vendor before using this system</div></div>
+        <div className="fgp"><label className="flab">Opening Balance (Rs)</label><input className="fc" type="number" placeholder="0" value={f.ob||0} onChange={e=>sf2(p=>({...p,ob:parseFloat(e.target.value)||0}))}/><div style={{fontSize:13,color:"var(--mu)",marginTop:2}}>Amount already owed to vendor before using this system</div></div>
       </div>
       <div className="mft"><button className="btn b-o" onClick={onClose}>Cancel</button>
         <button className="btn b-p" onClick={()=>{if(!f.name.trim()){tell("Name required");return;} onSave({...f,ob:f.ob||0,id:isE?f.id:uid()});onClose();}}>✓ Save</button></div>
@@ -2206,7 +2280,7 @@ const VendorsPage = ({vendors,setVendors,trips,toast,addOnly=false,customBanks=[
         <select className="fsel" value={fTy} onChange={e=>sTy(e.target.value)}>
           <option value="">All Types</option>{["broker","transporter","local"].map(t=><option key={t}>{t}</option>)}
         </select>
-        <button className="btn b-p" style={{marginLeft:"auto"}} onClick={()=>{sEV(null);sf(true);}}>➕ Add Vendor</button>
+        <button className="btn b-main" style={{marginLeft:"auto"}} onClick={()=>{sEV(null);sf(true);}}>+ Add Vendor</button>
         <button className="btn b-o" onClick={()=>{
           printHTML(`<div class="hdr" style="background:linear-gradient(135deg,#4C1D95,#6D28D9)"><div><div style="font-size:10px;opacity:.75">BROKERS / VENDOR PAYABLE REPORT</div><div style="font-size:18px;font-weight:900">${CO.name}</div></div><div class="bal"><div style="font-size:11px;opacity:.75">TOTAL PAYABLE</div><div class="bv">${pkr(total)}</div></div></div>
           <table><thead><tr><th>#</th><th>Broker/Vendor</th><th>Type</th><th>Phone</th><th>Bank</th><th class="r">Opening Bal.</th><th class="r">Payable Balance</th></tr></thead><tbody>
@@ -2227,28 +2301,28 @@ const VendorsPage = ({vendors,setVendors,trips,toast,addOnly=false,customBanks=[
       </div>
       <div className="card">
         <div className="ch" style={{background:HERO}}>
-          <div><div className="ct sf" style={{color:"#fff",fontSize:14}}>Broker and vendor payables</div><div style={{fontSize:11,color:"#fff8"}}>{CO.name}</div></div>
-          <div style={{textAlign:"right"}}><div style={{fontSize:12,color:"#B9C6DE"}}>Total payable</div><div className="sf fw8" style={{fontSize:22,color:"#fff",letterSpacing:"-.5px"}}>{pkr(total)}</div></div>
+          <div><div className="ct sf" style={{color:"#fff",fontSize:14}}>Broker and vendor payables</div><div style={{fontSize:13,color:"#FFFFFF88"}}>{CO.name}</div></div>
+          <div style={{textAlign:"right"}}><div style={{fontSize:13,color:"#B6C0D3"}}>Total payable</div><div className="sf fw8" style={{fontSize:20,color:"#fff",letterSpacing:"-.5px"}}>{pkr(total)}</div></div>
         </div>
         <div className="tw">
           <table>
-            <thead><tr><th>#</th><th>Broker / Vendor</th><th>Type</th><th>Phone</th><th>Bank</th><th style={{textAlign:"right"}}>Opening Bal.</th><th style={{textAlign:"right"}}>Payable Balance</th><th>Actions</th></tr></thead>
+            <thead><tr><th>#</th><th>Broker / Vendor</th><th>Type</th><th>Phone</th><th>Bank</th><th style={{textAlign:"right"}}>Opening Bal.</th><th style={{textAlign:"right"}}>Payable Balance</th><th className="rm-cell" aria-label="Actions"></th></tr></thead>
             <tbody>
               {list.map((v,i)=>(
-                <tr key={v.id}>
+                <tr key={v.id} className="row-go" onClick={()=>openLedger(v)} title="Open ledger">
                   <td className="c-mu">{i+1}</td>
                   <td className="fw7 c-nv">{v.name}</td>
-                  <td><span style={{fontSize:11,background:"var(--bg)",padding:"3px 8px",borderRadius:7,color:"var(--mu)",fontWeight:600}}>{v.type}</span></td>
-                  <td style={{fontFamily:"monospace",fontSize:11,color:"var(--mu)"}}>{v.phone||"—"}</td>
+                  <td><span style={{fontSize:13,background:"var(--bg)",padding:"3px 8px",borderRadius:7,color:"var(--mu)",fontWeight:600}}>{v.type}</span></td>
+                  <td style={{fontFamily:"monospace",fontSize:13,color:"var(--mu)"}}>{v.phone||"—"}</td>
                   <td className="c-mu">{v.bank||"—"}</td>
                   <td style={{textAlign:"right"}}><span className="sf fw7" style={{fontSize:13,color:(v.ob||0)>0?"#B45309":"var(--mu)"}}>{(v.ob||0)===0?"—":pkr(v.ob||0)}</span></td>
-                  <td style={{textAlign:"right"}}><span className="sf fw8" style={{fontSize:15,color:getBalance(v)>0?"var(--rd)":"var(--mu)"}}>{getBalance(v)===0?"—":pkr(getBalance(v))}</span></td>
-                  <td><div style={{display:"flex",gap:4}}>
-                    <button className="btn b-o b-xs" onClick={()=>openLedger(v)}>📒 Ledger</button>
-                    {!addOnly&&<button className="btn b-pu b-xs" onClick={()=>sP(v)}>💳 Pay</button>}
-                    {!addOnly&&<button className="btn b-o b-xs" onClick={()=>{sEV(v);sf(true);}} title="Edit" aria-label="Edit">✏</button>}
-                    {!addOnly&&<button className="btn b-r b-xs" onClick={()=>sd(v.id)} title="Delete" aria-label="Delete">🗑</button>}
-                  </div></td>
+                  <td style={{textAlign:"right"}}><span className="sf fw8" style={{fontSize:16,color:getBalance(v)>0?"var(--rd)":"var(--mu)"}}>{getBalance(v)===0?"—":pkr(getBalance(v))}</span></td>
+                  <td className="rm-cell"><RowMenu label={`Actions for ${v.name}`}>
+                    <button className="btn b-o b-xs" role="menuitem" onClick={()=>openLedger(v)}>📒 Open ledger</button>
+                    {!addOnly&&<button className="btn b-o b-xs" role="menuitem" onClick={()=>sP(v)}>💳 Record payment</button>}
+                    {!addOnly&&<button className="btn b-o b-xs" role="menuitem" onClick={()=>{sEV(v);sf(true);}}>✏ Edit vendor</button>}
+                    {!addOnly&&<button className="btn b-r b-xs" role="menuitem" onClick={()=>sd(v.id)}>🗑 Delete</button>}
+                  </RowMenu></td>
                 </tr>
               ))}
             </tbody>
@@ -2294,11 +2368,11 @@ const ExpensesPage = ({expenses,setExpenses,trips=[],clients=[],vendors=[],staff
 
   // Director / Special Fund heads — each maps to a category in expenses
   const DIR_HEADS = [
-    {id:"dir_faiz",   label:"Faiz Ahmed Faiz",       role:"Director",            color:"#4F46E5", bg:"#EFF6FF", icon:"👤"},
-    {id:"dir_awais",  label:"Muhammad Awais Ch",      role:"Director / CEO",      color:"#7C3AED", bg:"#F5F3FF", icon:"👤"},
-    {id:"dir_home",   label:"Home / Utility Bills",   role:"Household Expenses",  color:"#0E7490", bg:"#ECFEFF", icon:"🏠"},
+    {id:"dir_faiz",   label:"Faiz Ahmed Faiz",       role:"Director",            color:"#1D4ED8", bg:"#EFF6FF", icon:"👤"},
+    {id:"dir_awais",  label:"Muhammad Awais Ch",      role:"Director / CEO",      color:"#1D4ED8", bg:"#EFF6FF", icon:"👤"},
+    {id:"dir_home",   label:"Home / Utility Bills",   role:"Household Expenses",  color:"#64748B", bg:"#F0FDF4", icon:"🏠"},
     {id:"dir_charity",label:"Charity / Zakat",        role:"Charitable Funds",    color:"#166534", bg:"#F0FDF4", icon:"🤲"},
-    {id:"dir_medical",label:"Mehar Yasin Medical Camp",role:"Free Medical Camp for Poor", color:"#B91C1C", bg:"#FEF2F2", icon:"🏥"},
+    {id:"dir_medical",label:"Mehar Yasin Medical Camp",role:"Free Medical Camp for Poor", color:"#DC2626", bg:"#FEF2F2", icon:"🏥"},
   ];
   const headCategory = {
     dir_faiz:    "Drawing - Faiz Ahmed Faiz",
@@ -2441,33 +2515,33 @@ const ExpensesPage = ({expenses,setExpenses,trips=[],clients=[],vendors=[],staff
       <div style={{background:HERO,borderRadius:20,padding:"20px 24px",marginBottom:16,display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:12}}>
         <div>
           <div style={{fontFamily:"'Sora',sans-serif",fontWeight:800,color:"#fff",fontSize:16,marginBottom:3}}>💵 Cash Flow Management</div>
-          <div style={{fontSize:11,color:"#94A3B8"}}>{CO.name} · Period: {PERIOD_LABEL}</div>
+          <div style={{fontSize:13,color:"#94A3B8"}}>{CO.name} · Period: {PERIOD_LABEL}</div>
         </div>
         <div style={{display:"flex",gap:8,flexWrap:"wrap",alignItems:"center"}}>
           {["month","year","all","custom"].map(m=>(
             <button key={m} onClick={()=>setVM(m)}
-              style={{padding:"5px 12px",borderRadius:7,border:"none",cursor:"pointer",fontSize:11,fontWeight:700,
-                background:viewMode===m?"#FFB020":"#ffffff22",color:viewMode===m?"#1B2A4A":"#fff"}}>
+              style={{padding:"5px 12px",borderRadius:7,border:"none",cursor:"pointer",fontSize:13,fontWeight:700,
+                background:viewMode===m?"#FFB020":"#FFFFFF22",color:viewMode===m?"#1B2A4A":"#fff"}}>
               {m==="month"?"Monthly":m==="year"?"Yearly":m==="all"?"All Time":"Date Range"}
             </button>
           ))}
           {viewMode==="month"&&<select value={fMo} onChange={e=>sFMo(e.target.value)}
-            style={{padding:"5px 10px",borderRadius:7,border:"none",fontSize:11,background:"#ffffff22",color:"#fff",cursor:"pointer"}}>
+            style={{padding:"5px 10px",borderRadius:7,border:"none",fontSize:13,background:"#FFFFFF22",color:"#fff",cursor:"pointer"}}>
             {months.map(m=>{const[yr,mo]=m.split("-");const mn=["","Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][parseInt(mo)];return<option key={m} value={m} style={{color:"#1B2A4A"}}>{mn} {yr}</option>;})}
           </select>}
           {viewMode==="year"&&<select value={fYr} onChange={e=>sFYr(e.target.value)}
-            style={{padding:"5px 10px",borderRadius:7,border:"none",fontSize:11,background:"#ffffff22",color:"#fff",cursor:"pointer"}}>
+            style={{padding:"5px 10px",borderRadius:7,border:"none",fontSize:13,background:"#FFFFFF22",color:"#fff",cursor:"pointer"}}>
             {years.map(y=><option key={y} value={y} style={{color:"#1B2A4A"}}>{y}</option>)}
           </select>}
           {viewMode==="custom"&&<>
             <input type="date" value={fFrom} onChange={e=>sFFrom(e.target.value)}
-              style={{padding:"4px 8px",borderRadius:7,border:"none",fontSize:11,background:"#ffffff22",color:"#fff",cursor:"pointer",colorScheme:"dark"}}/>
-            <span style={{color:"#94A3B8",fontSize:11}}>to</span>
+              style={{padding:"4px 8px",borderRadius:7,border:"none",fontSize:13,background:"#FFFFFF22",color:"#fff",cursor:"pointer",colorScheme:"dark"}}/>
+            <span style={{color:"#94A3B8",fontSize:13}}>to</span>
             <input type="date" value={fTo} onChange={e=>sFTo(e.target.value)}
-              style={{padding:"4px 8px",borderRadius:7,border:"none",fontSize:11,background:"#ffffff22",color:"#fff",cursor:"pointer",colorScheme:"dark"}}/>
+              style={{padding:"4px 8px",borderRadius:7,border:"none",fontSize:13,background:"#FFFFFF22",color:"#fff",cursor:"pointer",colorScheme:"dark"}}/>
           </>}
           {!addOnly&&<button className="btn" onClick={()=>sm(true)}
-            style={{background:"#FFB020",color:"#1B1300",border:"none",padding:"7px 14px",borderRadius:8,fontWeight:700,fontSize:12,cursor:"pointer"}}>
+            style={{background:"#FFB020",color:"#1B1300",border:"none",padding:"7px 14px",borderRadius:8,fontWeight:700,fontSize:13,cursor:"pointer"}}>
             ➕ New Entry
           </button>}
         </div>
@@ -2484,7 +2558,7 @@ const ExpensesPage = ({expenses,setExpenses,trips=[],clients=[],vendors=[],staff
           <div key={i} className="stat">
             <div className="stat-i" style={{color:k.c,background:k.c+"17"}}>{k.ic}</div>
             <div>
-              <div style={{fontFamily:"'Sora',sans-serif",fontWeight:700,fontSize:18,letterSpacing:"-.4px",color:"var(--nv)",lineHeight:1.15}}>{typeof k.v==="number"?k.v:k.v}</div>
+              <div style={{fontFamily:"'Sora',sans-serif",fontWeight:700,fontSize:20,letterSpacing:"-.4px",color:"var(--nv)",lineHeight:1.15}}>{typeof k.v==="number"?k.v:k.v}</div>
               <div className="stat-l">{k.l}</div>
             </div>
           </div>
@@ -2506,9 +2580,9 @@ const ExpensesPage = ({expenses,setExpenses,trips=[],clients=[],vendors=[],staff
           <div className="ch" style={{background:HERO,display:"flex",justifyContent:"space-between",alignItems:"center"}}>
             <div style={{color:"#fff"}}>
               <div className="ct sf" style={{color:"#fff",fontSize:13}}>Cash movements, {PERIOD_LABEL}</div>
-              <div style={{fontSize:10,color:"#94A3B8",marginTop:2}}>Client receipts · Vendor payments · Office expenses · Payroll</div>
+              <div style={{fontSize:13,color:"#94A3B8",marginTop:2}}>Client receipts · Vendor payments · Office expenses · Payroll</div>
             </div>
-            <button className="btn b-o" style={{background:"#ffffff14",color:"#fff",borderColor:"#ffffff30",fontSize:12}} onClick={()=>{
+            <button className="btn b-o" style={{background:"#FFFFFF14",color:"#fff",borderColor:"#FFFFFF30",fontSize:13}} onClick={()=>{
               printHTML(`${buildLH(`CASH FLOW STATEMENT — ${PERIOD_LABEL}`,[{l:"Net Flow",v:pkr(netFlow)},{l:"Inflow",v:pkr(totIn)},{l:"Outflow",v:pkr(totOut)}])}
               <table><thead><tr><th>Date</th><th>Category</th><th>Description</th><th>Source</th><th class="r">Inflow</th><th class="r">Outflow</th><th class="r">Balance</th></tr></thead><tbody>
               ${eventsDisp.map(e=>`<tr><td>${e.date}</td><td>${e.category}</td><td>${e.description}</td><td style="font-size:9px;color:#64748B">${e.source}</td><td class="r gn">${e.type==="in"?pkr(e.amount):""}</td><td class="r rd">${e.type==="out"?pkr(e.amount):""}</td><td class="r" style="font-weight:700;color:${e.runBal>=0?"#1B2A4A":"#DC2626"}">${pkr(e.runBal)}</td></tr>`).join("")}
@@ -2521,7 +2595,7 @@ const ExpensesPage = ({expenses,setExpenses,trips=[],clients=[],vendors=[],staff
             <table>
               <thead><tr>
                 <th>Date</th><th>Category</th><th>Description</th>
-                <th style={{textAlign:"center",fontSize:10}}>Source</th>
+                <th style={{textAlign:"center",fontSize:13}}>Source</th>
                 <th style={{textAlign:"right"}}>Inflow</th>
                 <th style={{textAlign:"right"}}>Outflow</th>
                 <th style={{textAlign:"right"}}>Period Balance</th>
@@ -2530,10 +2604,10 @@ const ExpensesPage = ({expenses,setExpenses,trips=[],clients=[],vendors=[],staff
                 {!eventsDisp.length&&<tr><td colSpan={7} style={{textAlign:"center",padding:30,color:"var(--mu)"}}>No transactions in this period</td></tr>}
                 {eventsDisp.map((e,i)=>(
                   <tr key={e.id} style={{background:i%2===0?"transparent":"var(--bg)"}}>
-                    <td style={{fontSize:11,color:"var(--mu)",whiteSpace:"nowrap"}}>{e.date}</td>
-                    <td><span style={{fontSize:10,background:`${e.sourceColor}18`,color:e.sourceColor,padding:"2px 8px",borderRadius:5,fontWeight:700,whiteSpace:"nowrap"}}>{e.category}</span></td>
-                    <td style={{fontSize:12,maxWidth:260,overflow:"hidden",textOverflow:"ellipsis"}}>{e.description}</td>
-                    <td style={{textAlign:"center"}}><span style={{fontSize:9,color:"#94A3B8",padding:"1px 6px",background:"var(--bg)",borderRadius:4,border:"1px solid var(--bd)"}}>{e.source}</span></td>
+                    <td style={{fontSize:13,color:"var(--mu)",whiteSpace:"nowrap"}}>{e.date}</td>
+                    <td><span style={{fontSize:13,background:`${e.sourceColor}18`,color:e.sourceColor,padding:"2px 8px",borderRadius:5,fontWeight:700,whiteSpace:"nowrap"}}>{e.category}</span></td>
+                    <td style={{fontSize:13,maxWidth:260,overflow:"hidden",textOverflow:"ellipsis"}}>{e.description}</td>
+                    <td style={{textAlign:"center"}}><span style={{fontSize:13,color:"#94A3B8",padding:"1px 6px",background:"var(--bg)",borderRadius:4,border:"1px solid var(--bd)"}}>{e.source}</span></td>
                     <td style={{textAlign:"right",color:"var(--gn)",fontWeight:700}}>{e.type==="in"?pkr(e.amount):"—"}</td>
                     <td style={{textAlign:"right",color:"var(--rd)",fontWeight:700}}>{e.type==="out"?pkr(e.amount):"—"}</td>
                     <td style={{textAlign:"right",fontWeight:800,fontFamily:"'Sora',sans-serif",color:e.runBal>=0?"var(--nv)":"var(--rd)"}}>{pkr(e.runBal)}</td>
@@ -2542,10 +2616,10 @@ const ExpensesPage = ({expenses,setExpenses,trips=[],clients=[],vendors=[],staff
               </tbody>
             </table>
           </div>
-          <div style={{padding:"9px 16px",borderTop:"1px solid var(--bd)",display:"flex",gap:20,fontSize:12,flexWrap:"wrap",alignItems:"center"}}>
+          <div style={{padding:"9px 16px",borderTop:"1px solid var(--bd)",display:"flex",gap:20,fontSize:13,flexWrap:"wrap",alignItems:"center"}}>
             <span>📥 Inflow: <strong style={{color:"var(--gn)"}}>{pkr(totIn)}</strong></span>
             <span>📤 Outflow: <strong style={{color:"var(--rd)"}}>{pkr(totOut)}</strong></span>
-            <span style={{fontSize:10,color:"var(--mu)",flexShrink:0}}>ℹ Period Balance = cumulative net within selected period only</span>
+            <span style={{fontSize:13,color:"var(--mu)",flexShrink:0}}>ℹ Period Balance = cumulative net within selected period only</span>
             <span style={{marginLeft:"auto"}}>Net: <strong style={{color:netFlow>=0?"var(--nv)":"var(--rd)",fontSize:14}}>{pkr(netFlow)}</strong></span>
           </div>
         </div>
@@ -2562,12 +2636,12 @@ const ExpensesPage = ({expenses,setExpenses,trips=[],clients=[],vendors=[],staff
               const total=paidOut(entries);
               const thisMonth=paidOut(allEntries.filter(e=>e.date?.slice(0,7)===today().slice(0,7)));
               return(
-                <div key={h.id} style={{background:h.bg,borderRadius:13,padding:"16px 18px",borderLeft:`4px solid ${h.color}`,boxShadow:"0 2px 8px #0001"}}>
-                  <div style={{fontSize:22,marginBottom:6}}>{h.icon}</div>
-                  <div style={{fontFamily:"'Sora',sans-serif",fontWeight:800,fontSize:18,color:h.color}}>{pkr(total)}</div>
-                  <div style={{fontSize:11,fontWeight:700,color:"#64748B",marginTop:2}}>{h.label}</div>
-                  <div style={{fontSize:10,color:"#94A3B8",marginTop:2}}>{h.role}</div>
-                  <div style={{fontSize:10,color:h.color,marginTop:4,fontWeight:600}}>This month: {pkr(thisMonth)}</div>
+                <div key={h.id} style={{background:h.bg,borderRadius:13,padding:"16px 18px",borderLeft:`4px solid ${h.color}`,boxShadow:"0 2px 8px #00000011"}}>
+                  <div style={{fontSize:20,marginBottom:6}}>{h.icon}</div>
+                  <div style={{fontFamily:"'Sora',sans-serif",fontWeight:800,fontSize:20,color:h.color}}>{pkr(total)}</div>
+                  <div style={{fontSize:13,fontWeight:700,color:"#64748B",marginTop:2}}>{h.label}</div>
+                  <div style={{fontSize:13,color:"#94A3B8",marginTop:2}}>{h.role}</div>
+                  <div style={{fontSize:13,color:h.color,marginTop:4,fontWeight:600}}>This month: {pkr(thisMonth)}</div>
                 </div>
               );
             })}
@@ -2588,17 +2662,17 @@ const ExpensesPage = ({expenses,setExpenses,trips=[],clients=[],vendors=[],staff
                   <div style={{display:"flex",alignItems:"center",gap:12}}>
                     <div style={{width:44,height:44,borderRadius:11,background:h.color,display:"flex",alignItems:"center",justifyContent:"center",fontSize:20}}>{h.icon}</div>
                     <div>
-                      <div style={{fontFamily:"'Sora',sans-serif",fontWeight:800,color:"#fff",fontSize:15}}>{h.label}</div>
-                      <div style={{fontSize:11,color:"#94A3B8",marginTop:1}}>{h.role} · {count} entries</div>
+                      <div style={{fontFamily:"'Sora',sans-serif",fontWeight:800,color:"#fff",fontSize:16}}>{h.label}</div>
+                      <div style={{fontSize:13,color:"#94A3B8",marginTop:1}}>{h.role} · {count} entries</div>
                     </div>
                   </div>
                   <div style={{display:"flex",alignItems:"center",gap:16}}>
                     <div style={{textAlign:"right"}}>
-                      <div style={{fontFamily:"'Sora',sans-serif",fontWeight:800,fontSize:20,color:"#F59E0B"}}>{pkr(total)}</div>
-                      <div style={{fontSize:10,color:"#94A3B8"}}>Total Disbursed</div>
+                      <div style={{fontFamily:"'Sora',sans-serif",fontWeight:800,fontSize:20,color:"#FFB020"}}>{pkr(total)}</div>
+                      <div style={{fontSize:13,color:"#94A3B8"}}>Total Disbursed</div>
                     </div>
                     {!addOnly&&<button onClick={()=>{setDirModal(h.id);setDirForm({date:today(),amount:"",desc:"",method:"Cash",bank:""}); }}
-                      style={{padding:"8px 16px",borderRadius:9,background:h.color,border:"none",color:"#fff",fontWeight:700,fontSize:12,cursor:"pointer",whiteSpace:"nowrap"}}>
+                      style={{padding:"8px 16px",borderRadius:9,background:h.color,border:"none",color:"#fff",fontWeight:700,fontSize:13,cursor:"pointer",whiteSpace:"nowrap"}}>
                       ➕ Add Entry
                     </button>}
                   </div>
@@ -2622,11 +2696,11 @@ const ExpensesPage = ({expenses,setExpenses,trips=[],clients=[],vendors=[],staff
                       {!rows.length&&<tr><td colSpan={7} style={{textAlign:"center",padding:24,color:"var(--mu)"}}>No entries yet — click ➕ Add Entry to record a disbursement</td></tr>}
                       {rows.map((e,i)=>(
                         <tr key={e.id}>
-                          <td style={{fontSize:10,color:"var(--mu)"}}>{rows.length-i}</td>
-                          <td style={{fontSize:11,color:"var(--mu)",whiteSpace:"nowrap"}}>{e.date}</td>
+                          <td style={{fontSize:13,color:"var(--mu)"}}>{rows.length-i}</td>
+                          <td style={{fontSize:13,color:"var(--mu)",whiteSpace:"nowrap"}}>{e.date}</td>
                           <td style={{fontWeight:500}}>{e.desc||"—"}</td>
                           <td style={{textAlign:"right",fontWeight:800,color:e.type==="in"?"var(--gn)":"#DC2626",fontSize:14}}>{e.type==="in"?"Returned "+pkr(e.amt):pkr(e.amt)}</td>
-                          <td><span style={{fontSize:10,background:"var(--bg)",padding:"2px 9px",borderRadius:5,fontWeight:600,color:"var(--mu)"}}>{e.bank||"Cash"}</span></td>
+                          <td><span style={{fontSize:13,background:"var(--bg)",padding:"2px 9px",borderRadius:5,fontWeight:600,color:"var(--mu)"}}>{e.bank||"Cash"}</span></td>
                           <td style={{textAlign:"right",fontWeight:800,fontFamily:"'Sora',sans-serif",color:h.color}}>{pkr(e.runBal)}</td>
                           <td>{!addOnly&&<button className="btn b-r b-xs" onClick={async()=>{
                             if(!(await okToDelete(e))) return;
@@ -2638,7 +2712,7 @@ const ExpensesPage = ({expenses,setExpenses,trips=[],clients=[],vendors=[],staff
                   </table>
                 </div>
                 {/* Footer summary */}
-                {rows.length>0&&<div style={{padding:"10px 18px",borderTop:"1px solid var(--bd)",display:"flex",justifyContent:"space-between",fontSize:12,flexWrap:"wrap",gap:8}}>
+                {rows.length>0&&<div style={{padding:"10px 18px",borderTop:"1px solid var(--bd)",display:"flex",justifyContent:"space-between",fontSize:13,flexWrap:"wrap",gap:8}}>
                   <span style={{color:"var(--mu)"}}>Entries: <strong>{count}</strong></span>
                   <span style={{color:"var(--mu)"}}>This Month: <strong style={{color:h.color}}>{pkr(paidOut(expenses.filter(e=>e.cat===cat&&e.date?.slice(0,7)===today().slice(0,7))))}</strong></span>
                   <span>Total Disbursed: <strong style={{color:"#DC2626",fontSize:14}}>{pkr(total)}</strong></span>
@@ -2659,14 +2733,14 @@ const ExpensesPage = ({expenses,setExpenses,trips=[],clients=[],vendors=[],staff
               {catList.map(([cat,amt],i)=>(
                 <div key={cat} style={{display:"flex",alignItems:"center",gap:12,padding:"10px 16px",borderBottom:"1px solid var(--bd)"}}>
                   <div style={{flex:1}}>
-                    <div style={{fontSize:12,fontWeight:600,color:"var(--nv)",marginBottom:3}}>{cat}</div>
+                    <div style={{fontSize:13,fontWeight:600,color:"var(--nv)",marginBottom:3}}>{cat}</div>
                     <div style={{height:6,borderRadius:3,background:"var(--bd)",overflow:"hidden"}}>
                       <div style={{height:"100%",borderRadius:3,background:`hsl(${200+i*25},70%,45%)`,width:`${totOut>0?Math.round(amt/totOut*100):0}%`}}/>
                     </div>
                   </div>
                   <div style={{textAlign:"right",minWidth:90}}>
                     <div style={{fontWeight:800,color:"var(--rd)",fontSize:13}}>{pkr(amt)}</div>
-                    <div style={{fontSize:10,color:"var(--mu)"}}>{totOut>0?Math.round(amt/totOut*100):0}%</div>
+                    <div style={{fontSize:13,color:"var(--mu)"}}>{totOut>0?Math.round(amt/totOut*100):0}%</div>
                   </div>
                 </div>
               ))}
@@ -2681,21 +2755,21 @@ const ExpensesPage = ({expenses,setExpenses,trips=[],clients=[],vendors=[],staff
               ].filter(s=>s.v>0).map((s,i)=>(
                 <div key={s.l} style={{display:"flex",alignItems:"center",gap:12,padding:"10px 16px",borderBottom:"1px solid var(--bd)"}}>
                   <div style={{flex:1}}>
-                    <div style={{fontSize:12,fontWeight:600,color:"var(--nv)",marginBottom:3}}>{s.l}</div>
+                    <div style={{fontSize:13,fontWeight:600,color:"var(--nv)",marginBottom:3}}>{s.l}</div>
                     <div style={{height:6,borderRadius:3,background:"var(--bd)",overflow:"hidden"}}>
                       <div style={{height:"100%",borderRadius:3,background:s.c,width:`${totIn>0?Math.round(s.v/totIn*100):0}%`}}/>
                     </div>
                   </div>
                   <div style={{textAlign:"right",minWidth:90}}>
                     <div style={{fontWeight:800,color:s.c,fontSize:13}}>{pkr(s.v)}</div>
-                    <div style={{fontSize:10,color:"var(--mu)"}}>{totIn>0?Math.round(s.v/totIn*100):0}%</div>
+                    <div style={{fontSize:13,color:"var(--mu)"}}>{totIn>0?Math.round(s.v/totIn*100):0}%</div>
                   </div>
                 </div>
               ))}
               <div style={{padding:"12px 16px",background:"var(--bg)",margin:"8px 12px",borderRadius:8}}>
-                <div style={{display:"flex",justifyContent:"space-between",marginBottom:4,fontSize:12}}><span>Total Inflow</span><strong style={{color:"var(--gn)"}}>{pkr(totIn)}</strong></div>
-                <div style={{display:"flex",justifyContent:"space-between",marginBottom:4,fontSize:12}}><span>Total Outflow</span><strong style={{color:"var(--rd)"}}>{pkr(totOut)}</strong></div>
-                <div style={{display:"flex",justifyContent:"space-between",fontSize:13,paddingTop:6,borderTop:"1px solid var(--bd)"}}><span style={{fontWeight:700}}>Net Flow</span><strong style={{color:netFlow>=0?"var(--nv)":"var(--rd)",fontSize:15}}>{pkr(netFlow)}</strong></div>
+                <div style={{display:"flex",justifyContent:"space-between",marginBottom:4,fontSize:13}}><span>Total Inflow</span><strong style={{color:"var(--gn)"}}>{pkr(totIn)}</strong></div>
+                <div style={{display:"flex",justifyContent:"space-between",marginBottom:4,fontSize:13}}><span>Total Outflow</span><strong style={{color:"var(--rd)"}}>{pkr(totOut)}</strong></div>
+                <div style={{display:"flex",justifyContent:"space-between",fontSize:13,paddingTop:6,borderTop:"1px solid var(--bd)"}}><span style={{fontWeight:700}}>Net Flow</span><strong style={{color:netFlow>=0?"var(--nv)":"var(--rd)",fontSize:16}}>{pkr(netFlow)}</strong></div>
               </div>
             </div>
           </div>
@@ -2717,8 +2791,8 @@ const ExpensesPage = ({expenses,setExpenses,trips=[],clients=[],vendors=[],staff
                   <tr key={e.id}>
                     <td className="c-mu">{i+1}</td>
                     <td className="c-mu">{e.date}</td>
-                    <td><span style={{fontSize:10,padding:"2px 7px",borderRadius:5,fontWeight:700,background:e.type==="in"?"#F0FDF4":"#FEF2F2",color:e.type==="in"?"#166534":"#DC2626"}}>{e.type==="in"?"IN":"OUT"}</span></td>
-                    <td><span style={{fontSize:10,background:"var(--bg)",padding:"2px 8px",borderRadius:5,color:"var(--mu)",fontWeight:700}}>{e.cat}</span></td>
+                    <td><span style={{fontSize:13,padding:"2px 7px",borderRadius:5,fontWeight:700,background:e.type==="in"?"#F0FDF4":"#FEF2F2",color:e.type==="in"?"#166534":"#DC2626"}}>{e.type==="in"?"IN":"OUT"}</span></td>
+                    <td><span style={{fontSize:13,background:"var(--bg)",padding:"2px 8px",borderRadius:5,color:"var(--mu)",fontWeight:700}}>{e.cat}</span></td>
                     <td>{e.desc}</td>
                     <td style={{textAlign:"right",color:"var(--gn)",fontWeight:700}}>{e.type==="in"?pkr(e.amt):"—"}</td>
                     <td style={{textAlign:"right",color:"var(--rd)",fontWeight:700}}>{e.type==="out"?pkr(e.amt):"—"}</td>
@@ -2748,7 +2822,7 @@ const ExpensesPage = ({expenses,setExpenses,trips=[],clients=[],vendors=[],staff
                 <div style={{fontSize:20}}>{h.icon}</div>
                 <div>
                   <div style={{fontWeight:700,color:h.color,fontSize:13}}>{h.label}</div>
-                  <div style={{fontSize:11,color:"#64748B"}}>{h.role} — recorded as cash outflow</div>
+                  <div style={{fontSize:13,color:"#64748B"}}>{h.role} — recorded as cash outflow</div>
                 </div>
               </div>
               <div className="fg fg2 mb14">
@@ -2907,7 +2981,7 @@ const StaffPage = ({staff,setStaff:ss,payroll,setPayroll,expenses=[],setExpenses
         <div className="fg fg3 mb14">
           <div className="fgp"><label className="flab">Employee ID</label>
             <input className="fc" value={isE?f.id:"Auto (EMP001…)"} readOnly style={{background:"var(--bg)",color:"var(--mu)"}}/>
-            {!isE&&<div style={{fontSize:9,color:"var(--mu)",marginTop:3}}>Assigned automatically when you save — safe after deletes / 20+ staff</div>}
+            {!isE&&<div style={{fontSize:13,color:"var(--mu)",marginTop:3}}>Assigned automatically when you save — safe after deletes / 20+ staff</div>}
           </div>
           <div className="fgp" style={{gridColumn:"span 2"}}><label className="flab">Full Name *</label><input className="fc" placeholder="Muhammad Ali" value={f.name} onChange={e=>sf2(p=>({...p,name:e.target.value}))}/></div>
         </div>
@@ -2958,12 +3032,12 @@ const StaffPage = ({staff,setStaff:ss,payroll,setPayroll,expenses=[],setExpenses
       <div className="mh"><span className="mt">💵 Record Advance / Repayment — {emp.name}</span><MX onClick={onClose}/></div>
       <div className="mb">
         <div style={{background:"var(--bg)",borderRadius:9,padding:"11px 14px",marginBottom:14}}>
-          <div style={{fontWeight:700}}>{emp.name} <span style={{fontSize:11,color:"var(--mu)"}}>{emp.id}</span></div>
-          <div style={{fontSize:12,color:"var(--mu)",marginTop:2}}>Gross Salary: <strong>{pkr(emp.salary)}</strong> · Current Advance Balance: <strong style={{color:emp.advance>emp.salary?"var(--rd)":"var(--am)"}}>{pkr(emp.advance)}</strong></div>
+          <div style={{fontWeight:700}}>{emp.name} <span style={{fontSize:13,color:"var(--mu)"}}>{emp.id}</span></div>
+          <div style={{fontSize:13,color:"var(--mu)",marginTop:2}}>Gross Salary: <strong>{pkr(emp.salary)}</strong> · Current Advance Balance: <strong style={{color:emp.advance>emp.salary?"var(--rd)":"var(--am)"}}>{pkr(emp.advance)}</strong></div>
         </div>
-        <div style={{display:"flex",gap:0,marginBottom:12,borderRadius:7,overflow:"hidden",border:"1.5px solid #E2E8F0"}}>
-          {[["advance","💵 Give Advance","#D97706"],["repayment","↩ Repayment","#166534"]].map(([t,l,c])=>(
-            <button key={t} type="button" onClick={()=>sf2(p=>({...p,type:t}))} style={{flex:1,padding:"7px 0",fontSize:11,fontWeight:700,cursor:"pointer",border:"none",
+        <div style={{display:"flex",gap:0,marginBottom:12,borderRadius:7,overflow:"hidden",border:"1.5px solid #E4E9F1"}}>
+          {[["advance","💵 Give Advance","#C77700"],["repayment","↩︎ Repayment","#166534"]].map(([t,l,c])=>(
+            <button key={t} type="button" onClick={()=>sf2(p=>({...p,type:t}))} style={{flex:1,padding:"7px 0",fontSize:13,fontWeight:700,cursor:"pointer",border:"none",
               background:f.type===t?c:"#F8FAFC",color:f.type===t?"#fff":"#64748B"}}>{l}</button>
           ))}
         </div>
@@ -2972,13 +3046,13 @@ const StaffPage = ({staff,setStaff:ss,payroll,setPayroll,expenses=[],setExpenses
           <div className="fgp" style={{gridColumn:"span 2"}}><label className="flab">Amount (Rs) *</label><input className="fc" type="number" placeholder="10000" value={f.amount} onChange={e=>sf2(p=>({...p,amount:e.target.value}))}/></div>
         </div>
         <div className="fgp"><label className="flab">Note / Description</label><input className="fc" value={f.note} onChange={e=>sf2(p=>({...p,note:e.target.value}))}/></div>
-        {amt>0&&<div style={{marginTop:11,padding:"9px 13px",background:isRepay?"#F0FDF4":"#FFFBEB",border:`1px solid ${isRepay?"#86EFAC":"#FDE68A"}`,borderRadius:8,fontSize:13}}>
+        {amt>0&&<div style={{marginTop:11,padding:"9px 13px",background:isRepay?"#F0FDF4":"#FFFBEB",border:`1px solid ${isRepay?"#BBF7D0":"#FDE68A"}`,borderRadius:8,fontSize:13}}>
           {isRepay?"✅ Repayment — New balance: ":"💵 New advance total: "}<strong style={{color:isRepay?"#166534":"var(--am)"}}>{pkr(Math.max(0,emp.advance+(isRepay?-amt:amt)))}</strong>
-          {!isRepay&&emp.advance+amt>emp.salary&&<span style={{color:"var(--rd)",fontSize:11,marginLeft:8}}>⚠ Exceeds monthly salary!</span>}
+          {!isRepay&&emp.advance+amt>emp.salary&&<span style={{color:"var(--rd)",fontSize:13,marginLeft:8}}>⚠ Exceeds monthly salary!</span>}
         </div>}
       </div>
       <div className="mft"><button className="btn b-o" onClick={onClose}>Cancel</button>
-        <button className="btn b-am" onClick={()=>{if(!amt){tell("Enter amount");return;} onSave(f);onClose();}}>{isRepay?"↩ Record Repayment":"💵 Record Advance"}</button>
+        <button className="btn b-am" onClick={()=>{if(!amt){tell("Enter amount");return;} onSave(f);onClose();}}>{isRepay?"↩︎ Record Repayment":"💵 Record Advance"}</button>
       </div>
     </div></div>);
   };
@@ -3005,7 +3079,7 @@ const StaffPage = ({staff,setStaff:ss,payroll,setPayroll,expenses=[],setExpenses
           <button className={`tab ${tab==="history"?"on":""}`} onClick={()=>st("history")}>📋 Payroll History</button>
         </div>
         <div style={{display:"flex",flexWrap:"wrap",gap:8}}>
-          {tab==="staff"&&<><Srch v={q} oc={sq} ph="Search by name, ID, position…"/>{!addOnly&&<button className="btn b-o" onClick={()=>{sES(null);sm("staff");}}>➕ Add Staff</button>}</>}
+          {tab==="staff"&&<><Srch v={q} oc={sq} ph="Search by name, ID, position…"/>{!addOnly&&<button className="btn b-main" onClick={()=>{sES(null);sm("staff");}}>+ Add Staff</button>}</>}
           {!addOnly&&<button className="btn b-am" onClick={()=>sPM("")}>⚙ Process Payroll</button>}
         </div>
       </div>
@@ -3026,18 +3100,18 @@ const StaffPage = ({staff,setStaff:ss,payroll,setPayroll,expenses=[],setExpenses
                         {highA&&<span style={{fontSize:13}}>⚠</span>}
                         <div>
                           <div style={{fontWeight:700,fontSize:13}}>{e.name}</div>
-                          <div style={{fontSize:11,color:"var(--mu)",fontFamily:"monospace"}}>{e.id}</div>
+                          <div style={{fontSize:13,color:"var(--mu)",fontFamily:"monospace"}}>{e.id}</div>
                         </div>
                       </div>
                     </td>
                     <td>{e.pos}</td>
-                    <td><span style={{fontSize:10,background:"var(--bg)",padding:"2px 8px",borderRadius:5,fontWeight:700,color:"var(--mu)"}}>{e.dept}</span></td>
+                    <td><span style={{fontSize:13,background:"var(--bg)",padding:"2px 8px",borderRadius:5,fontWeight:700,color:"var(--mu)"}}>{e.dept}</span></td>
                     <td style={{textAlign:"right",fontWeight:700,color:"var(--nv)"}}>{pkr(e.salary)}</td>
                     <td style={{textAlign:"right"}}>
                       <span className={highA?"adv-warn":"adv-ok"}>{pkr(e.advance)}</span>
                     </td>
                     <td style={{textAlign:"right",fontWeight:600,color:e.deduction?"var(--rd)":"var(--mu)"}}>{e.deduction?pkr(e.deduction):"—"}</td>
-                    <td><span style={{fontSize:11,background:e.status==="Active"?"#F0FDF4":"#FEF2F2",color:e.status==="Active"?"var(--gn)":"var(--rd)",padding:"3px 9px",borderRadius:20,fontWeight:700}}>{e.status}</span></td>
+                    <td><span style={{fontSize:13,background:e.status==="Active"?"#F0FDF4":"#FEF2F2",color:e.status==="Active"?"var(--gn)":"var(--rd)",padding:"3px 9px",borderRadius:20,fontWeight:700}}>{e.status}</span></td>
                     <td><div style={{display:"flex",gap:4}}>
                       {!addOnly&&<button className="btn b-o b-xs" title="View Details" onClick={()=>{sES(e);sm("staff");}}>📄</button>}
                       {!addOnly&&<button className="btn b-am b-xs" title="Record Advance" onClick={()=>sAM(e)}>💵</button>}
@@ -3050,7 +3124,7 @@ const StaffPage = ({staff,setStaff:ss,payroll,setPayroll,expenses=[],setExpenses
               </tbody>
             </table>
           </div>
-          <div style={{padding:"9px 13px",borderTop:"1px solid var(--bd)",display:"flex",justifyContent:"space-between",fontSize:12,color:"var(--mu)"}}>
+          <div style={{padding:"9px 13px",borderTop:"1px solid var(--bd)",display:"flex",justifyContent:"space-between",fontSize:13,color:"var(--mu)"}}>
             <span>{staff.filter(e=>e.status==="Active").length} active · {staff.filter(e=>e.status!=="Active").length} inactive</span>
             <span>Monthly Payroll: <strong style={{color:"var(--nv)"}}>{pkr(totalSalary)}</strong> · Net (after deductions): <strong style={{color:"var(--gn)"}}>{pkr(totalSalary-totalDed)}</strong></span>
           </div>
@@ -3075,7 +3149,7 @@ const StaffPage = ({staff,setStaff:ss,payroll,setPayroll,expenses=[],setExpenses
                     <td style={{textAlign:"right",color:"var(--rd)"}}>{pkr(h.gross-h.net)}</td>
                     <td style={{textAlign:"right",fontWeight:800,color:"var(--gn)"}}>{pkr(h.net)}</td>
                     <td style={{textAlign:"right"}}>{h.staffCount||"—"}</td>
-                    <td><span style={{fontSize:11,background:"#F0FDF4",color:"var(--gn)",padding:"3px 9px",borderRadius:20,fontWeight:700}}>{h.status}</span></td>
+                    <td><span style={{fontSize:13,background:"#F0FDF4",color:"var(--gn)",padding:"3px 9px",borderRadius:20,fontWeight:700}}>{h.status}</span></td>
                     <td><button className="btn b-o b-xs" onClick={()=>setRecord(h)}>View</button></td>
                   </tr>
                 ))}
@@ -3091,7 +3165,7 @@ const StaffPage = ({staff,setStaff:ss,payroll,setPayroll,expenses=[],setExpenses
   const r=await API.createAdvance({staffId:advModal.id,date:rec.date,amount:parseFloat(rec.amount),note:rec.note,type:rec.type});
   const delta=rec.type==="repayment"?-Math.abs(parseFloat(rec.amount)):Math.abs(parseFloat(rec.amount));
   ss(p=>p.map(e=>e.id===advModal.id?{...e,advance:Math.max(0,e.advance+delta)}:e));
-  toast(rec.type==="repayment"?`↩ Repayment of ${pkr(parseFloat(rec.amount))} recorded for ${advModal.name}`:`💵 ${pkr(parseFloat(rec.amount))} advance recorded for ${advModal.name}`);
+  toast(rec.type==="repayment"?`↩︎ Repayment of ${pkr(parseFloat(rec.amount))} recorded for ${advModal.name}`:`💵 ${pkr(parseFloat(rec.amount))} advance recorded for ${advModal.name}`);
 }catch(e){toast("Error: "+e.message);}}}/>}
       {payrollMonth!==null&&<PayrollDialog payroll={payroll} startMonth={payrollMonth} missing={gaps.filter(g=>!g.maybe).map(g=>g.ym)} canRun={canRunPayroll} toast={toast} printHTML={printHTML} downloadCSV={downloadCSV} onClose={()=>sPM(null)} onDone={run=>{
         sh(p=>[run,...p].sort(byDate));
@@ -3116,7 +3190,7 @@ const StaffPage = ({staff,setStaff:ss,payroll,setPayroll,expenses=[],setExpenses
           </div>
           <div className="mb">
             <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12}}>
-              <div style={{background:"var(--bg)",borderRadius:8,padding:"8px 13px",fontSize:12}}>
+              <div style={{background:"var(--bg)",borderRadius:8,padding:"8px 13px",fontSize:13}}>
                 <span>Employee: <strong>{advStaff.name}</strong> · ID: <span style={{fontFamily:"monospace"}}>{advStaff.id}</span></span>
                 <span style={{marginLeft:16}}>Salary: <strong>{pkr(advStaff.salary)}</strong></span>
                 <span style={{marginLeft:16}}>Current Balance: <strong style={{color:advStaff.advance>advStaff.salary?"var(--rd)":"var(--am)"}}>{pkr(advStaff.advance)}</strong></span>
@@ -3128,9 +3202,9 @@ const StaffPage = ({staff,setStaff:ss,payroll,setPayroll,expenses=[],setExpenses
               <tbody>
                 {advHistory.map((rec,i)=>(
                   <tr key={rec.id}>
-                    <td style={{fontSize:10,color:"var(--mu)"}}>{i+1}</td>
+                    <td style={{fontSize:13,color:"var(--mu)"}}>{i+1}</td>
                     <td>{rec.date}</td>
-                    <td><span style={{fontSize:11,fontWeight:700,background:rec.type==="repayment"?"#F0FDF4":"#FFFBEB",color:rec.type==="repayment"?"#166534":"#B45309",padding:"2px 8px",borderRadius:20}}>{rec.type==="repayment"?"↩ Repayment":"💵 Advance"}</span></td>
+                    <td><span style={{fontSize:13,fontWeight:700,background:rec.type==="repayment"?"#F0FDF4":"#FFFBEB",color:rec.type==="repayment"?"#166534":"#B45309",padding:"2px 8px",borderRadius:20}}>{rec.type==="repayment"?"↩︎ Repayment":"💵 Advance"}</span></td>
                     <td style={{color:"var(--mu)"}}>{rec.note||"—"}</td>
                     <td style={{textAlign:"right",fontWeight:700,color:rec.type==="repayment"?"var(--gn)":"var(--am)"}}>{rec.type==="repayment"?"-":""}{pkr(rec.amount)}</td>
                     <td>{!addOnly&&<button className="btn b-r b-xs" onClick={async()=>{if(!(await ask("Remove this record?",{yes:"Remove",danger:true})))return;try{
@@ -3741,10 +3815,10 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,assets,staff,expenses,p
     {
       title:'Financial Reports', icon:'💰', color:'#1B2A4A',
       reports:[
-        {em:'📈',t:'P&L Statement',d:'Full profit & loss with cost breakdown, GST & pass-through',accent:'#D97706',
+        {em:'📈',t:'P&L Statement',d:'Full profit & loss with cost breakdown, GST & pass-through',accent:'#C77700',
           action:printPnL,excel:excelFile(['pnl'],'Profit_and_Loss')},
         {em:'👥',t:'Parties Balance',d:'Opening, billed, received and closing balance of clients',accent:'#1D4ED8',...balanceReport('client')},
-        {em:'🏠',t:'Brokers Payable',d:'Opening, payable, paid and closing balance of vendors',accent:'#6D28D9',...balanceReport('vendor')},
+        {em:'🏠',t:'Brokers Payable',d:'Opening, payable, paid and closing balance of vendors',accent:'#1D4ED8',...balanceReport('vendor')},
         {em:'⏰',t:'Receivables Aging',d:'Overdue analysis by credit days — identify late payers',accent:'#B45309',...agingReport()},
       ]
     },
@@ -3754,7 +3828,7 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,assets,staff,expenses,p
         {em:'🧾',t:'Client Invoice',d:'GST or standard invoice on PGT letterhead with full breakdown',accent:'#166534',
           uses:['province','client'],action:printInvoice,extra:forOne('client')},
         {em:'📒',t:'Client Ledger',d:'One client’s trips and payments with running balance',accent:'#1B2A4A',extra:forOne('client'),...partyLedger('client')},
-        {em:'📋',t:'Vendor Ledger',d:'One vendor’s trips and payments with running balance',accent:'#6D28D9',extra:forOne('vendor'),...partyLedger('vendor')},
+        {em:'📋',t:'Vendor Ledger',d:'One vendor’s trips and payments with running balance',accent:'#1D4ED8',extra:forOne('vendor'),...partyLedger('vendor')},
         {em:'💳',t:'Vendor Payment Advice',d:'Net payable slip: Freight + Halting + Weigh Station − Munshiyana',accent:'#B45309',
           uses:['province','vendor'],action:printVendorPaymentSlip,extra:forOne('vendor')},
       ]
@@ -3764,7 +3838,7 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,assets,staff,expenses,p
       reports:[
         {em:'📦',t:'Monthly Log Book',d:'Complete trip register with GST, halting & all charges',accent:'#166534',
           action:printLogBook,excel:()=>toast('📥 Excel downloaded: '+downloadTripsExcel(fTrips,scopeOf()))},
-        {em:'🗺',t:'Route Profitability',d:'Best & worst routes by revenue, cost & margin %',accent:'#6D28D9',...tripReport('ROUTE PROFITABILITY ANALYSIS','Routes',()=>{
+        {em:'🗺',t:'Route Profitability',d:'Best & worst routes by revenue, cost & margin %',accent:'#1D4ED8',...tripReport('ROUTE PROFITABILITY ANALYSIS','Routes',()=>{
           const by={};
           bTrips.forEach(t=>{const k=(t.province?`[${t.province}] `:'')+t.route,r=by[k]??={k,trips:0,rev:0,cost:0,prof:0};r.trips++;r.rev+=t.cFreight||0;r.cost+=t.vFreight||0;r.prof+=t.profit||0;});
           const list=Object.values(by).sort((a,b)=>b.prof-a.prof);
@@ -3786,8 +3860,8 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,assets,staff,expenses,p
             total:['TOTAL',bTrips.length,totRev,totProf,marginOf(totProf,totRev),bal.reduce((a,b)=>a+b,0)],
           };
         })},
-        {em:'🗺',t:'Province-wise Report',d:'Revenue, profit & trips breakdown by Punjab / Karachi / Sindh etc.',accent:'#0E7490',...tripReport('PROVINCE-WISE REVENUE & PROFIT REPORT','Provinces',()=>{
-          const by={}, COLORS={Punjab:'#1D4ED8',Karachi:'#DC2626',Sindh:'#D97706',KPK:'#166534',Balochistan:'#6D28D9',AJK:'#0E7490'};
+        {em:'🗺',t:'Province-wise Report',d:'Revenue, profit & trips breakdown by Punjab / Karachi / Sindh etc.',accent:'#0B7F63',...tripReport('PROVINCE-WISE REVENUE & PROFIT REPORT','Provinces',()=>{
+          const by={}, COLORS={Punjab:'#1D4ED8',Karachi:'#DC2626',Sindh:'#C77700',KPK:'#166534',Balochistan:'#1D4ED8',AJK:'#64748B'};
           bTrips.forEach(t=>{const k=t.province||'Punjab',r=by[k]??={k,trips:0,rev:0,cost:0,halt:0,wsc:0,prof:0};r.trips++;r.rev+=t.cFreight||0;r.cost+=t.vFreight||0;r.halt+=t.clientHalting||0;r.wsc+=t.weightStationCharges||0;r.prof+=t.profit||0;});
           const list=Object.values(by).sort((a,b)=>b.rev-a.rev);
           return {
@@ -3798,7 +3872,7 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,assets,staff,expenses,p
             total:['TOTAL',bTrips.length,100,totRev,...['cost','halt','wsc'].map(k=>sumOf(list,k)),totProf,marginOf(totProf,totRev)],
           };
         })},
-        {em:'🧭',t:'Province × Route Matrix',d:'Margin by province and route — where to push more loads',accent:'#0F766E',...tripReport('PROVINCE × ROUTE PROFITABILITY MATRIX','Province_Routes',()=>{
+        {em:'🧭',t:'Province × Route Matrix',d:'Margin by province and route — where to push more loads',accent:'#0B7F63',...tripReport('PROVINCE × ROUTE PROFITABILITY MATRIX','Province_Routes',()=>{
           const rows=buildProvinceRouteMatrix(bTrips), prov=buildProvinceSummary(bTrips);
           return {
             kpis:[{l:'Routes',v:rows.length},{l:'Provinces',v:prov.length},{l:'Trip Profit',v:pkr(totProf)}],
@@ -3835,11 +3909,11 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,assets,staff,expenses,p
       ]
     },
     {
-      title:'HR & Admin', icon:'👤', color:'#065F46',
+      title:'HR & Admin', icon:'👤', color:'#0B7F63',
       reports:[
-        {em:'👤',t:'Staff & Payroll',d:'Salaries paid, salary slips, advances & staff list',accent:'#065F46',
+        {em:'👤',t:'Staff & Payroll',d:'Salaries paid, salary slips, advances & staff list',accent:'#0B7F63',
           uses:[],action:printStaff,excel:excelFile(['staff'],'Staff_Payroll',[])},
-        {em:'📦',t:'Asset Register',d:'Things PGT owns: who has them, cost, repairs & status',accent:'#2456B8',
+        {em:'📦',t:'Asset Register',d:'Things PGT owns: who has them, cost, repairs & status',accent:'#1E40AF',
           now:true,action:()=>{printAssetList(assets);toast('Asset register opened!');},excel:()=>toast('📥 Excel downloaded: '+saveAssetExcel(assets))},
         {em:'💰',t:'Cash Register',d:'Office expenses — cash in/out with running balance',accent:'#166534',
           uses:[],action:printExpenses,excel:excelFile(['cash'],'Cash_Register',[])},
@@ -3862,19 +3936,19 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,assets,staff,expenses,p
       {/* ── HERO HEADER ── */}
       <div style={{background:HERO,borderRadius:20,padding:'22px 26px',marginBottom:16,display:'flex',flexWrap:'wrap',justifyContent:'space-between',alignItems:'center',gap:16,boxShadow:'0 4px 24px #1B2A4A33'}}>
         <div>
-          <div style={{fontFamily:"'Sora',sans-serif",fontWeight:800,color:'#fff',fontSize:18,marginBottom:5,display:'flex',alignItems:'center',gap:10}}>
+          <div style={{fontFamily:"'Sora',sans-serif",fontWeight:800,color:'#fff',fontSize:20,marginBottom:5,display:'flex',alignItems:'center',gap:10}}>
             <span style={{background:'#FFB020',color:'#1B1300',borderRadius:11,padding:'5px 9px',fontSize:16}}>📊</span>
             Reports and documents
           </div>
-          <div style={{fontSize:11,color:'#94A3B8'}}>{CO.name} · NTN: {CO.ntn}</div>
-          <div style={{fontSize:10,color:'#64748B',marginTop:2}}>{CO.address} · {CO.phone}</div>
+          <div style={{fontSize:13,color:'#94A3B8'}}>{CO.name} · NTN: {CO.ntn}</div>
+          <div style={{fontSize:13,color:'#64748B',marginTop:2}}>{CO.address} · {CO.phone}</div>
         </div>
         <div className="rep-dl" style={{display:'flex',flexDirection:'column',alignItems:'flex-end',gap:8}}>
           <button className="btn" onClick={excelFile(fullSheets,'International_ERP')} disabled={loaded!=='yes'}
             style={{background:'#FFB020',color:'#1B1300',border:'none',padding:'12px 20px',borderRadius:12,fontWeight:700,fontSize:13,cursor:'pointer',display:'flex',alignItems:'center',gap:8,whiteSpace:'nowrap'}}>
-            <span style={{fontSize:18}}>📥</span>Download Full Excel
+            <span style={{fontSize:20}}>📥</span>Download Full Excel
           </button>
-          <div style={{fontSize:10,color:'#94A3B8',textAlign:'right',maxWidth:280}}>{fullSheets?.length||10} sheets for: {scopeOf()}</div>
+          <div style={{fontSize:13,color:'#94A3B8',textAlign:'right',maxWidth:280}}>{fullSheets?.length||10} sheets for: {scopeOf()}</div>
         </div>
       </div>
 
@@ -3882,7 +3956,7 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,assets,staff,expenses,p
       <div className="rep-filter" style={{background:"#fff",border:"1px solid var(--bd)",borderRadius:16,padding:"14px 16px",marginBottom:16}}>
         <div style={{display:"flex",flexWrap:"wrap",gap:8,alignItems:"baseline",marginBottom:10}}>
           <div style={{fontFamily:"'Sora',sans-serif",fontSize:13,fontWeight:700,color:"var(--nv)"}}>Filter</div>
-          <div style={{fontSize:11.5,color:"var(--mu)"}}>Every report and Excel file below follows it.</div>
+          <div style={{fontSize:13,color:"var(--mu)"}}>Every report and Excel file below follows it.</div>
         </div>
         <div style={{display:"flex",flexWrap:"wrap",gap:8,alignItems:"center"}}>
           {monthPick({flex:"1 1 140px"})}
@@ -3891,7 +3965,7 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,assets,staff,expenses,p
           </select>
           <span style={{display:"flex",flex:"2 1 270px",gap:6,alignItems:"center"}}>
             <input type="date" aria-label="From date" className="fsel" style={{marginBottom:0,flex:"1 1 0",minWidth:0}} value={rFrom} onChange={e=>pickPeriod('','',e.target.value,rTo)}/>
-            <span style={{fontSize:11,color:"var(--mu)"}}>to</span>
+            <span style={{fontSize:13,color:"var(--mu)"}}>to</span>
             <input type="date" aria-label="To date" className="fsel" style={{marginBottom:0,flex:"1 1 0",minWidth:0}} value={rTo} onChange={e=>pickPeriod('','',rFrom,e.target.value)}/>
           </span>
         </div>
@@ -3903,12 +3977,12 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,assets,staff,expenses,p
           {partyPick('vendor',{flex:"1 1 170px"},'All vendors')}
         </div>
         {hasFilter&&<div style={{display:"flex",flexWrap:"wrap",gap:8,alignItems:"center",marginTop:10}}>
-          <div style={{background:"#0D1A33",borderRadius:20,padding:"6px 14px",fontSize:11.5,fontWeight:600,color:"#fff"}}>Showing: {scopeOf()} · {fTrips.length} trip{fTrips.length===1?'':'s'}</div>
+          <div style={{background:"#0D1A33",borderRadius:20,padding:"6px 14px",fontSize:13,fontWeight:600,color:"#fff"}}>Showing: {scopeOf()} · {fTrips.length} trip{fTrips.length===1?'':'s'}</div>
           <button onClick={()=>{pickPeriod();setRProv('');pickParty('','');}}
-            style={{padding:"6px 14px",borderRadius:20,border:"1.5px solid var(--rd)",background:"#FEF2F2",color:"var(--rd)",fontSize:11.5,cursor:"pointer",fontWeight:700}}>✕ Clear filter</button>
+            style={{padding:"6px 14px",borderRadius:20,border:"1.5px solid var(--rd)",background:"#FEF2F2",color:"var(--rd)",fontSize:13,cursor:"pointer",fontWeight:700}}>✕ Clear filter</button>
         </div>}
       </div>
-      {loaded!=='yes'&&<div role="status" style={{background:loaded?"#FEF2F2":"#FFFBEB",border:`1px solid ${loaded?"#FECACA":"#FDE68A"}`,borderRadius:12,padding:"10px 14px",marginBottom:16,fontSize:12.5,color:loaded?"#B91C1C":"#92400E",display:"flex",gap:10,alignItems:"center",flexWrap:"wrap"}}>
+      {loaded!=='yes'&&<div role="status" style={{background:loaded?"#FEF2F2":"#FFFBEB",border:`1px solid ${loaded?"#FECACA":"#FDE68A"}`,borderRadius:12,padding:"10px 14px",marginBottom:16,fontSize:13,color:loaded?"#DC2626":"#92400E",display:"flex",gap:10,alignItems:"center",flexWrap:"wrap"}}>
         {loaded?'Could not load all trips, so reports are paused. Please check the internet.':'Loading all trips. Reports open in a moment.'}
         {loaded&&<button className="btn b-o b-sm" onClick={()=>setAttempt(n=>n+1)}>Try again</button>}
       </div>}
@@ -3916,10 +3990,10 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,assets,staff,expenses,p
       {/* ── KPI BAR ── */}
       <div style={{display:'grid',gridTemplateColumns:'repeat(4,1fr)',gap:12,marginBottom:24}} className="resp-kpi5">
         {[
-          {l:hasFilter?'Revenue':'Total Revenue',v:pkr(totRev),c:'#D97706',ic:'💰',bg:'linear-gradient(135deg,#FFFBEB,#FEF3C7)'},
+          {l:hasFilter?'Revenue':'Total Revenue',v:pkr(totRev),c:'#C77700',ic:'💰',bg:'linear-gradient(135deg,#FFFBEB,#FEF3C7)'},
           {l:'Company Profit'+(!canSeeCosts?' (finance roles only)':narrowed?' (whole company only)':''),v:tripOnly?'—':pkr(coProfit.net),c:'#1D4ED8',ic:'🏦'},
           {l:'Trip Profit',v:pkr(totProf),c:'#166534',ic:'📈',bg:'linear-gradient(135deg,#F0FDF4,#DCFCE7)'},
-          {l:(coProfit.loans?'Salaries, Office, Installments':'Salaries and Office')+(!canSeeCosts?' (finance roles only)':narrowed?' (whole company only)':''),v:tripOnly?'—':pkr(coProfit.costs),c:'#C8323C',ic:'👥'},
+          {l:(coProfit.loans?'Salaries, Office, Installments':'Salaries and Office')+(!canSeeCosts?' (finance roles only)':narrowed?' (whole company only)':''),v:tripOnly?'—':pkr(coProfit.costs),c:'#991B1B',ic:'👥'},
           {l:'Expected Profit',v:pkr(expProf),c:'#B45309',ic:'⏱'},
           {l:ended?`Receivable, ${fmtDate(to)}`:'Receivable',v:selVendor?'—':pkr(totRecv),c:'#1B2A4A',ic:'👥',bg:'linear-gradient(135deg,#EFF6FF,#DBEAFE)'},
           {l:ended?`Payable, ${fmtDate(to)}`:'Payable',v:selClient?'—':pkr(totPay),c:'#DC2626',ic:'🏠',bg:'linear-gradient(135deg,#FEF2F2,#FECACA)'},
@@ -3928,7 +4002,7 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,assets,staff,expenses,p
           <div key={i} className="stat">
             <div className="stat-i" style={{color:k.c,background:k.c+"17"}}>{k.ic}</div>
             <div>
-              <div style={{fontFamily:"'Sora',sans-serif",fontWeight:700,fontSize:18,letterSpacing:"-.4px",color:"var(--nv)",lineHeight:1.15}}>{k.v}</div>
+              <div style={{fontFamily:"'Sora',sans-serif",fontWeight:700,fontSize:20,letterSpacing:"-.4px",color:"var(--nv)",lineHeight:1.15}}>{k.v}</div>
               <div className="stat-l">{k.l}</div>
             </div>
           </div>
@@ -3939,13 +4013,13 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,assets,staff,expenses,p
       <div style={{display:'grid',gridTemplateColumns:'repeat(3,1fr)',gap:12,marginBottom:22}} className="resp-3col">
         <div style={{background:'#fff',border:'1px solid var(--bd)',borderRadius:18,overflow:'hidden'}}>
           <div style={{padding:'10px 14px',borderBottom:'1px solid var(--bd)',display:'flex',justifyContent:'space-between',alignItems:'center'}}>
-            <div style={{fontFamily:"'Sora',sans-serif",fontSize:12,fontWeight:700,color:'var(--nv)'}}>⚠ Margin Risk</div>
-            <span style={{fontSize:10,fontWeight:800,color:insightLow.length?'#DC2626':'#166534'}}>{insightLow.length} trips</span>
+            <div style={{fontFamily:"'Sora',sans-serif",fontSize:13,fontWeight:700,color:'var(--nv)'}}>⚠ Margin Risk</div>
+            <span style={{fontSize:13,fontWeight:800,color:insightLow.length?'#DC2626':'#166534'}}>{insightLow.length} trips</span>
           </div>
           <div style={{padding:12}}>
-            {!insightLow.length && <div style={{fontSize:11,color:'#166534'}}>No active trips under {MARGIN_WARN_PCT}% margin.</div>}
+            {!insightLow.length && <div style={{fontSize:13,color:'#166534'}}>No active trips under {MARGIN_WARN_PCT}% margin.</div>}
             {insightLow.slice(0,4).map(t=>(
-              <div key={t.id} style={{display:'flex',justifyContent:'space-between',gap:8,fontSize:11,padding:'5px 0',borderBottom:'1px solid #F1F5F9'}}>
+              <div key={t.id} style={{display:'flex',justifyContent:'space-between',gap:8,fontSize:13,padding:'5px 0',borderBottom:'1px solid #F1F5F9'}}>
                 <span><strong>{t.vehicle}</strong> · {(t.client||'').split(',')[0]}</span>
                 <span style={{color:'#DC2626',fontWeight:800}}>{tripMarginPct(t).toFixed(0)}%</span>
               </div>
@@ -3954,12 +4028,12 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,assets,staff,expenses,p
         </div>
         <div style={{background:'#fff',border:'1px solid var(--bd)',borderRadius:18,overflow:'hidden'}}>
           <div style={{padding:'10px 14px',borderBottom:'1px solid var(--bd)'}}>
-            <div style={{fontFamily:"'Sora',sans-serif",fontSize:12,fontWeight:700,color:'var(--nv)'}}>🗺 Top Provinces</div>
+            <div style={{fontFamily:"'Sora',sans-serif",fontSize:13,fontWeight:700,color:'var(--nv)'}}>🗺 Top Provinces</div>
           </div>
           <div style={{padding:12}}>
-            {!insightProv.length && <div style={{fontSize:11,color:'var(--mu)'}}>No trip data in period.</div>}
+            {!insightProv.length && <div style={{fontSize:13,color:'var(--mu)'}}>No trip data in period.</div>}
             {insightProv.map(p=>(
-              <div key={p.province} style={{display:'flex',justifyContent:'space-between',gap:8,fontSize:11,padding:'5px 0',borderBottom:'1px solid #F1F5F9'}}>
+              <div key={p.province} style={{display:'flex',justifyContent:'space-between',gap:8,fontSize:13,padding:'5px 0',borderBottom:'1px solid #F1F5F9'}}>
                 <span><strong>{p.province}</strong> · {p.trips} trips</span>
                 <span style={{color:'#166534',fontWeight:800}}>{p.margin.toFixed(0)}%</span>
               </div>
@@ -3968,22 +4042,22 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,assets,staff,expenses,p
         </div>
         <div style={{background:'#fff',border:'1px solid var(--bd)',borderRadius:18,overflow:'hidden'}}>
           <div style={{padding:'10px 14px',borderBottom:'1px solid var(--bd)',display:'flex',justifyContent:'space-between'}}>
-            <div style={{fontFamily:"'Sora',sans-serif",fontSize:12,fontWeight:700,color:'var(--nv)'}}>🔥 Credit Pressure</div>
-            <span style={{fontSize:10,color:'#B45309',fontWeight:700}}>late / critical today</span>
+            <div style={{fontFamily:"'Sora',sans-serif",fontSize:13,fontWeight:700,color:'var(--nv)'}}>🔥 Credit Pressure</div>
+            <span style={{fontSize:13,color:'#B45309',fontWeight:700}}>late / critical today</span>
           </div>
           <div style={{padding:12}}>
-            {!insightHeat.length && <div style={{fontSize:11,color:'#166534'}}>No late / critical receivables.</div>}
+            {!insightHeat.length && <div style={{fontSize:13,color:'#166534'}}>No late / critical receivables.</div>}
             {insightHeat.map(r=>(
-              <div key={r.id} style={{display:'flex',justifyContent:'space-between',gap:8,fontSize:11,padding:'5px 0',borderBottom:'1px solid #F1F5F9'}}>
+              <div key={r.id} style={{display:'flex',justifyContent:'space-between',gap:8,fontSize:13,padding:'5px 0',borderBottom:'1px solid #F1F5F9'}}>
                 <span><strong>{r.name.split(',')[0]}</strong> · {r.band}</span>
                 <span style={{color:'#DC2626',fontWeight:800}}>{pkr(r.balance)}</span>
               </div>
             ))}
             {!!insightVeh.length && (
               <div style={{marginTop:10,paddingTop:8,borderTop:'1px dashed var(--bd)'}}>
-                <div style={{fontSize:10,fontWeight:700,color:'var(--mu)',marginBottom:4}}>Top vehicles by profit</div>
+                <div style={{fontSize:13,fontWeight:700,color:'var(--mu)',marginBottom:4}}>Top vehicles by profit</div>
                 {insightVeh.map(v=>(
-                  <div key={v.reg} style={{display:'flex',justifyContent:'space-between',fontSize:11,padding:'3px 0'}}>
+                  <div key={v.reg} style={{display:'flex',justifyContent:'space-between',fontSize:13,padding:'3px 0'}}>
                     <span>{v.reg}</span><span style={{fontWeight:700,color:'#166534'}}>{pkr(v.prof)}</span>
                   </div>
                 ))}
@@ -3998,10 +4072,10 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,assets,staff,expenses,p
         <div key={si} style={{marginBottom:26}}>
           {/* Section Header */}
           <div style={{display:'flex',alignItems:'center',gap:0,marginBottom:14}}>
-            <div style={{color:'var(--nv)',fontFamily:"'Sora',sans-serif",fontWeight:700,fontSize:15,display:'flex',alignItems:'center',gap:8}}>
-              <span style={{fontSize:17,color:sec.color}}>{sec.icon}</span>{sec.title}
+            <div style={{color:'var(--nv)',fontFamily:"'Sora',sans-serif",fontWeight:700,fontSize:16,display:'flex',alignItems:'center',gap:8}}>
+              <span style={{fontSize:16,color:sec.color}}>{sec.icon}</span>{sec.title}
             </div>
-            <div style={{fontSize:10,color:'#94A3B8',marginLeft:10}}>{sec.reports.length} report{sec.reports.length!==1?'s':''}</div>
+            <div style={{fontSize:13,color:'#94A3B8',marginLeft:10}}>{sec.reports.length} report{sec.reports.length!==1?'s':''}</div>
           </div>
           {/* Cards Grid */}
           <div style={{display:'grid',gridTemplateColumns:`repeat(${Math.min(sec.reports.length,4)},1fr)`,gap:12}} className="resp-report-grid">
@@ -4011,16 +4085,16 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,assets,staff,expenses,p
                 onMouseLeave={e=>e.currentTarget.style.boxShadow=''}>
                 <div style={{padding:'14px 16px'}}>
                   <div style={{display:'flex',alignItems:'center',gap:10,marginBottom:8}}>
-                    <div style={{width:38,height:38,borderRadius:12,color:r.accent||sec.color,background:(r.accent||sec.color)+'17',display:'flex',alignItems:'center',justifyContent:'center',fontSize:18,flexShrink:0}}>
+                    <div style={{width:38,height:38,borderRadius:12,color:r.accent||sec.color,background:(r.accent||sec.color)+'17',display:'flex',alignItems:'center',justifyContent:'center',fontSize:20,flexShrink:0}}>
                       {r.em}
                     </div>
                     <div>
                       <div style={{fontWeight:700,fontSize:13,color:'var(--nv)',lineHeight:1.2}}>{r.t}</div>
-                      <div style={{fontSize:10,color:'var(--mu)',marginTop:2,lineHeight:1.3}}>{r.d}</div>
+                      <div style={{fontSize:13,color:'var(--mu)',marginTop:2,lineHeight:1.3}}>{r.d}</div>
                     </div>
                   </div>
                   {r.extra&&<div style={{marginBottom:10}}>{r.extra}</div>}
-                  {hasFilter&&<div className="rep-scope" style={{fontSize:10.5,fontWeight:600,color:'#9A5B00',marginBottom:8,lineHeight:1.35}}>{r.now?'Position today':`For: ${scopeOf(r.uses)}`}</div>}
+                  {hasFilter&&<div className="rep-scope" style={{fontSize:13,fontWeight:600,color:'#B45309',marginBottom:8,lineHeight:1.35}}>{r.now?'Position today':`For: ${scopeOf(r.uses)}`}</div>}
                   <div style={{display:'flex',gap:6}}>
                     <button className="btn b-p b-xs" style={{flex:1,justifyContent:'center'}} disabled={loaded!=='yes'} onClick={r.action}>
                       🖨 Print PDF
@@ -4049,7 +4123,7 @@ const SettingsPage = ({company,setCompany,users,setUsers,currentUser,toast,trips
   const BRANCHES=["SWL","KHI","LHR"];
   const isAdmin=currentUser?.role==="Super Admin";
 
-  const roleColors={"Super Admin":{bg:"#FEF2F2",c:"#991B1B",dot:"#DC2626"},"Accounts Manager":{bg:"#EFF6FF",c:"#1D4ED8",dot:"#3B82F6"},"Operations":{bg:"#FFFBEB",c:"#B45309",dot:"#F59E0B"},"Data Entry":{bg:"#F0FDF4",c:"#166534",dot:"#22C55E"},"Report Viewer":{bg:"#F5F3FF",c:"#6D28D9",dot:"#8B5CF6"}};
+  const roleColors={"Super Admin":{bg:"#FEF2F2",c:"#991B1B",dot:"#DC2626"},"Accounts Manager":{bg:"#EFF6FF",c:"#1D4ED8",dot:"#1E40AF"},"Operations":{bg:"#FFFBEB",c:"#B45309",dot:"#FFB020"},"Data Entry":{bg:"#F0FDF4",c:"#166534",dot:"#16A34A"},"Report Viewer":{bg:"#EFF6FF",c:"#1D4ED8",dot:"#1D4ED8"}};
 
   const UserForm=({init,onClose,onSave})=>{
     const isE=!!init?.id;
@@ -4061,13 +4135,13 @@ const SettingsPage = ({company,setCompany,users,setUsers,currentUser,toast,trips
         <div className="mb">
           {/* Avatar preview */}
           <div style={{display:"flex",alignItems:"center",gap:13,padding:"11px 14px",background:"linear-gradient(135deg,#1B2A4A,#243558)",borderRadius:10,marginBottom:14}}>
-            <div style={{width:44,height:44,borderRadius:"50%",background:"linear-gradient(135deg,#D97706,#b45309)",display:"flex",alignItems:"center",justifyContent:"center",fontSize:16,fontWeight:800,color:"#fff",flexShrink:0}}>{initials}</div>
+            <div style={{width:44,height:44,borderRadius:"50%",background:"linear-gradient(135deg,#C77700,#b45309)",display:"flex",alignItems:"center",justifyContent:"center",fontSize:16,fontWeight:800,color:"#fff",flexShrink:0}}>{initials}</div>
             <div>
               <div style={{fontWeight:700,fontSize:14,color:"#fff"}}>{uf.name||"New User"}</div>
-              <div style={{fontSize:11,color:"#fff8",marginTop:1}}>{uf.role} · {uf.branch}</div>
+              <div style={{fontSize:13,color:"#FFFFFF88",marginTop:1}}>{uf.role} · {uf.branch}</div>
             </div>
             <div style={{marginLeft:"auto"}}>
-              <span style={{background:roleColors[uf.role]?.bg||"#F1F5F9",color:roleColors[uf.role]?.c||"#64748B",padding:"3px 10px",borderRadius:20,fontSize:11,fontWeight:700}}>{uf.role}</span>
+              <span style={{background:roleColors[uf.role]?.bg||"#F1F5F9",color:roleColors[uf.role]?.c||"#64748B",padding:"3px 10px",borderRadius:20,fontSize:13,fontWeight:700}}>{uf.role}</span>
             </div>
           </div>
           <div className="fg fg2 mb14">
@@ -4090,7 +4164,7 @@ const SettingsPage = ({company,setCompany,users,setUsers,currentUser,toast,trips
             </div>
           </div>
           {/* Role permissions hint */}
-          <div style={{background:"#F8FAFC",border:"1px solid var(--bd)",borderRadius:8,padding:"9px 12px",fontSize:11,color:"var(--mu)"}}>
+          <div style={{background:"#F8FAFC",border:"1px solid var(--bd)",borderRadius:8,padding:"9px 12px",fontSize:13,color:"var(--mu)"}}>
             <strong style={{color:"var(--nv)"}}>Permissions for {uf.role}: </strong>
             {{"Super Admin":"Full access to all modules, users, and settings.","Accounts Manager":"Finance, ledgers, payroll, and the audit trail.","Operations":"Trips, field desk, and assets.","Data Entry":"Can add trips, expenses and assets. Cannot edit or delete.","Report Viewer":"Read-only access to reports."}[uf.role]}
           </div>
@@ -4135,7 +4209,7 @@ const SettingsPage = ({company,setCompany,users,setUsers,currentUser,toast,trips
             <div className="fg fg2 mb14">
               <div className="fgp"><label className="flab">Company Name</label><input className="fc" value={f.name} onChange={e=>sf(p=>({...p,name:e.target.value}))}/></div>
               <div className="fgp"><label className="flab">Phone</label><input className="fc" value={f.phone} onChange={e=>sf(p=>({...p,phone:e.target.value}))}/></div>
-              <div className="fgp"><label className="flab">NTN Number</label><input className="fc" value={f.ntn} onChange={e=>sf(p=>({...p,ntn:e.target.value}))}/><span style={{fontSize:11,color:"var(--am)"}}>⚠ Appears on all PDFs</span></div>
+              <div className="fgp"><label className="flab">NTN Number</label><input className="fc" value={f.ntn} onChange={e=>sf(p=>({...p,ntn:e.target.value}))}/><span style={{fontSize:13,color:"var(--am)"}}>⚠ Appears on all PDFs</span></div>
               <div className="fgp"><label className="flab">Email</label><input className="fc" type="email" value={f.email} onChange={e=>sf(p=>({...p,email:e.target.value}))}/></div>
               <div className="fgp" style={{gridColumn:"1/-1"}}><label className="flab">Office Address</label><input className="fc" value={f.address} onChange={e=>sf(p=>({...p,address:e.target.value}))}/></div>
             </div>
@@ -4143,13 +4217,13 @@ const SettingsPage = ({company,setCompany,users,setUsers,currentUser,toast,trips
             <div style={{fontFamily:"'Sora',sans-serif",fontWeight:700,color:"var(--nv)",marginBottom:11,fontSize:13}}>🏦 Bank Accounts</div>
             {/* PGT Primary Bank Account */}
             <div style={{display:"flex",alignItems:"center",gap:10,padding:"12px 15px",background:"linear-gradient(135deg,#EFF6FF,#DBEAFE)",borderRadius:9,marginBottom:8,border:"1.5px solid #BFDBFE"}}>
-              <div style={{width:38,height:38,background:"linear-gradient(135deg,#1D4ED8,#2563EB)",borderRadius:9,display:"flex",alignItems:"center",justifyContent:"center",color:"#fff",fontSize:16,flexShrink:0}}>🏦</div>
+              <div style={{width:38,height:38,background:"linear-gradient(135deg,#1D4ED8,#1D4ED8)",borderRadius:9,display:"flex",alignItems:"center",justifyContent:"center",color:"#fff",fontSize:16,flexShrink:0}}>🏦</div>
               <div style={{flex:1}}>
                 <div style={{fontWeight:800,fontSize:13,color:"#1D4ED8"}}>Allied Bank Limited (ABL)</div>
-                <div style={{fontSize:12,color:"#1e40af",marginTop:2}}>Account Name: <strong>PGT International Pvt Ltd</strong></div>
-                <div style={{fontSize:12,color:"#1e40af"}}>Account #: <strong style={{fontFamily:"monospace",fontSize:13}}>ABL #0016</strong></div>
+                <div style={{fontSize:13,color:"#1e40af",marginTop:2}}>Account Name: <strong>PGT International Pvt Ltd</strong></div>
+                <div style={{fontSize:13,color:"#1e40af"}}>Account #: <strong style={{fontFamily:"monospace",fontSize:13}}>ABL #0016</strong></div>
               </div>
-              <div style={{background:"#1D4ED8",color:"#fff",padding:"3px 10px",borderRadius:20,fontSize:11,fontWeight:700}}>PRIMARY</div>
+              <div style={{background:"#1D4ED8",color:"#fff",padding:"3px 10px",borderRadius:20,fontSize:13,fontWeight:700}}>PRIMARY</div>
             </div>
             <div style={{display:"flex",justifyContent:"flex-end",marginTop:16,gap:9}}>
               <button className="btn b-o" onClick={()=>sf(company)}>Discard</button>
@@ -4167,16 +4241,16 @@ const SettingsPage = ({company,setCompany,users,setUsers,currentUser,toast,trips
             {[["Total Users",users.length],["Active",users.filter(u=>u.active).length,"var(--gn)"],["Super Admins",users.filter(u=>u.role==="Super Admin").length,"var(--nv)"],["Branches",[...new Set(users.map(u=>u.branch))].length]].map(([l,v,c],i)=>(
               <div key={i} className="sp"><div className="spl">{l}</div><div className="spv" style={{color:c||"var(--nv)"}}>{v}</div></div>
             ))}
-            {isAdmin&&<button className="btn b-p" style={{marginLeft:"auto",alignSelf:"center"}} onClick={()=>{sEU(null);sF(true);}}>➕ Add User</button>}
+            {isAdmin&&<button className="btn b-main" style={{marginLeft:"auto",alignSelf:"center"}} onClick={()=>{sEU(null);sF(true);}}>+ Add User</button>}
           </div>
 
           {!isAdmin&&(
-            <div style={{background:"#FFFBEB",border:"1px solid #FDE68A",borderRadius:9,padding:"10px 14px",marginBottom:14,fontSize:12,color:"#B45309",display:"flex",alignItems:"center",gap:8}}>
+            <div style={{background:"#FFFBEB",border:"1px solid #FDE68A",borderRadius:9,padding:"10px 14px",marginBottom:14,fontSize:13,color:"#B45309",display:"flex",alignItems:"center",gap:8}}>
               ⚠ <strong>View only.</strong> Only Super Admins can add, edit, or remove users.
             </div>
           )}
           {isAdmin&&(
-            <div style={{background:"#F0FDF4",border:"1px solid #BBF7D0",borderRadius:9,padding:"9px 14px",marginBottom:10,fontSize:11,color:"#166534",display:"flex",alignItems:"center",gap:10}}>
+            <div style={{background:"#F0FDF4",border:"1px solid #BBF7D0",borderRadius:9,padding:"9px 14px",marginBottom:10,fontSize:13,color:"#166534",display:"flex",alignItems:"center",gap:10}}>
               ℹ Users listed here are loaded from the server. If a user cannot login, delete and re-create them.
               <button className="btn b-o b-xs" style={{marginLeft:"auto"}} onClick={async()=>{
                 try{const r=await API.fetchAll();if(r.users){setUsers(r.users);toast("✅ User list refreshed from server");}}
@@ -4187,8 +4261,8 @@ const SettingsPage = ({company,setCompany,users,setUsers,currentUser,toast,trips
 
           <div className="card">
             <div className="ch" style={{background:HERO}}>
-              <div><div className="ct sf" style={{color:"#fff",fontSize:13}}>👥 System Users & Access Control</div><div style={{fontSize:11,color:"#fff8"}}>{CO.name}</div></div>
-              <div style={{fontSize:11,color:"#fff8"}}>{users.filter(u=>u.active).length} active · {users.filter(u=>!u.active).length} inactive</div>
+              <div><div className="ct sf" style={{color:"#fff",fontSize:13}}>👥 System Users & Access Control</div><div style={{fontSize:13,color:"#FFFFFF88"}}>{CO.name}</div></div>
+              <div style={{fontSize:13,color:"#FFFFFF88"}}>{users.filter(u=>u.active).length} active · {users.filter(u=>!u.active).length} inactive</div>
             </div>
             <div className="tw">
               <table>
@@ -4201,18 +4275,18 @@ const SettingsPage = ({company,setCompany,users,setUsers,currentUser,toast,trips
                       <tr key={u.id}>
                         <td>
                           <div style={{display:"flex",alignItems:"center",gap:9}}>
-                            <div style={{width:32,height:32,borderRadius:"50%",background:"linear-gradient(135deg,#1B2A4A,#2d4a7a)",display:"flex",alignItems:"center",justifyContent:"center",fontSize:12,fontWeight:800,color:"#fff",flexShrink:0,border:isSelf?"2px solid #F59E0B":undefined}}>{u.initials}</div>
+                            <div style={{width:32,height:32,borderRadius:"50%",background:"linear-gradient(135deg,#1B2A4A,#243558)",display:"flex",alignItems:"center",justifyContent:"center",fontSize:13,fontWeight:800,color:"#fff",flexShrink:0,border:isSelf?"2px solid #FFB020":undefined}}>{u.initials}</div>
                             <div>
-                              <div style={{fontWeight:700,fontSize:13,color:"var(--nv)"}}>{u.name}{isSelf&&<span style={{fontSize:10,background:"#FFFBEB",color:"#B45309",padding:"1px 6px",borderRadius:10,marginLeft:6,fontWeight:700}}>You</span>}</div>
+                              <div style={{fontWeight:700,fontSize:13,color:"var(--nv)"}}>{u.name}{isSelf&&<span style={{fontSize:13,background:"#FFFBEB",color:"#B45309",padding:"1px 6px",borderRadius:10,marginLeft:6,fontWeight:700}}>You</span>}</div>
                             </div>
                           </div>
                         </td>
-                        <td style={{fontFamily:"monospace",fontSize:11,color:"var(--mu)"}}>{u.email}</td>
-                        <td style={{fontFamily:"monospace",fontSize:11,color:"var(--mu)"}}>{u.phone||"—"}</td>
-                        <td><span style={{background:rc.bg,color:rc.c,padding:"3px 9px",borderRadius:20,fontSize:11,fontWeight:700,display:"inline-flex",alignItems:"center",gap:4}}><span style={{width:5,height:5,borderRadius:"50%",background:rc.dot}}/>{u.role}</span></td>
-                        <td><span style={{background:"var(--bg)",padding:"3px 8px",borderRadius:6,fontSize:11,fontWeight:700,color:"var(--nv)"}}>{u.branch}</span></td>
+                        <td style={{fontFamily:"monospace",fontSize:13,color:"var(--mu)"}}>{u.email}</td>
+                        <td style={{fontFamily:"monospace",fontSize:13,color:"var(--mu)"}}>{u.phone||"—"}</td>
+                        <td><span style={{background:rc.bg,color:rc.c,padding:"3px 9px",borderRadius:20,fontSize:13,fontWeight:700,display:"inline-flex",alignItems:"center",gap:4}}><span style={{width:5,height:5,borderRadius:"50%",background:rc.dot}}/>{u.role}</span></td>
+                        <td><span style={{background:"var(--bg)",padding:"3px 8px",borderRadius:6,fontSize:13,fontWeight:700,color:"var(--nv)"}}>{u.branch}</span></td>
                         <td>
-                          <span style={{fontSize:11,background:u.active?"#F0FDF4":"#F1F5F9",color:u.active?"var(--gn)":"var(--mu)",padding:"3px 9px",borderRadius:20,fontWeight:700}}>{u.active?"Active":"Inactive"}</span>
+                          <span style={{fontSize:13,background:u.active?"#F0FDF4":"#F1F5F9",color:u.active?"var(--gn)":"var(--mu)",padding:"3px 9px",borderRadius:20,fontWeight:700}}>{u.active?"Active":"Inactive"}</span>
                         </td>
                         {isAdmin&&(
                           <td><div style={{display:"flex",gap:4}}>
@@ -4245,14 +4319,14 @@ const SettingsPage = ({company,setCompany,users,setUsers,currentUser,toast,trips
                   {role:"Accounts Manager",color:"#1D4ED8",bg:"#EFF6FF",perms:["Clients & vendors","Ledgers & payments","Expenses","Payroll","Reports"]},
                   {role:"Operations",color:"#B45309",bg:"#FFFBEB",perms:["Trips (full)","Assets","View dashboard","View reports","No finance"]},
                   {role:"Data Entry",color:"#166534",bg:"#F0FDF4",perms:["Add trips","Add expenses and assets","No edit/delete","No finance","No settings"]},
-                  {role:"Report Viewer",color:"#6D28D9",bg:"#F5F3FF",perms:["Dashboard view","Reports only","No data entry","No finance","Read only"]},
+                  {role:"Report Viewer",color:"#1D4ED8",bg:"#EFF6FF",perms:["Dashboard view","Reports only","No data entry","No finance","Read only"]},
                 ].map((r,i)=>(
                   <div key={i} style={{background:r.bg,borderRadius:9,padding:"11px 12px",border:"1px solid "+r.color+"22"}}>
-                    <div style={{fontWeight:800,fontSize:12,color:r.color,marginBottom:8}}>{r.role}</div>
+                    <div style={{fontWeight:800,fontSize:13,color:r.color,marginBottom:8}}>{r.role}</div>
                     {r.perms.map((p,j)=>(
                       <div key={j} style={{display:"flex",alignItems:"center",gap:5,marginBottom:4}}>
                         <div style={{width:5,height:5,borderRadius:"50%",background:r.color,flexShrink:0}}/>
-                        <span style={{fontSize:11,color:"var(--tx)"}}>{p}</span>
+                        <span style={{fontSize:13,color:"var(--tx)"}}>{p}</span>
                       </div>
                     ))}
                   </div>
@@ -4269,23 +4343,23 @@ const SettingsPage = ({company,setCompany,users,setUsers,currentUser,toast,trips
           <BackupPanel toast={toast}/>
           <div className="card" style={{maxWidth:680}}>
             <div className="ch" style={{background:HERO}}>
-              <div><div className="ct sf" style={{color:"#fff",fontSize:13}}>Excel copy</div><div style={{fontSize:11,color:"#fff8"}}>Open your records in Excel</div></div>
+              <div><div className="ct sf" style={{color:"#fff",fontSize:13}}>Excel copy</div><div style={{fontSize:13,color:"#FFFFFF88"}}>Open your records in Excel</div></div>
             </div>
             <div className="cp">
               {/* Excel Backup */}
               <div style={{background:"#EFF6FF",border:"1.5px solid #BFDBFE",borderRadius:12,padding:"18px 20px",marginBottom:14}}>
                 <div style={{display:"flex",alignItems:"center",gap:12,marginBottom:10}}>
-                  <div style={{width:38,height:38,background:"#1D4ED8",borderRadius:9,display:"flex",alignItems:"center",justifyContent:"center",fontSize:18,flexShrink:0}}>📊</div>
+                  <div style={{width:38,height:38,background:"#1D4ED8",borderRadius:9,display:"flex",alignItems:"center",justifyContent:"center",fontSize:20,flexShrink:0}}>📊</div>
                   <div>
                     <div style={{fontWeight:800,fontSize:14,color:"#1D4ED8"}}>Full Excel file</div>
-                    <div style={{fontSize:11,color:"#1D4ED8",marginTop:2}}>All sheets: Trips, Clients, Vendors, Assets, Staff, Expenses, Payroll</div>
+                    <div style={{fontSize:13,color:"#1D4ED8",marginTop:2}}>All sheets: Trips, Clients, Vendors, Assets, Staff, Expenses, Payroll</div>
                   </div>
                   <button className="btn b-p" style={{marginLeft:"auto"}} onClick={async()=>{
                     try{ const all=await API.fetchTrips({all:"1"}); downloadFullExcel({trips:all.data||[],clients,vendors,assets,staff,expenses,payroll}); toast("✅ Full Excel downloaded!"); }
                     catch(e){ toast("❌ Excel not made: "+e.message); }
                   }}>📊 Download Excel</button>
                 </div>
-                <div style={{fontSize:11,color:"#1D4ED8",background:"#DBEAFE",borderRadius:7,padding:"7px 11px"}}>
+                <div style={{fontSize:13,color:"#1D4ED8",background:"#DBEAFE",borderRadius:7,padding:"7px 11px"}}>
                   📋 Downloads a complete Excel workbook with 10 sheets: Summary, Log Book, Clients, Client Ledger, Vendors, Vendor Ledger, Assets, Staff, Expenses, P&L — all new fields included.
                 </div>
               </div>
@@ -4300,7 +4374,7 @@ const SettingsPage = ({company,setCompany,users,setUsers,currentUser,toast,trips
         <div>
           <div style={{background:"#EFF6FF",border:"1.5px solid #BFDBFE",borderRadius:14,padding:"18px 20px",marginBottom:16,maxWidth:680}}>
             <div style={{fontWeight:800,fontSize:14,color:"#1D4ED8",marginBottom:6}}>🔧 Maintenance — Recompute Trip Profits</div>
-            <div style={{fontSize:12,color:"#1E40AF",marginBottom:12}}>
+            <div style={{fontSize:13,color:"#1E40AF",marginBottom:12}}>
               Recalculates profit for every trip with the correct formula (includes vendor weight station) and refreshes client/vendor balances. Safe to run anytime.
             </div>
             <button className="btn b-p" onClick={async()=>{
@@ -4376,21 +4450,21 @@ const LoginPage = ({onLogin}) => {
     <div className="lw">
       <div className="lc">
         <div style={{display:"flex",alignItems:"center",gap:12,marginBottom:28}}>
-          <div style={{width:48,height:48,borderRadius:13,background:"#FFB020",color:"#1B1300",display:"flex",alignItems:"center",justifyContent:"center",fontSize:22}}>🚛</div>
-          <div><div className="sf" style={{fontSize:20,fontWeight:800,color:"var(--nv)",lineHeight:1.15}}>PGT International</div><div style={{fontSize:11,color:"var(--mu)",marginTop:2}}>(Private) Limited — ERP System v3.0</div></div>
+          <div style={{width:48,height:48,borderRadius:13,background:"#FFB020",color:"#1B1300",display:"flex",alignItems:"center",justifyContent:"center",fontSize:20}}>🚛</div>
+          <div><div className="sf" style={{fontSize:20,fontWeight:800,color:"var(--nv)",lineHeight:1.15}}>PGT International</div><div style={{fontSize:13,color:"var(--mu)",marginTop:2}}>(Private) Limited — ERP System v3.0</div></div>
         </div>
-        <div style={{background:"var(--bg)",borderRadius:9,padding:"10px 13px",marginBottom:20,fontSize:12,color:"var(--mu)"}}>
+        <div style={{background:"var(--bg)",borderRadius:9,padding:"10px 13px",marginBottom:20,fontSize:13,color:"var(--mu)"}}>
           📍 {CO.address}<br/>📞 {CO.phone} · NTN: {CO.ntn}<br/>🏦 {CO.bankName} · {CO.bankNum}
         </div>
-        {err&&<div style={{background:"#FEF2F2",border:"1px solid #FECACA",borderRadius:8,padding:"9px 12px",marginBottom:12,fontSize:12,color:"#DC2626",fontWeight:600}}>{err}</div>}
+        {err&&<div style={{background:"#FEF2F2",border:"1px solid #FECACA",borderRadius:8,padding:"9px 12px",marginBottom:12,fontSize:13,color:"#DC2626",fontWeight:600}}>{err}</div>}
         {[["Email","email",em,se],["Password","password",pw,sp]].map(([l,t,v,sv])=>(
           <div key={l} style={{marginBottom:13}}>
-            <label style={{display:"block",fontSize:11,fontWeight:700,color:"var(--mu)",marginBottom:5,textTransform:"uppercase",letterSpacing:".5px"}}>{l}</label>
+            <label style={{display:"block",fontSize:13,fontWeight:700,color:"var(--mu)",marginBottom:5,textTransform:"uppercase",letterSpacing:".5px"}}>{l}</label>
             <input className="lin" type={t} value={v} onChange={e=>sv(e.target.value)} onKeyDown={e=>e.key==="Enter"&&doLogin()}/>
           </div>
         ))}
         <button className="lbtn" onClick={doLogin} disabled={loading}>{loading?"Signing in…":"Sign In →"}</button>
-        <div style={{textAlign:"center",fontSize:12,color:"var(--mu)",marginTop:14}}>{CO.email}</div>
+        <div style={{textAlign:"center",fontSize:13,color:"var(--mu)",marginTop:14}}>{CO.email}</div>
       </div>
     </div>
   );
@@ -4410,8 +4484,31 @@ const NAV = [
   {id:"fbr",l:"FBR invoices",em:"🧾",g:"ACCOUNTS"},
   {id:"settings",l:"Settings",em:"⚙",g:"SYSTEM"},
 ];
+// One plain line under each page title. Only figures the app already has on screen.
+const short = n => { const a=Math.abs(n); return a>=1e6?`Rs ${(n/1e6).toFixed(1)}M`:a>=1e3?`Rs ${Math.round(n/1e3)}K`:`Rs ${Math.round(n)}`; };
+const plural = (n,w) => `${n.toLocaleString("en-PK")} ${w}${n===1?"":"s"}`;
+function pageLine(page,{user,live,clients,vendors}) {
+  const owed=list=>list.filter(p=>(Number(p.balance)||0)>0);
+  const sum=list=>list.reduce((s,p)=>s+(Number(p.balance)||0),0);
+  switch(page){
+    case "dashboard": { const h=new Date().getHours(); return `${h<12?"Good morning":h<17?"Good afternoon":"Good evening"}, ${user.name.split(" ")[0]}. ${live?`${plural(live,"trip")} on the road.`:"No trips on the road right now."}`; }
+    case "trips": return live?`${plural(live,"trip")} on the road right now.`:"Every trip, from booking to payment.";
+    case "clients": { const o=owed(clients); return o.length?`${short(sum(o))} to collect from ${plural(o.length,"client")}.`:"Nothing to collect right now."; }
+    case "vendors": { const o=owed(vendors); return o.length?`${short(sum(o))} to pay to ${plural(o.length,"vendor")}.`:"Nothing to pay right now."; }
+    case "expenses": return "Money in and out, with the running balance.";
+    case "staff": return "Salaries, advances and payroll for your team.";
+    case "assets": return "Things PGT owns, who has them and what they cost.";
+    case "reports": return "Statements, summaries and Excel files.";
+    case "fbr": return "Sales tax invoices sent to FBR.";
+    case "field": return "Quick updates from the road.";
+    case "settings": return "Company details, users, backups and data checks.";
+    default: return "";
+  }
+}
+// The pages used most, in thumb reach at the bottom of a phone.
+const PHONE_BAR=[["dashboard","Home"],["trips","Trips"],["clients","Clients"],["vendors","Vendors"],["expenses","Cash"]];
 const NAV_GROUP={MAIN:"Overview",OPERATIONS:"Operations",ACCOUNTS:"Accounts","HR & ADMIN":"HR and admin",MANAGEMENT:"Management",SYSTEM:"System"};
-const PT={dashboard:"Operations Dashboard",trips:"Log Book & Trip Management",field:"Field desk",assets:"Asset Management",clients:"Client Receivables",vendors:"Vendor Payables",expenses:"Cash Flow Management",staff:"Staff & Payroll Management",reports:"Reports & Documents",fbr:"FBR Digital Invoicing",settings:"System Settings"};
+const PT={dashboard:"Dashboard",trips:"Trips",field:"Field desk",assets:"Assets",clients:"Clients",vendors:"Vendors",expenses:"Cash Flow",staff:"Staff & Payroll",reports:"Reports",fbr:"FBR invoices",settings:"Settings"};
 
 // ─── ROLE-BASED ACCESS CONTROL ─────────────────────────────
 // Each role defines which pages it can reach and where it lands after login.
@@ -4438,6 +4535,7 @@ const isPageAddOnly = (role, pageId) => {
 // ─── APP ──────────────────────────────────────────────────
 export default function App() {
   const [user,su]=useState(() => API.readSession()); const [page,sp]=useState("dashboard");  // overridden by handleLogin
+  useTableHelper();
   const [trips,st]=useState([]); const [clients,sc]=useState([]);
   const [customBanks,setCustomBanks]=useState([]);
   const [vendors,sv]=useState([]); const [vehicles,setVehicles]=useState([]);
@@ -4537,7 +4635,7 @@ export default function App() {
     <div style={{minHeight:"100vh",display:"flex",alignItems:"center",justifyContent:"center",background:"var(--bg)"}}>
       <div style={{textAlign:"center"}}>
         <div style={{fontSize:48,marginBottom:16}}>🚛</div>
-        <div className="sf" style={{fontSize:18,fontWeight:700,color:"var(--nv)",marginBottom:8}}>PGT International ERP</div>
+        <div className="sf" style={{fontSize:20,fontWeight:700,color:"var(--nv)",marginBottom:8}}>PGT International ERP</div>
         <div style={{color:"var(--mu)",fontSize:13}}>Loading your data…</div>
       </div>
     </div></>
@@ -4578,11 +4676,11 @@ export default function App() {
             ))}
           </div>
           <div className="sb-foot">
-            <div style={{fontSize:9,color:"#fff2",padding:"0 8px",marginBottom:6}}>NTN: {company.ntn}</div>
+            <div style={{fontSize:13,color:"#FFFFFF22",padding:"0 8px",marginBottom:6}}>NTN: {company.ntn}</div>
             <div className="sb-user">
               <div className="sb-av">{user.initials}</div>
               <div style={{flex:1}}><div className="sb-uname">{user.name.split(" ")[0]}</div><div className="sb-role">{user.role}</div></div>
-              <button style={{background:"none",border:"none",cursor:"pointer",color:"#fff5",fontSize:15}} onClick={()=>{ API.clearSession(); su(null); }} title="Logout">⇥</button>
+              <button style={{background:"none",border:"none",cursor:"pointer",color:"#FFFFFF55",fontSize:16}} onClick={()=>{ API.clearSession(); su(null); }} title="Log out" aria-label="Log out"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg></button>
             </div>
           </div>
         </div>
@@ -4593,13 +4691,13 @@ export default function App() {
               <button className={`hmb ${sbOpen?"open":""}`} onClick={()=>setSbOpen(o=>!o)} aria-label="Toggle menu">
                 <span/><span/><span/>
               </button>
-              <div>
-                <div className="tb-title">{PT[page]}</div>
-                <div className="tb-sub">{company.name} · {company.address}</div>
+              <div style={{minWidth:0}}>
+                <h1 className="tb-title">{PT[page]}</h1>
+                <div className="tb-sub">{pageLine(page,{user,live,clients,vendors})}</div>
               </div>
             </div>
             <div style={{display:"flex",alignItems:"center",gap:9}}>
-              <div style={{fontSize:11,color:"var(--mu)",background:"var(--bg)",padding:"5px 11px",borderRadius:7,border:"1px solid var(--bd)"}}>
+              <div className="tb-date">
                 {new Date().toLocaleDateString("en-PK",{day:"2-digit",month:"short",year:"numeric"})}
               </div>
             </div>
@@ -4635,6 +4733,16 @@ export default function App() {
           </div>
         </div>
       </div>
+      <nav className="pbar" aria-label="Main pages">
+        {PHONE_BAR.filter(([id])=>canAccess(user.role,id)).slice(0,4).map(([id,l])=>(
+          <button key={id} type="button" className={page===id?"on":""} aria-current={page===id?"page":undefined} onClick={()=>{sp(id);closeSb();window.scrollTo(0,0);}}>
+            <NavIcon id={id}/><span>{l}</span>
+          </button>
+        ))}
+        <button type="button" className={sbOpen?"on":""} onClick={()=>setSbOpen(o=>!o)} aria-label="All pages">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg><span>More</span>
+        </button>
+      </nav>
       <AskPgt role={user.role} onNavigate={sp} canOpen={(id) => canAccess(user.role, id)} />
     </>
   );
@@ -4648,4 +4756,4 @@ export default function App() {
 // This ensures UI is always in sync with the database
 
 // For checks of the trip form outside the app.
-export { TripModal, copyOfTrip };
+export { TripModal, copyOfTrip, ClientsPage, VendorsPage, pageLine, CSS, NAV, NAV_GROUP, PT, PHONE_BAR };

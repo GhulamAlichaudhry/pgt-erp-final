@@ -179,15 +179,15 @@ export default function PayrollDialog({ payroll, startMonth, missing = [], canRu
                 {rows.map(r => (
                   <tr key={r.staffId} style={{ opacity: r.on ? 1 : 0.62 }}>
                     <td><input type="checkbox" aria-label={`Pay ${r.name}`} checked={r.on} onChange={() => edit(r.staffId, 'include', !r.on)} style={{ width: 18, height: 18 }} /></td>
-                    <td><div className="fw7">{r.name}</div><div style={{ fontSize: 11, color: 'var(--mu)' }}><span style={{ fontFamily: 'monospace' }}>{r.staffId}</span>{r.position && ` · ${r.position}`}</div>
-                      {r.status !== 'Active' && <div style={{ fontSize: 11, color: '#B45309' }}>{r.status} now</div>}
-                      {r.joined && <div style={{ fontSize: 11, color: '#B45309' }}>Joined {day(r.joined)}</div>}
-                      {r.on && r.problem && <div style={{ fontSize: 11, color: '#B91C1C', fontWeight: 700 }}>{r.problem}</div>}</td>
+                    <td><div className="fw7">{r.name}</div><div style={{ fontSize: 13, color: 'var(--mu)' }}><span style={{ fontFamily: 'monospace' }}>{r.staffId}</span>{r.position && ` · ${r.position}`}</div>
+                      {r.status !== 'Active' && <div style={{ fontSize: 13, color: '#B45309' }}>{r.status} now</div>}
+                      {r.joined && <div style={{ fontSize: 13, color: '#B45309' }}>Joined {day(r.joined)}</div>}
+                      {r.on && r.problem && <div style={{ fontSize: 13, color: '#DC2626', fontWeight: 700 }}>{r.problem}</div>}</td>
                     <td style={right}>{num(r, 'gross', 'Gross salary')}</td>
-                    <td style={right}>{num(r, 'advanceDeducted', 'Advance deducted')}{r.advanceOwed > 0 && <div style={{ fontSize: 10.5, color: r.undated ? '#B45309' : 'var(--mu)', marginTop: 2 }}>owed {pkr(r.advanceOwed)}{r.undated ? ', no date' : ''}</div>}</td>
+                    <td style={right}>{num(r, 'advanceDeducted', 'Advance deducted')}{r.advanceOwed > 0 && <div style={{ fontSize: 13, color: r.undated ? '#B45309' : 'var(--mu)', marginTop: 2 }}>owed {pkr(r.advanceOwed)}{r.undated ? ', no date' : ''}</div>}</td>
                     <td style={right}>{num(r, 'otherDeduction', 'Other deduction')}</td>
-                    <td style={{ ...right, fontWeight: 800, color: r.net < 0 ? '#B91C1C' : 'var(--gn)', whiteSpace: 'nowrap' }}>{r.on ? pkr(r.net) : '—'}</td>
-                    <td className="c-mu" style={{ fontSize: 11 }}>{r.bank || 'Cash'}</td>
+                    <td style={{ ...right, fontWeight: 800, color: r.net < 0 ? '#DC2626' : 'var(--gn)', whiteSpace: 'nowrap' }}>{r.on ? pkr(r.net) : '—'}</td>
+                    <td className="c-mu" style={{ fontSize: 13 }}>{r.bank || 'Cash'}</td>
                   </tr>
                 ))}
                 {!rows.length && <tr><td colSpan={7} style={{ textAlign: 'center', padding: 26, color: 'var(--mu)' }}>No active staff. Add staff first.</td></tr>}
@@ -199,7 +199,7 @@ export default function PayrollDialog({ payroll, startMonth, missing = [], canRu
               </tbody>
             </table>
           </div>}
-          {!done && blocked && <div style={{ fontSize: 12.5, color: '#B91C1C', fontWeight: 600, marginTop: 10 }}>{blocked}</div>}
+          {!done && blocked && <div style={{ fontSize: 13, color: '#DC2626', fontWeight: 600, marginTop: 10 }}>{blocked}</div>}
         </>}
       </div>
       <div className="mft">
@@ -268,7 +268,7 @@ export function PayrollRecord({ run, payroll, canUndo, onClose, onMoved, onUndon
         {lines && <div className="tw"><table>
           <thead><tr><th>Name</th><th>Position</th><th style={right}>Gross</th><th style={right}>Advance Ded.</th><th style={right}>Other Ded.</th><th style={right}>Net Pay</th></tr></thead>
           <tbody>
-            {lines.map(l => <tr key={l.id}><td><div className="fw7">{l.name}</div><div style={{ fontFamily: 'monospace', fontSize: 11, color: 'var(--mu)' }}>{l.staffId}</div></td><td className="c-mu">{l.position}</td>
+            {lines.map(l => <tr key={l.id}><td><div className="fw7">{l.name}</div><div style={{ fontFamily: 'monospace', fontSize: 13, color: 'var(--mu)' }}>{l.staffId}</div></td><td className="c-mu">{l.position}</td>
               <td className="c-nv fw7" style={right}>{pkr(l.gross)}</td><td style={{ ...right, color: 'var(--am)' }}>{l.advanceDeducted ? pkr(l.advanceDeducted) : '—'}</td><td style={{ ...right, color: 'var(--mu)' }}>{l.otherDeduction ? pkr(l.otherDeduction) : '—'}</td><td style={{ ...right, fontWeight: 800, color: 'var(--gn)' }}>{pkr(l.net)}</td></tr>)}
             {!lines.length && <tr><td colSpan={6} style={{ textAlign: 'center', padding: 24, color: 'var(--mu)' }}>No staff list was saved with this payroll.</td></tr>}
           </tbody>

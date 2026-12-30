@@ -27,23 +27,23 @@ export default function BackupPanel({ toast }) {
   return (
     <div className="card" style={{ maxWidth: 680, marginBottom: 14 }}>
       <div className="ch" style={{ flexWrap: 'wrap', gap: 10 }}>
-        <div><div className="ct sf">Automatic daily backup</div><div style={{ fontSize: 12, color: 'var(--mu)', marginTop: 2 }}>Saved every night. The last 14 days and 6 months are kept.</div></div>
+        <div><div className="ct sf">Automatic daily backup</div><div style={{ fontSize: 13, color: 'var(--mu)', marginTop: 2 }}>Saved every night. The last 14 days and 6 months are kept.</div></div>
         <button type="button" className="btn b-am" disabled={!!busy} onClick={makeNow}>{busy === 'new' ? 'Making backup…' : 'Back up now and download'}</button>
       </div>
       <div className="cp">
-        {error && <div role="alert" style={{ color: '#B91C1C', fontSize: 13, marginBottom: 10 }}>{error}</div>}
+        {error && <div role="alert" style={{ color: '#DC2626', fontSize: 13, marginBottom: 10 }}>{error}</div>}
         {!list && !error && <div style={{ color: 'var(--mu)', fontSize: 13 }}>Loading…</div>}
         {late && <div style={{ background: '#FFFBEB', border: '1px solid #FDE68A', color: '#92400E', borderRadius: 10, padding: '9px 12px', fontSize: 13, marginBottom: 10 }}>No automatic backup in the last day and a half. After an update, the first one is made within a few minutes.</div>}
         {list?.map(r => (
           <div key={r.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 0', borderBottom: '1px solid var(--bd)' }}>
             <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--nv)' }}>{when(r.createdAt)}{r.kind === 'manual' ? ' · made by hand' : ''}</div>
-              <div style={{ fontSize: 12, color: 'var(--mu)' }}>{r.counts.trip} trips, {r.counts.client} clients, {r.counts.payment} payments, {r.counts.expense} expenses · {size(r.size)}</div>
+              <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--nv)' }}>{when(r.createdAt)}{r.kind === 'manual' ? ' · made by hand' : ''}</div>
+              <div style={{ fontSize: 13, color: 'var(--mu)' }}>{r.counts.trip} trips, {r.counts.client} clients, {r.counts.payment} payments, {r.counts.expense} expenses · {size(r.size)}</div>
             </div>
             <button type="button" className="btn b-o b-sm" disabled={!!busy} onClick={() => download(r)}>{busy === r.id ? 'Downloading…' : 'Download'}</button>
           </div>
         ))}
-        <p style={{ fontSize: 12.5, color: 'var(--mu)', lineHeight: 1.6, marginTop: 12 }}>
+        <p style={{ fontSize: 13, color: 'var(--mu)', lineHeight: 1.6, marginTop: 12 }}>
           Download one copy each week and keep it outside this system. {emailing ? 'Each daily copy is also sent by email. ' : ''}Builty photos and passwords are not in these files, so keep Railway’s own database backup as well.
         </p>
       </div>

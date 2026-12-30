@@ -106,16 +106,16 @@ export default function FbrDesk({ toast, section = 'all' }) {
   return (
     <div style={{ display: 'grid', gap: 14 }}>
       <div className="card">
-        <div className="ch" style={{ background: status.enabled ? '#064E3B' : '#1B2A4A' }}>
+        <div className="ch" style={{ background: status.enabled ? '#166534' : '#1B2A4A' }}>
           <div>
             <div className="ct sf" style={{ color: '#fff' }}>FBR Digital Invoicing</div>
-            <div style={{ fontSize: 11, color: '#fff8' }}>PRAL DI API v1.12 · token is never shown</div>
+            <div style={{ fontSize: 13, color: '#FFFFFF88' }}>PRAL DI API v1.12 · token is never shown</div>
           </div>
-          <div style={{ color: '#F59E0B', fontWeight: 800, fontSize: 13 }}>
+          <div style={{ color: '#FFB020', fontWeight: 800, fontSize: 13 }}>
             {status.enabled ? `On · ${status.environment}` : 'Off'}
           </div>
         </div>
-        <div className="cp" style={{ fontSize: 12, color: 'var(--tx)' }}>
+        <div className="cp" style={{ fontSize: 13, color: 'var(--tx)' }}>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 10 }}>
             <span className="bdg" style={{ background: status.tokenConfigured ? '#F0FDF4' : '#FEF2F2', color: status.tokenConfigured ? '#166534' : '#991B1B' }}>
               Security token: {status.tokenConfigured ? 'set in the environment' : 'not set'}
@@ -125,7 +125,7 @@ export default function FbrDesk({ toast, section = 'all' }) {
             </span>
           </div>
           {status.endpoints && (
-            <div style={{ fontFamily: 'monospace', fontSize: 11, color: 'var(--mu)', marginBottom: 8 }}>
+            <div style={{ fontFamily: 'monospace', fontSize: 13, color: 'var(--mu)', marginBottom: 8 }}>
               Validate {status.endpoints.validate}<br />Post {status.endpoints.post}
             </div>
           )}
@@ -160,7 +160,7 @@ export default function FbrDesk({ toast, section = 'all' }) {
                 <div className="fgp"><label className="flab">Email</label>
                   <input className="fc" value={seller.email || ''} onChange={(e) => setSeller({ ...seller, email: e.target.value })} /></div>
               </div>
-              <div style={{ fontSize: 11, color: 'var(--mu)', marginBottom: 10 }}>
+              <div style={{ fontSize: 13, color: 'var(--mu)', marginBottom: 10 }}>
                 The letterhead NTN B223032 is not sent. FBR rejects a non-numeric registration number. There is no field here for the security token.
               </div>
               <button className="btn b-p" disabled={busy} onClick={saveSeller}>Save seller profile</button>
@@ -223,7 +223,7 @@ export default function FbrDesk({ toast, section = 'all' }) {
 
           <div className="card">
             <div className="ch"><div className="ct">Confirm these with your tax advisor</div></div>
-            <div className="cp" style={{ fontSize: 12, lineHeight: 1.45 }}>
+            <div className="cp" style={{ fontSize: 13, lineHeight: 1.45 }}>
               {(status.notes || []).map((note) => (
                 <div key={note.slice(0, 40)} style={{ padding: '8px 0', borderBottom: '1px solid var(--bd)' }}>{note}</div>
               ))}
@@ -246,11 +246,11 @@ export default function FbrDesk({ toast, section = 'all' }) {
                   return (
                     <tr key={row.id}>
                       <td>{row.submittedAt ? String(row.submittedAt).slice(0, 16).replace('T', ' ') : String(row.createdAt).slice(0, 16).replace('T', ' ')}</td>
-                      <td style={{ fontFamily: 'monospace', fontSize: 11 }}>{row.localNumber}</td>
+                      <td style={{ fontFamily: 'monospace', fontSize: 13 }}>{row.localNumber}</td>
                       <td>{row.tripId || '—'}</td>
                       <td><span className="bdg" style={{ background: color.bg, color: color.fg }}>{row.status}{row.attemptCount ? ` · ${row.attemptCount}` : ''}</span></td>
-                      <td style={{ fontFamily: 'monospace', fontSize: 11 }}>{row.fbrInvoiceNo || '—'}</td>
-                      <td style={{ whiteSpace: 'normal', maxWidth: 280, fontSize: 11, color: '#991B1B' }}>{row.error || ''}</td>
+                      <td style={{ fontFamily: 'monospace', fontSize: 13 }}>{row.fbrInvoiceNo || '—'}</td>
+                      <td style={{ whiteSpace: 'normal', maxWidth: 280, fontSize: 13, color: '#991B1B' }}>{row.error || ''}</td>
                       <td>
                         {!row.fbrInvoiceNo && row.status !== 'submitting' && (
                           row.status === 'uncertain' && confirmId !== row.id

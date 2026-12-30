@@ -44,7 +44,7 @@ export default function PaidDialog({ trip, client, banks = [], onClose, onDone }
           {trip.vehicle} · {trip.route} · {trip.date}<br />
           Trip bill <strong>{pkr(billed)}</strong> · {owes < 0 ? <>Client has paid <strong>{pkr(-owes)}</strong> in advance</> : <>Client owes <strong>{pkr(owes)}</strong></>}
         </div>
-        {owes < billed && <div style={{ background: '#FFFBEB', border: '1px solid #FDE68A', color: '#92400E', borderRadius: 10, padding: '9px 12px', fontSize: 12.5, marginBottom: 14 }}>
+        {owes < billed && <div style={{ background: '#FFFBEB', border: '1px solid #FDE68A', color: '#92400E', borderRadius: 10, padding: '9px 12px', fontSize: 13, marginBottom: 14 }}>
           This client owes less than this trip’s bill, so the payment may already be recorded. Check the last payments below first.
         </div>}
         <div className="fg" style={{ gap: 11 }}>
@@ -59,11 +59,11 @@ export default function PaidDialog({ trip, client, banks = [], onClose, onDone }
           </div>
           <div className="fgp"><label className="flab" htmlFor="pd-ref">Reference</label><input id="pd-ref" className="fc" value={f.ref} onChange={e => set('ref', e.target.value)} /></div>
         </div>
-        {recent.length > 0 && <div style={{ marginTop: 14, fontSize: 12.5, color: 'var(--mu)' }}>
+        {recent.length > 0 && <div style={{ marginTop: 14, fontSize: 13, color: 'var(--mu)' }}>
           <div style={{ fontWeight: 700, color: 'var(--nv)', marginBottom: 4 }}>Last payments from this client</div>
           {recent.map(p => <div key={p.id} style={{ display: 'flex', justifyContent: 'space-between', gap: 10, padding: '4px 0' }}><span>{p.date}{p.ref ? ` · ${p.ref}` : ''}</span><strong>{pkr(p.amount)}</strong></div>)}
         </div>}
-        {error && <div role="alert" style={{ marginTop: 12, color: '#B91C1C', fontSize: 13, fontWeight: 600 }}>{error}</div>}
+        {error && <div role="alert" style={{ marginTop: 12, color: '#DC2626', fontSize: 13, fontWeight: 600 }}>{error}</div>}
       </div>
       <div className="mft" style={{ flexWrap: 'wrap' }}>
         <button type="button" className="btn b-o" onClick={onClose} disabled={busy}>Cancel</button>
