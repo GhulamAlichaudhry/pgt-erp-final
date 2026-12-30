@@ -1,5 +1,6 @@
 // PGT's own things. The lists, rules and sums here are shared by the Assets page, the dashboard,
 // the printed register, the Excel file, the server and Ask PGT, so they can never disagree.
+import { installmentDue } from './installments.js';
 
 export const ASSET_CATEGORIES = [
   'Computers & printers', 'Mobile phones & SIMs', 'Furniture', 'AC, generator & electrical', 'Office equipment',
@@ -32,7 +33,8 @@ const dueText = (kind, left) => {
 
 /**
  * Why an asset needs someone's attention: it is under repair, its reminder date is near or past,
- * or it is still with a person who has left. A finished warranty needs nothing.
+ * it is still with a person who has left, or this month's bank installment is not written yet.
+ * A finished warranty needs nothing.
  */
 export function assetNeeds(a, { today, within = 60 }) {
   if (!isHere(a)) return [];
@@ -43,6 +45,8 @@ export function assetNeeds(a, { today, within = 60 }) {
     if (left <= within && (left >= 0 || a.dueKind !== 'Warranty')) why.push({ k: left < 0 ? 'late' : 'due', t: dueText(a.dueKind, left) });
   }
   if (a.holderLeft) why.push({ k: 'left', t: `${a.holder} has left` });
+  const due = installmentDue(a.loan, a.installments, today); // a bank installment not written yet this month
+  if (due) why.push({ k: 'loan', cls: due.k, t: due.t });
   return why;
 }
 
@@ -136,10 +140,10 @@ export function assetTable(list) {
   const here = list.filter(isHere), kept = here.length ? here : list; // a list of sold things adds up what it shows
   const sum = k => kept.reduce((s, a) => s + (Number(a[k]) || 0), 0);
   return {
-    cols: [['No.', 't'], ['Asset', 'b'], ['Brand / Model', 's'], ['Number', 's'], ['Category', 't'], ['Qty', 'n'], ['Bought', 't'], ['Cost', 'm'], ['Repairs', 'm'],
+    cols: [['No.', 't'], ['Asset', 'b'], ['Brand / Model', 's'], ['Number', 's'], ['Category', 't'], ['Qty', 'n'], ['Bought', 't'], ['Cost', 'm'], ['Repairs', 'm'], ['Installments', 'm'],
       ['Place', 't'], ['Given To', 't'], ['Status', 't'], ['Condition', 't'], ['Reminder', 's']],
-    rows: list.map(a => [assetNo(a.id), a.name, a.details || '', a.serial || '', a.category, a.qty, dayText(a.buyDate), a.cost || null, a.repairs || null,
+    rows: list.map(a => [assetNo(a.id), a.name, a.details || '', a.serial || '', a.category, a.qty, dayText(a.buyDate), a.cost || null, a.repairs || null, a.installmentsPaid || null,
       a.location || '', a.holder || '', isHere(a) ? a.status : `${a.status} ${dayText(a.goneDate)}${a.goneAmount ? `, ${rupees(a.goneAmount)}` : ''}`, a.condition, a.dueDate ? `${a.dueKind}: ${dayText(a.dueDate)}` : '']),
-    total: ['', kept.length < list.length ? 'TOTAL, without sold, lost and scrapped' : 'TOTAL', '', '', '', sum('qty'), '', sum('cost'), sum('repairs'), '', '', '', '', ''],
+    total: ['', kept.length < list.length ? 'TOTAL, without sold, lost and scrapped' : 'TOTAL', '', '', '', sum('qty'), '', sum('cost'), sum('repairs'), sum('installmentsPaid'), '', '', '', '', ''],
   };
 }

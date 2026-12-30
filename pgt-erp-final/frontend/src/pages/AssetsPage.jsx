@@ -6,6 +6,8 @@ import { karachiToday } from './PayrollDialog.jsx';
 import {
   ASSET_CATEGORIES, assetNeeds, assetNo, assetTotals, cleanAsset, cleanRepair, CONDITIONS, dayText, GONE, HERE, isHere, REMINDERS, rupees,
 } from '../lib/assets.js';
+import { cleanInstallment, cleanLoan, loanProgress, nextMonth, paidMonths } from '../lib/installments.js';
+import { monthLabel } from '../lib/payrollMonth.js';
 
 const CSS = `
 .as{max-width:1360px;margin:0 auto;font-variant-numeric:tabular-nums}
@@ -82,6 +84,14 @@ const CSS = `
 .as-seg button[aria-pressed=true]{background:#1B2A4A;color:#fff;font-weight:700}
 .as-hint{font-size:12.5px;color:var(--mu);line-height:1.5}
 .as-err{flex:1 1 200px;font-size:13px;font-weight:600;color:#B4232C;align-self:center}
+.as-loan{border:1px solid #D5DCE7;border-radius:16px;padding:16px;margin-top:16px;background:#fff}
+.as-loan h3{font-family:'Sora',sans-serif;font-size:14px;color:var(--nv);margin-bottom:4px}
+.as-loan .as-facts{margin:12px 0}
+.as-pay{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) minmax(0,1fr) auto;gap:4px 12px;align-items:center;padding:10px 2px;border-top:1px solid #F1F5F9;font-size:13.5px}
+.as-pay.hd{font-size:12px;color:var(--mu);border-top:0;padding-top:4px}
+.as-pay .r{text-align:right;font-weight:600}
+.as-tag{display:inline-block;margin-left:6px;padding:1px 8px;border-radius:99px;font-size:11px;font-weight:600;background:#EEF1F6;color:#475569}
+.as-tick{display:flex;align-items:center;gap:8px;font-size:13px;margin-top:12px;cursor:pointer}
 .as-m .mft{position:sticky;bottom:0;background:#fff;flex-wrap:wrap}
 .as-m .mft .btn{min-height:42px}
 @media(max-width:760px){
@@ -97,6 +107,9 @@ const CSS = `
   .as-cats{grid-template-columns:1fr 1fr}
   .as-bar select{flex:1 1 40%}
   .as-do button{flex:1 1 44%;justify-content:center}
+  .as-pay{grid-template-columns:minmax(0,1fr) auto;padding:10px 0}
+  .as-pay .when{grid-column:1}.as-pay .r{grid-column:2;grid-row:1}.as-pay .act{grid-column:1/3}
+  .as-pay.hd{display:none}
 }
 `;
 
@@ -230,8 +243,155 @@ function AssetForm({ start, people, places, types, onClose, onSaved, toast }) {
   );
 }
 
+/** The bank loan on one asset: its details, how far it has got, and every installment paid. */
+export function LoanSection({ a, can, today, start, onSaved, onCash, toast, reload, onClose = () => {} }) {
+  const loan = a.loan, list = a.installments || [];
+  const [panel, setPanel] = useState(start || '');
+  const [p, setP] = useState({});
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [sure, setSure] = useState(0);
+  const set = (k, v) => { setP(x => ({ ...x, [k]: v })); setError(''); };
+  const prog = loanProgress(loan, list);
+  const done = paidMonths(list);
+  const thisMonth = today.slice(0, 7);
+  // The month to suggest: this month if it is not written yet, otherwise the next unpaid one.
+  const suggest = () => {
+    if (loan?.firstMonth && loan.firstMonth > thisMonth) return loan.firstMonth;
+    if (!done.has(thisMonth)) return thisMonth;
+    let m = prog.next && prog.next > thisMonth ? prog.next : nextMonth(thisMonth);
+    while (done.has(m)) m = nextMonth(m);
+    return m;
+  };
+  const openLoan = () => { setError(''); setPanel(panel === 'loan' ? '' : 'loan'); setP({ bank: loan?.bank || '', monthly: loan?.monthly || '', months: loan?.months || '', firstMonth: loan?.firstMonth || '', loanAmount: loan?.loanAmount || '', payFrom: loan?.payFrom || '', notes: loan?.notes || '', closed: !!loan?.closed }); };
+  const openPay = row => {
+    setError(''); setSure(0);
+    setPanel(row ? `edit${row.id}` : 'pay');
+    setP(row ? { ...row, note: row.note || '', bank: row.bank || '' } : { forMonth: suggest(), paidOn: today, amount: loan?.monthly || '', bank: loan?.payFrom || '', extra: false, note: '' });
+  };
+  const run = async (work, done, cash) => {
+    setBusy(true); setError('');
+    try {
+      const r = await work();
+      onSaved(r.data);
+      if (cash) onCash(cash(r));
+      setPanel(''); setSure(0); toast(done); await reload();
+    } catch (e) { setError(e.message); }
+    setBusy(false);
+  };
+  const saveLoan = () => {
+    const checked = cleanLoan(p);
+    if (checked.error) { setError(checked.error); return; }
+    run(() => API.saveAssetLoan(a.id, p), loan ? 'Loan details saved' : 'Bank loan added');
+  };
+  const savePay = row => {
+    const checked = cleanInstallment(p, { today });
+    if (checked.error) { setError(checked.error); return; }
+    if (!checked.data.extra && list.some(i => !i.extra && i.forMonth === checked.data.forMonth && i.id !== row?.id)) {
+      setError(`${monthLabel(checked.data.forMonth)} already has its installment. Change that one, or tick “Extra payment”.`); return;
+    }
+    run(row ? () => API.updateInstallment(a.id, row.id, p) : () => API.addInstallment(a.id, p),
+      row ? 'Installment corrected' : `${monthLabel(checked.data.forMonth)} installment saved`, r => ({ add: r.expense }));
+  };
+  const foot = save => (
+    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'flex-end', marginTop: 14 }}>
+      {error && <span className="as-err" role="alert">{error}</span>}
+      <button type="button" className="btn b-o" onClick={() => { setPanel(''); setError(''); if (!loan) onClose(); }}>Cancel</button>
+      <button type="button" className="btn b-p" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save'}</button>
+    </div>
+  );
+  const payForm = row => (
+    <div className="as-panel" style={{ marginTop: 12 }}>
+      <h3>{row ? `Correct the ${monthLabel(row.forMonth)} installment` : 'Write an installment'}</h3>
+      <div className="fg fg3">
+        <Field label="For the month *"><input className="fc" type="month" value={p.forMonth || ''} max={nextMonth(thisMonth)} onChange={e => set('forMonth', e.target.value)} /></Field>
+        <Field label="Paid on *"><input className="fc" type="date" max={today} value={p.paidOn || ''} onChange={e => set('paidOn', e.target.value)} /></Field>
+        <Field label="Amount, Rs *"><input className="fc" type="number" inputMode="numeric" min="1" value={p.amount} onChange={e => set('amount', e.target.value)} /></Field>
+      </div>
+      <div className="fg fg2" style={{ marginTop: 12 }}>
+        <Field label="Paid from"><input className="fc" value={p.bank || ''} onChange={e => set('bank', e.target.value)} placeholder="Bank account" /></Field>
+        <Field label="Note"><input className="fc" value={p.note || ''} onChange={e => set('note', e.target.value)} /></Field>
+      </div>
+      <label className="as-tick"><input type="checkbox" checked={!!p.extra} onChange={e => set('extra', e.target.checked)} /> Extra payment, on top of this month’s installment</label>
+      <div className="as-hint" style={{ marginTop: 10 }}>This also writes a Cash Flow entry under “Vehicle Installment”, and company profit goes down by this amount in the month it was paid.</div>
+      {foot(() => savePay(row))}
+    </div>
+  );
+
+  if (!loan && panel !== 'loan') return null;
+  return (
+    <div className="as-loan">
+      <h3>Bank loan{loan ? `: ${loan.bank}` : ''}</h3>
+      {loan && <div className="as-hint">
+        {rupees(loan.monthly)} a month{loan.months ? ` for ${loan.months} months` : ''}{loan.firstMonth ? `, from ${monthLabel(loan.firstMonth)}` : ''}{loan.payFrom ? `, paid from ${loan.payFrom}` : ''}{prog.finished ? '. Finished.' : ''}
+      </div>}
+      {loan && <div className="as-facts">
+        <div><span>Installments written</span><b>{prog.count}{prog.months ? ` of ${prog.months}` : ''}</b></div>
+        <div><span>Paid so far</span><b>{rupees(prog.paid)}</b></div>
+        {prog.left != null && <div><span>{loan.loanAmount ? 'Left of the loan' : 'Left to pay'}</span><b>{rupees(prog.left)}</b></div>}
+        {prog.next && <div><span>Next installment</span><b>{monthLabel(prog.next)}</b></div>}
+      </div>}
+      {can.money && loan && !panel && (
+        <div className="as-do" style={{ margin: '4px 0 0' }}>
+          <button type="button" onClick={() => openPay(null)}>Write installment</button>
+          <button type="button" onClick={openLoan}>Change loan details</button>
+        </div>
+      )}
+      {!can.money && loan && <div className="as-hint">Installments are written by Accounts and the Super Admin.</div>}
+
+      {panel === 'loan' && (
+        <div className="as-panel" style={{ marginTop: 12 }}>
+          <h3>{loan ? 'Change loan details' : 'Add a bank loan'}</h3>
+          <div className="fg fg3">
+            <Field label="Bank or company *"><input className="fc" value={p.bank} onChange={e => set('bank', e.target.value)} placeholder="Meezan Bank" autoFocus /></Field>
+            <Field label="Monthly installment, Rs *"><input className="fc" type="number" inputMode="numeric" min="1" value={p.monthly} onChange={e => set('monthly', e.target.value)} /></Field>
+            <Field label="Number of installments"><input className="fc" type="number" inputMode="numeric" min="0" value={p.months} onChange={e => set('months', e.target.value)} placeholder="36" /></Field>
+          </div>
+          <div className="fg fg3" style={{ marginTop: 12 }}>
+            <Field label="First installment month"><input className="fc" type="month" value={p.firstMonth} onChange={e => set('firstMonth', e.target.value)} /></Field>
+            <Field label="Loan amount, Rs"><input className="fc" type="number" inputMode="numeric" min="0" value={p.loanAmount} onChange={e => set('loanAmount', e.target.value)} /></Field>
+            <Field label="Usually paid from"><input className="fc" value={p.payFrom} onChange={e => set('payFrom', e.target.value)} placeholder="Bank account" /></Field>
+          </div>
+          <div style={{ marginTop: 12 }}><Field label="Notes"><input className="fc" value={p.notes} onChange={e => set('notes', e.target.value)} /></Field></div>
+          {loan && <label className="as-tick"><input type="checkbox" checked={!!p.closed} onChange={e => set('closed', e.target.checked)} /> The loan is finished, stop the monthly reminder</label>}
+          <div className="as-hint" style={{ marginTop: 10 }}>The number of installments and the loan amount are optional. With either one, this page shows what is left to pay.</div>
+          {foot(saveLoan)}
+        </div>
+      )}
+      {panel === 'pay' && payForm(null)}
+
+      {list.length > 0 && (
+        <div style={{ marginTop: 14 }}>
+          <div className="as-pay hd"><span>Month</span><span>Paid on</span><span>From</span><span className="r">Amount</span></div>
+          {list.map(i => (
+            <div key={i.id}>
+              <div className="as-pay">
+                <span className="when"><b>{monthLabel(i.forMonth)}</b>{i.extra && <span className="as-tag">Extra</span>}{i.note && <small className="as-dim" style={{ display: 'block' }}>{i.note}</small>}</span>
+                <span className="as-dim">{dayText(i.paidOn)}</span>
+                <span className="as-dim">{i.bank || '—'}</span>
+                <span className="r">{rupees(i.amount)}</span>
+                {can.money && !panel && (
+                  <span className="act" style={{ gridColumn: '1/-1', display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
+                    <button type="button" className="btn b-o b-xs" onClick={() => openPay(i)}>Correct</button>
+                    <button type="button" className="btn b-o b-xs" disabled={busy}
+                      onClick={() => (sure === i.id ? run(() => API.deleteInstallment(a.id, i.id), 'Installment deleted', r => ({ drop: r.expenseId })) : setSure(i.id))}>
+                      {sure === i.id ? 'Yes, delete it and its Cash Flow entry' : 'Delete'}
+                    </button>
+                  </span>
+                )}
+              </div>
+              {panel === `edit${i.id}` && payForm(i)}
+            </div>
+          ))}
+        </div>
+      )}
+      {!panel && error && <div className="as-err" role="alert" style={{ marginTop: 10 }}>{error}</div>}
+    </div>
+  );
+}
+
 /** One asset: its facts, its history, and the few things people do with it. */
-function AssetCard({ a, needs, can, people, places, onClose, onSaved, onGone, onEdit, onCopy, toast, printSlip }) {
+function AssetCard({ a, needs, can, people, places, onClose, onSaved, onGone, onEdit, onCopy, onCash, toast, printSlip }) {
   const today = karachiToday();
   const [events, setEvents] = useState(null);
   const [panel, setPanel] = useState('');
@@ -239,6 +399,7 @@ function AssetCard({ a, needs, can, people, places, onClose, onSaved, onGone, on
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [sure, setSure] = useState(0);
+  const [loanOpen, setLoanOpen] = useState(0); // a new LoanSection key when the loan form is asked for
   const load = () => API.fetchAssetHistory(a.id).then(r => setEvents(r.data || [])).catch(() => setEvents([]));
   useEffect(() => { load(); }, [a.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const open = (name, values) => { setError(''); setP(values); setPanel(panel === name ? '' : name); };
@@ -278,7 +439,7 @@ function AssetCard({ a, needs, can, people, places, onClose, onSaved, onGone, on
           <div className="as-dim">{[a.category, a.details].filter(Boolean).join(' · ')}</div>
         </div>
       </div>
-      <div className="as-st" style={{ marginTop: 12 }}><Status a={a} />{needs.filter(w => w.k !== 'repair').map(w => <span key={w.k} className={`as-why ${w.k}`}>{w.t}</span>)}</div>
+      <div className="as-st" style={{ marginTop: 12 }}><Status a={a} />{needs.filter(w => w.k !== 'repair').map(w => <span key={w.k} className={`as-why ${w.cls || w.k}`}>{w.t}</span>)}</div>
 
       <div className="as-do">
         {!removed && here && can.edit && tool('hand', 'Hand over', { holder: '', location: a.location || '', on: today })}
@@ -288,6 +449,7 @@ function AssetCard({ a, needs, can, people, places, onClose, onSaved, onGone, on
         {!removed && can.edit && <button type="button" onClick={() => onEdit(a)}>Edit</button>}
         {!removed && <button type="button" onClick={() => onCopy(a)}>Add one like it</button>}
         {!removed && here && a.holder && <button type="button" onClick={() => printSlip(a)}>Handover slip</button>}
+        {!removed && !a.loan && can.money && <button type="button" aria-pressed={!!loanOpen} onClick={() => setLoanOpen(loanOpen ? 0 : Date.now())}>Bank loan</button>}
         {!removed && can.remove && tool('remove', 'Remove', {})}
         {removed && <button type="button" disabled={busy} onClick={async () => { setBusy(true); try { const { data } = await API.restoreAsset(a.id); onSaved(data); toast(`${a.name} is back in the register`); onClose(); } catch (e) { setError(e.message); setBusy(false); } }}>Put back in the register</button>}
       </div>
@@ -345,6 +507,7 @@ function AssetCard({ a, needs, can, people, places, onClose, onSaved, onGone, on
 
       {facts.length > 0 && <div className="as-facts">{facts.map(([l, v]) => <div key={l}><span>{l}</span><b>{v}</b></div>)}</div>}
       {a.notes && <p className="as-hint" style={{ marginTop: 12, whiteSpace: 'pre-wrap' }}>{a.notes}</p>}
+      {!removed && (a.loan || loanOpen > 0) && <LoanSection key={a.loan ? 'loan' : loanOpen} a={a} can={can} today={today} start={a.loan ? '' : 'loan'} onSaved={onSaved} onCash={onCash} toast={toast} reload={load} onClose={() => setLoanOpen(0)} />}
 
       <div className="as-hist">
         <h3>History</h3>
@@ -363,7 +526,7 @@ function AssetCard({ a, needs, can, people, places, onClose, onSaved, onGone, on
   );
 }
 
-export default function AssetsPage({ book, setBook, can, toast, printList, printSlip, saveExcel }) {
+export default function AssetsPage({ book, setBook, can, toast, printList, printSlip, saveExcel, onCash = () => {} }) {
   const { data: assets, people, within } = book;
   const today = karachiToday();
   const [q, setQ] = useState('');
@@ -469,7 +632,7 @@ export default function AssetsPage({ book, setBook, can, toast, printList, print
                 <span className="main"><b>{a.name}{a.qty > 1 ? ` × ${a.qty}` : ''}</b><small>{[assetNo(a.id), a.details, a.serial].filter(Boolean).join(' · ')}</small></span>
                 <span className="who"><b className={a.holder || a.location ? '' : 'nil'}>{a.holder || a.location || '—'}</b>{a.holder && a.location && <small>{a.location}</small>}</span>
                 <span className="cost"><b className={a.cost ? '' : 'nil'}>{a.cost ? rupees(a.cost) : '—'}</b>{a.buyDate && <small>{dayText(a.buyDate)}</small>}</span>
-                <span className="as-st"><Status a={a} />{(needs.get(a.id) || []).filter(w => w.k !== 'repair').map(w => <span key={w.k} className={`as-why ${w.k}`}>{w.t}</span>)}</span>
+                <span className="as-st"><Status a={a} />{(needs.get(a.id) || []).filter(w => w.k !== 'repair').map(w => <span key={w.k} className={`as-why ${w.cls || w.k}`}>{w.t}</span>)}</span>
               </button>
             ))}
             {!list.length && <div className="as-none"><p>{show === 'removed' ? 'Nothing has been removed.' : 'Nothing matches this filter.'}</p><button type="button" className="btn b-o" onClick={clear}>Show everything</button></div>}
@@ -479,10 +642,10 @@ export default function AssetsPage({ book, setBook, can, toast, printList, print
       {filtered && list.length > 0 && show !== 'gone' && show !== 'removed' && <div className="as-dim" style={{ padding: '10px 4px' }}>{inView.items} {inView.items === 1 ? 'item' : 'items'} in this list, bought for {rupees(inView.cost)}</div>}
 
       {opened && !form && (
-        <AssetCard key={opened.id} a={opened} needs={needs.get(opened.id) || []} can={can} people={names} places={places} onClose={() => setOpenId(null)} onSaved={saved} toast={toast} printSlip={printSlip}
+        <AssetCard key={opened.id} a={opened} needs={needs.get(opened.id) || []} can={can} people={names} places={places} onClose={() => setOpenId(null)} onSaved={saved} onCash={onCash} toast={toast} printSlip={printSlip}
           onGone={id => setBook(b => ({ ...b, data: b.data.filter(a => a.id !== id) }))}
           onEdit={setForm}
-          onCopy={a => { setOpenId(null); const { id, serial, holder: h, repairs, notes, ...same } = a; setForm({ ...same, status: 'In use', condition: 'Good', goneDate: '', goneAmount: '' }); }} />
+          onCopy={a => { setOpenId(null); const { id, serial, holder: h, repairs, notes, loan, installments, installmentsPaid, ...same } = a; setForm({ ...same, status: 'In use', condition: 'Good', goneDate: '', goneAmount: '' }); }} />
       )}
       {form && <AssetForm start={form} people={names} places={places} types={types} onClose={() => setForm(null)} onSaved={saved} toast={toast} />}
     </div>

@@ -162,8 +162,8 @@ export async function quickReport(prisma, { topic, from, to, heads, office, role
     base.tables = [paymentRows('payments', now.vendorPaid, 'vendor'), categoryRows(byCategory(now.out))];
   } else if (topic === 'profit') {
     const c = now.company;
-    base.cards = [T.company(), T.tripProfit(), money('salaries', c.salaries), money('directors', c.directors), money('office', c.office), T.expected()];
-    base.tables = [{ id: 'profitSteps', columns: ['line', 'amount'], total: 0, rows: [[{ key: 'tripProfit' }, c.tripProfit], [{ key: 'salaries' }, -c.salaries], [{ key: 'directors' }, -c.directors], [{ key: 'office' }, -c.office], [{ key: 'companyProfit' }, c.net]] }];
+    base.cards = [T.company(), T.tripProfit(), money('salaries', c.salaries), money('directors', c.directors), money('office', c.office), ...(c.loans ? [money('loans', c.loans)] : []), T.expected()];
+    base.tables = [{ id: 'profitSteps', columns: ['line', 'amount'], total: 0, rows: [[{ key: 'tripProfit' }, c.tripProfit], [{ key: 'salaries' }, -c.salaries], [{ key: 'directors' }, -c.directors], [{ key: 'office' }, -c.office], ...(c.loans ? [[{ key: 'loans' }, -c.loans]] : []), [{ key: 'companyProfit' }, c.net]] }];
     if (now.due.length) { base.warning = 'missingPayroll'; base.missingPayroll = now.due; }
     else if (!c.runs && !c.manualSalaries) base.warning = 'noPayroll';
   }
