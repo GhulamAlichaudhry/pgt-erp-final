@@ -4756,4 +4756,4 @@ export default function App() {
 // This ensures UI is always in sync with the database
 
 // For checks of the trip form outside the app.
-export { TripModal, copyOfTrip, ClientsPage, VendorsPage, pageLine, CSS, NAV, NAV_GROUP, PT, PHONE_BAR };
+export { TripModal, copyOfTrip, ClientsPage, VendorsPage, Dashboard, pageLine, CSS, NAV, NAV_GROUP, PT, PHONE_BAR };

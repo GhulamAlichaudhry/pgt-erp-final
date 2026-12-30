@@ -132,6 +132,37 @@ html[data-dash=dark] .dv-hero{box-shadow:inset 0 0 0 1px #243558}
   .dv-cash{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
   .dv .dv-money{padding:14px}.dv-money .v{font-size:16px}
 }
+/* Phone (Dec 2026): period filters fold into one button, figures sit two to a row,
+   months scroll sideways, and recent trips show as cards. Layout only, no figures change. */
+.dv .dv-fbtn{display:none}
+@media(max-width:640px){
+  .dv-act{order:1}
+  .dv .dv-fbtn{order:2;display:flex;align-items:center;gap:8px;width:100%;height:44px;padding:0 14px;border-radius:12px;background:#FFFFFF12;border:1px solid #FFFFFF24;color:#fff;font-size:14px;font-weight:600}
+  .dv-fbtn-x{margin-left:auto;color:#FFC24D;font-size:13px}
+  .dv-flt{order:3;display:none}
+  .dv-flt.open{display:flex}
+  .dv-in{height:44px;font-size:16px}
+  .dv .dv-mode{width:44px;height:44px}
+  .dv-lab{font-size:13px}
+  .dv-duo{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 16px;margin-top:18px}
+  .dv-duo b{font-size:14px;overflow-wrap:anywhere}
+  .dv-key{gap:12px;flex-wrap:wrap}
+  .dv-mos{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none}
+  .dv-mo{flex:0 0 80%;scroll-snap-align:start;flex-direction:column;gap:2px}
+  .dv-mo+.dv-mo{border-top:none;border-left:1px solid #FFFFFF1A}
+  .dv-ch h2{font-size:16px}
+  .dv-stops{grid-template-columns:repeat(5,minmax(0,1fr))}
+  .dv-node{width:40px;height:40px;font-size:14px}
+  .dv-lane{top:13px;height:12px}.dv-lane::after{top:5px}
+  .dv-stop b{line-height:1.2}
+  .dv-cl,.dv .dv-al{font-size:14px}
+  .dv .tw:has(table[data-cards]){background:none;padding:4px 12px 0}
+  .dv table[data-cards] tbody tr{background:var(--p);border-color:var(--ln);box-shadow:none}
+  .dv table[data-cards] td{padding:4px 0!important;max-width:none!important;font-size:14px}
+  .dv table[data-cards] td:first-child{font-size:16px;font-weight:700;padding-bottom:6px!important}
+  .dv table[data-cards] td:first-child::before{content:none}
+  .dv table[data-cards] td:nth-child(2){font-size:14px;color:inherit;padding-right:0}
+}
 @media(prefers-reduced-motion:reduce){.dv-draw,.dv-lane::after{animation:none}.dv .dv-money{transition:none}}
 `;
 
@@ -257,6 +288,7 @@ export default function DashboardView({
   assets, topClients, alerts, quick, recentTrips, StatusBadge, can, go, pkr, fmtAmt,
 }) {
   const [dark, setDark] = useDark();
+  const [fltOpen, setFltOpen] = useState(false); // phones keep the period filters folded away
   const { profit, receivable, payable } = kpis;
   // Zero counts and all-clear lines are hidden so only real items show.
   const activeAlerts = alerts.filter(a => a.t !== 'ok' && !/^0 /.test(a.m));
@@ -271,7 +303,12 @@ export default function DashboardView({
           <div className="dv-act">
             {quick.map((q, i) => <button type="button" key={q.l} className={i === 0 ? 'go' : ''} onClick={() => go(q.pg)}><NavIcon id={q.pg} />{q.l}</button>)}
           </div>
-          <div className="dv-flt">
+          <button type="button" className="dv-fbtn" aria-expanded={fltOpen} aria-controls="dv-flt" onClick={() => setFltOpen(o => !o)}>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4" /></svg>
+            {periodLbl === 'All Time' ? 'All time' : periodLbl}
+            <span className="dv-fbtn-x" aria-hidden="true">{fltOpen ? 'Done' : 'Change'}</span>
+          </button>
+          <div className={`dv-flt${fltOpen ? ' open' : ''}`} id="dv-flt">
             {filter.active && <button type="button" className="dv-clear" onClick={filter.clear}>Clear</button>}
             <select className="dv-in" aria-label="Month" value={filter.month} onChange={e => filter.setMonth(e.target.value)}>
               <option value="">All months</option>
