@@ -1,7 +1,6 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { builtyKey, builtyMessage, tripsWithBuilty, usualJobs } from './lib/tripShortcuts.js';
 import PaidDialog from './pages/PaidDialog.jsx';
-import NewTrip from './pages/NewTrip.jsx';
 import DeliveredDialog from './pages/DeliveredDialog.jsx';
 import BackupPanel from './pages/BackupPanel.jsx';
 import PayrollDialog, { karachiToday, PayrollGaps, PayrollRecord } from './pages/PayrollDialog.jsx';
@@ -533,6 +532,23 @@ const Choices = ({label,options,value,onPick,faded=false}) => (
 // Profit = client freight + client halting + client weigh station − vendor freight + munshiyana − vendor halting − vendor weigh station.
 // Local / shift charges are passed on to the client, so they do not change profit.
 // Halting charges: recorded but NOT deducted from PGT profit (paid by vehicle owner)
+/** Per ton or lump sum, for one side of the trip. */
+const FreightBy = ({value, onPick}) => (
+  <div className="tf-mode" role="group" aria-label="Freight by">
+    {[["perTon","Per ton"],["lumpSum","Lump sum"]].map(([m,l])=>
+      <button key={m} type="button" aria-pressed={value===m} onClick={()=>onPick(m)}>{l}</button>)}
+  </div>
+);
+/** A new trip like an earlier one: the job and its rates, never what belongs to one vehicle. */
+const copyOfTrip = t => {
+  const perC = t.freightMode==="perTon", perV = t.vFreightMode==="perTon";
+  return {
+    date: today(), client: t.client, broker: t.broker, route: t.route||"", product: t.product||"", vtype: t.vtype||"40 Ft Container",
+    province: t.province||"Punjab", freightMode: t.freightMode||"lumpSum", cRate: perC ? (t.cRate||"") : "", cFreight: "",
+    vFreightMode: t.vFreightMode||"lumpSum", vRate: perV ? (t.vRate||"") : "", vFreight: "", munshiyana: String(t.munshiyana||0),
+    isGSTInvoice: !!t.isGSTInvoice, gstPct: t.gstPct||"16", gstDeduct20: !!t.gstDeduct20, status: "Booked",
+  };
+};
 const TripModal = ({init,clients,vendors,vehicles,staff=[],trips=[],customVtypes,setCVT,customProducts,setCPR,customDests,setCDST,addClient,addVendor,onClose,onSave}) => {
   const isEdit = !!init?.id;
   const fromEasy = !isEdit && !!init?.fromEasyForm; // opened with Full form from the easy New Trip
@@ -690,496 +706,331 @@ const TripModal = ({init,clients,vendors,vehicles,staff=[],trips=[],customVtypes
     </div>
   );
 
+  // ── Saving ─────────────────────────────────────────────
+  // What every trip needs, in the order the boxes appear.
+  const missingNow = () => [
+    !f.date && "Date", !f.client && "Client", !f.broker && "Vendor", !f.route?.trim() && "Route",
+    !f.vehicle?.trim() && "Vehicle number",
+  ].filter(Boolean);
+  const [tried,setTried] = useState(false);
+  const needs = k => tried && !String(f[k]??"").trim();
+  const saveTrip = async (next=false) => {
+    const missing = missingNow();
+    if(missing.length){ setTried(true); alert("Please fill in: "+missing.join(", ")); return; }
+    const cFr  = parseFloat(f.cFreight)||0;
+    const vFr  = parseFloat(f.vFreight)||0;
+    if(!cFr && !vFr && !window.confirm("No freight is written for the client or the vendor.\n\nSave this trip without freight?")) return;
+    const mu   = parseFloat(f.munshiyana)||0;
+    const ls   = parseFloat(f.localShift)||0;
+    const ch   = parseFloat(f.clientHalting)||0;
+    const vh   = parseFloat(f.vendorHalting)||0;
+    const wsc  = parseFloat(f.weightStationCharges)||0;
+    const vwsc = parseFloat(f.vendorWeightStation)||0;
+    const profit = computeTripProfit({ cFr, wsc, ch, vFr, mu, vh, vwsc });
+    // If external-driver panel is open, take name/phone from it
+    let drvId = f.driverId || null;
+    let drvName = f.driverName || null;
+    let drvPhone = f.driverPhone || null;
+    if (addingDriver || (!drvId && customDriverName.trim())) {
+      if (!customDriverName.trim() && !drvName) { alert("Enter driver name or pick staff"); return; }
+      if (customDriverName.trim()) {
+        drvId = null;
+        drvName = customDriverName.trim();
+        drvPhone = customDriverPhone.trim() || null;
+      }
+    }
+    const payload = {...f, id:isEdit?f.id:uid(), fromEasyForm:undefined, whtPicked:undefined,
+      cFreight:cFr, vFreight:vFr, munshiyana:mu, localShift:ls,
+      clientHalting:ch, vendorHalting:vh,
+      haltingCharges:ch,  // legacy field kept for backward compat
+      weightStationCharges:wsc,
+      vendorWeightStation:vwsc,
+      province:f.province||"Punjab",
+      driverId:drvId,
+      driverName:drvName,
+      driverPhone:drvPhone,
+      isGSTInvoice:f.isGSTInvoice||false,
+      gstPct:f.gstPct||"16",
+      gstDeduct20:f.gstDeduct20||false,
+      whtPct:Number(f.whtPct),
+      gstAmount:f.gstAmount||0,
+      gstDeduction:f.gstDeduction||0,
+      totalInvoice:f.totalInvoice||cFr,
+      incomeTax:f.incomeTax||0,
+      invoiceTotal:f.invoiceTotal||cFr,
+      profit,
+      weight: parseFloat(f.weight)||null,
+      cRate:  parseFloat(f.cRate)||0,
+      vRate:  parseFloat(f.vRate)||0,
+    };
+    const {warnings,blockers}=findTripAnomalies(payload,trips,isEdit?f.id:null);
+    if(blockers.length){
+      const ok=window.confirm(blockers.join("\n")+"\n\nSave anyway as a confirmed duplicate?");
+      if(!ok) return;
+      payload.confirmDuplicate=true;
+    } else if(warnings.length){
+      const ok=window.confirm(warnings.join("\n")+"\n\nContinue saving this trip?");
+      if(!ok) return;
+    }
+    if(builtyNote){
+      if(!window.confirm(builtyNote+"\n\nSave with this builty number anyway?")) return;
+      payload.confirmBuilty=true;
+    }
+    // The form closes only after the trip is saved, so nothing typed is lost if saving fails.
+    setSaving(true);
+    const ok = await onSave(payload);
+    if(!ok){ setSaving(false); return; }
+    if(!next || payload.status==="Paid"){ onClose(); return; }
+    // The next vehicle of the same job: everything stays except what belongs to one vehicle.
+    setSaving(false); setTried(false); sADR(false); sCDN(""); sCDP("");
+    upd({ vehicle:"", weight:"", builty:"", bl:"", driverId:"", driverName:"", driverPhone:"",
+      ...(f.freightMode==="perTon"?{cFreight:""}:{}), ...(f.vFreightMode==="perTon"?{vFreight:""}:{}) });
+    setAdded(n=>n+1);
+    setTimeout(()=>document.querySelector('.tf input[data-first]')?.focus(),40);
+  };
+  const [added,setAdded] = useState(0);
+
+  const amt = v => parseFloat(v)||0;
+  const box = (label, el, {req=false, note=null, wide=false, k=null}={}) => (
+    <label className={"tf-box"+(wide?" wide":"")+(k&&needs(k)?" need":"")}>
+      <span className="tf-lab">{label}{req&&<i> *</i>}</span>{el}{note}
+    </label>
+  );
+  const plus = (title, onClick) => <button type="button" className="tf-plus" title={title} aria-label={title} onClick={onClick}>+</button>;
+  const addOption = async (category, value, setList, field, done) => {
+    const v = value.trim(); if(!v) return;
+    try{ const r=await API.createOption({category,value:v}); setList(p=>[...p,r.data]); if(field) upd(field,v); done(); }catch(err){ alert(err.message); }
+  };
+  const smallAdd = (show, value, setValue, onAdd, onCancel, ph) => show && (
+    <div className="tf-add"><input className="fc" autoFocus placeholder={ph} value={value} onChange={e=>setValue(e.target.value)}
+      onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();onAdd();}if(e.key==="Escape")onCancel();}}/>
+      <button type="button" className="tf-ok" onClick={onAdd}>Add</button><button type="button" className="tf-no" onClick={onCancel}>✕</button></div>
+  );
+  const num = (field, ph="0", rest={}) => <input className="fc" type="number" inputMode="decimal" placeholder={ph} value={f[field]} onChange={e=>upd(field,e.target.value)} {...rest}/>;
+  const clientBill = f.isGSTInvoice ? amt(f.invoiceTotal)+amt(f.weightStationCharges) : amt(f.cFreight)+amt(f.clientHalting)+amt(f.weightStationCharges);
+  const vendorOwed = amt(f.vFreight)+amt(f.vendorHalting)+amt(f.vendorWeightStation)-amt(f.munshiyana);
+  const low = amt(f.cFreight)>0 && isLowMarginTrip({cFreight:amt(f.cFreight),profit:pv});
+  const checks = (()=>{ const cFr=amt(f.cFreight), vFr=amt(f.vFreight); return findTripAnomalies({...f,cFreight:cFr,vFreight:vFr,profit:pv},trips,isEdit?f.id:null); })();
+
   return (
-    <div className="mov"><div className="mod" style={{maxWidth:680}}>
+    <div className="mov"><div className="mod tf" style={{maxWidth:860}}>
+      <style>{TF_CSS}</style>
       <div className="mh" style={{background:HERO}}>
-        <span className="mt" style={{color:"#fff"}}>{isEdit?"✏ Edit Trip":fromEasy?"➕ New Trip":init?"New Trip (copied)":"➕ New Trip Entry"}</span>
+        <span className="mt" style={{color:"#fff"}}>{isEdit?"Edit trip":"New trip"}{added>0&&<small className="tf-added"> · {added} saved</small>}</span>
         <MX onClick={onClose}/>
       </div>
 
-      {/* Profit banner */}
-      {f.cFreight && (
-        <div style={{margin:"12px 16px 0",padding:"10px 14px",borderRadius:9,display:"flex",alignItems:"center",justifyContent:"space-between",
-          background:pv>=0?"linear-gradient(135deg,#ECFDF5,#D1FAE5)":"linear-gradient(135deg,#FEF2F2,#FECACA)",
-          border:`1.5px solid ${pv>=0?"#86EFAC":"#FCA5A5"}`}}>
-          <div style={{fontSize:11,fontWeight:700,color:pv>=0?"#166534":"#991B1B",textTransform:"uppercase",letterSpacing:".4px"}}>
-            {pv>=0?"✅ Net Profit":"⚠ Loss"}
-          </div>
-          <div style={{fontSize:18,fontWeight:800,color:pv>=0?"#166534":"#DC2626"}}>{pkr(pv)}</div>
-          <div style={{fontSize:11,color:pv>=0?"#166534":"#991B1B",opacity:.7}}>{margin}% margin</div>
-        </div>
-      )}
-
-      <div className="mb" style={{paddingTop:10}}>
-        {!isEdit&&init&&<div style={{background:"#EFF6FF",border:"1px solid #BFDBFE",color:"#1E3A8A",borderRadius:10,padding:"9px 12px",fontSize:12.5,lineHeight:1.5,marginBottom:12}}>
+      <div className="mb">
+        {!isEdit&&init&&<div className="tf-info">
           {fromEasy
-            ? <>Everything written in the easy form is here, munshiyana included. Check it, add anything else, then save.</>
-            : <>Copied: client, vendor, route, product and vehicle type{(init.cRate||init.vRate)?", and the rate per ton. Check that the rate is still correct.":"."} Now enter the builty, vehicle, weight and freight.</>}
+            ? <>Everything you wrote is here, munshiyana included. Check it, add anything else, then save.</>
+            : <>Copied from an earlier trip: client, vendor, route, product, vehicle type{(init.cRate||init.vRate)?" and rates per ton. Check that the rates are still right.":"."} Now write the vehicle, weight and builty.</>}
         </div>}
-        {/* Trip Details */}
-        <div className="sec">
-          <div className="sec-t">📋 Trip Details</div>
-          <div className="fg fg3 mb14">
-            <div className="fgp"><label className="flab">Date *</label><input className="fc" type="date" value={f.date} onChange={e=>upd("date",e.target.value)}/></div>
-            <div className="fgp"><label className="flab">Builty No.</label><input className="fc" type="number" placeholder="12688" value={f.builty} aria-describedby="builty-note" onChange={e=>upd("builty",e.target.value)}/>
-              {builtyNote&&<div id="builty-note" role="status" style={{fontSize:11.5,color:"#B45309",fontWeight:600,marginTop:4,lineHeight:1.4}}>{builtyNote}</div>}</div>
-            <div className="fgp"><label className="flab">BL# (Bill of Lading)</label><input className="fc" placeholder="MERA33836900" value={f.bl} onChange={e=>upd("bl",e.target.value)}/></div>
+
+        {/* 1. Trip */}
+        <section className="tf-sec">
+          <h3><span>1</span>Trip</h3>
+          <div className="tf-grid">
+            {box("Date", <input className="fc" type="date" value={f.date} onChange={e=>upd("date",e.target.value)}/>, {req:true,k:"date"})}
+            {box("Client", <>
+              <div className="tf-pick">
+                <select className="fc" value={f.client} onChange={e=>upd("client",e.target.value)}>
+                  <option value="">Choose client…</option>{clients.map(c=><option key={c.id} value={c.name}>{c.name.split(",")[0]}</option>)}
+                </select>{plus("Add a new client",()=>sACL(v=>!v))}
+              </div>
+              {smallAdd(addingClient,newClientName,sNCL,saveNewClient,()=>{sNCL("");sACL(false);},"New client name")}
+            </>, {req:true,k:"client"})}
+            {box("Vendor / broker", <>
+              <div className="tf-pick">
+                <select className="fc" value={f.broker} onChange={e=>upd("broker",e.target.value)}>
+                  <option value="">Choose vendor…</option>{vendors.map(v=><option key={v.id} value={v.name}>{v.name}</option>)}
+                </select>{plus("Add a new vendor",()=>sAVN(v=>!v))}
+              </div>
+              {smallAdd(addingVendor,newVendorName,sNVN,saveNewVendor,()=>{sNVN("");sAVN(false);},"New vendor name")}
+            </>, {req:true,k:"broker"})}
           </div>
-          <div className="fg fg2 mb14">
-            <div className="fgp"><label className="flab">Client *</label>
-              {!addingClient ? (
-                <div style={{display:"flex",gap:5}}>
-                  <select className="fc" style={{flex:1}} value={f.client} onChange={e=>upd("client",e.target.value)}>
-                    <option value="">Select client…</option>{clients.map(c=><option key={c.id} value={c.name}>{c.name.split(",")[0]}</option>)}
-                  </select>
-                  <button type="button" title="Add new client" onClick={()=>sACL(true)}
-                    style={{padding:"0 10px",background:"var(--am)",border:"none",borderRadius:7,color:"#fff",fontWeight:800,fontSize:14,cursor:"pointer",flexShrink:0}}>+</button>
-                </div>
-              ) : (
-                <div style={{display:"flex",gap:5}}>
-                  <input className="fc" style={{flex:1}} placeholder="Type new client name…" autoFocus
-                    value={newClientName} onChange={e=>sNCL(e.target.value)}
-                    onKeyDown={e=>{if(e.key==="Enter")saveNewClient();if(e.key==="Escape")sACL(false);}}/>
-                  <button type="button" onClick={saveNewClient}
-                    style={{padding:"0 10px",background:"var(--gn)",border:"none",borderRadius:7,color:"#fff",fontWeight:800,cursor:"pointer",flexShrink:0}}>✓</button>
-                  <button type="button" onClick={()=>{sNCL("");sACL(false);}}
-                    style={{padding:"0 9px",background:"var(--bd)",border:"none",borderRadius:7,cursor:"pointer",flexShrink:0}}>✕</button>
-                </div>
-              )}
-            </div>
-            <div className="fgp"><label className="flab">Broker / Vendor *</label>
-              {!addingVendor ? (
-                <div style={{display:"flex",gap:5}}>
-                  <select className="fc" style={{flex:1}} value={f.broker} onChange={e=>upd("broker",e.target.value)}>
-                    <option value="">Select broker…</option>{vendors.map(v=><option key={v.id} value={v.name}>{v.name}</option>)}
-                  </select>
-                  <button type="button" title="Add new vendor" onClick={()=>sAVN(true)}
-                    style={{padding:"0 10px",background:"var(--am)",border:"none",borderRadius:7,color:"#fff",fontWeight:800,fontSize:14,cursor:"pointer",flexShrink:0}}>+</button>
-                </div>
-              ) : (
-                <div style={{display:"flex",gap:5}}>
-                  <input className="fc" style={{flex:1}} placeholder="Type new vendor/broker name…" autoFocus
-                    value={newVendorName} onChange={e=>sNVN(e.target.value)}
-                    onKeyDown={e=>{if(e.key==="Enter")saveNewVendor();if(e.key==="Escape")sAVN(false);}}/>
-                  <button type="button" onClick={saveNewVendor}
-                    style={{padding:"0 10px",background:"var(--gn)",border:"none",borderRadius:7,color:"#fff",fontWeight:800,cursor:"pointer",flexShrink:0}}>✓</button>
-                  <button type="button" onClick={()=>{sNVN("");sAVN(false);}}
-                    style={{padding:"0 9px",background:"var(--bd)",border:"none",borderRadius:7,cursor:"pointer",flexShrink:0}}>✕</button>
-                </div>
-              )}
-            </div>
+          {jobs.length>0&&<div className="tf-jobs">
+            <span className="tf-lab">This client's usual trips. Press one to fill in the vendor, route and rates.</span>
+            <div>{jobs.map(({trip:t,details})=>{
+              const on=usedJob===t.id;
+              return <button key={t.id} type="button" aria-pressed={on} onClick={()=>{setUsedJob(t.id);upd({...details,
+                  // Freight worked out from the old rate must not stay behind.
+                  ...(f.freightMode==="perTon"?{cFreight:""}:{}),...(f.vFreightMode==="perTon"?{vFreight:""}:{})});}}>
+                <strong>{t.route}</strong><span>{[t.product,t.broker].filter(Boolean).join(" · ")}</span>
+                <small>Last on {fmtDate(t.date)}{t.freightMode==="perTon"&&t.cRate?`, Rs ${Number(t.cRate).toLocaleString()} per ton`:""}</small>
+              </button>;
+            })}</div>
+          </div>}
+          <div className="tf-grid">
+            {box("Route", <>
+              <div className="tf-pick">
+                <input className="fc" list="tf-routes" placeholder="e.g. Kachi Pakki to Karachi" value={f.route} onChange={e=>upd("route",e.target.value)}/>
+                {plus("Save this route in the list",()=>sADST(v=>!v))}
+              </div>
+              <datalist id="tf-routes">{[...new Set([...DESTS,...(trips||[]).slice(-300).map(t=>t.route).filter(Boolean)])].map(d=><option key={d} value={d}/>)}</datalist>
+              {smallAdd(addingDest,newDest||f.route,sNDST,()=>addOption("destination",newDest||f.route,setCDST,"route",()=>{sNDST("");sADST(false);}),()=>sADST(false),"Route to save")}
+            </>, {req:true,k:"route"})}
+            {box("Product", <>
+              <div className="tf-pick">
+                <select className="fc" value={f.product} onChange={e=>upd("product",e.target.value)}>
+                  <option value="">Choose…</option>{[...new Set([...PRODUCTS,f.product])].filter(Boolean).map(p=><option key={p}>{p}</option>)}
+                </select>{plus("Add a product",()=>sAPR(v=>!v))}
+              </div>
+              {smallAdd(addingProduct,newProduct,sNPR,()=>addOption("product",newProduct,setCPR,"product",()=>{sNPR("");sAPR(false);}),()=>sAPR(false),"e.g. Steel coils")}
+            </>)}
+            {box("Vehicle type", <>
+              <div className="tf-pick">
+                <select className="fc" value={f.vtype} onChange={e=>upd("vtype",e.target.value)}>
+                  {[...new Set([...VTYPES,f.vtype])].filter(Boolean).map(v=><option key={v}>{v}</option>)}
+                </select>{plus("Add a vehicle type",()=>sAVT(v=>!v))}
+              </div>
+              {smallAdd(addingVtype,newVtype,sNVT,()=>addOption("vtype",newVtype,setCVT,"vtype",()=>{sNVT("");sAVT(false);}),()=>sAVT(false),"e.g. 60 Ft Lowbed")}
+            </>)}
+            {box("Province", <select className="fc" value={f.province} onChange={e=>upd("province",e.target.value)}>
+              {["Punjab","Karachi","Sindh","KPK","Balochistan","AJK","Other"].map(p=><option key={p}>{p}</option>)}</select>)}
           </div>
-          {/* GST and withholding tax: always in view, right under the client they belong to */}
-          <div className="fg fg2 mb14">
-            <div className="fgp"><span className="flab">GST</span>
+        </section>
+
+        {/* 2. Vehicle */}
+        <section className="tf-sec">
+          <h3><span>2</span>Vehicle and papers</h3>
+          <div className="tf-grid">
+            {box("Vehicle number", <>
+              <input className="fc" data-first list="tf-vehicles" autoCapitalize="characters" placeholder="JW-6444" value={f.vehicle} onChange={e=>upd("vehicle",e.target.value)}/>
+              <datalist id="tf-vehicles">{vehicles.map(v=><option key={v.id} value={v.reg}/>)}</datalist>
+            </>, {req:true,k:"vehicle"})}
+            {box("Weight (ton)", num("weight","38.05",{step:"0.01"}), {note: (f.freightMode==="perTon"||f.vFreightMode==="perTon")&&!amt(f.weight) ? <span className="tf-hint">Needed for freight per ton</span> : null})}
+            {box("Builty number", <input className="fc" inputMode="numeric" placeholder="12688" value={f.builty} onChange={e=>upd("builty",e.target.value)}/>,
+              {note: builtyNote ? <span className="tf-warn" role="status">{builtyNote}</span> : (!String(f.builty||"").trim()&&BILLED_STATUSES.includes(f.status) ? <span className="tf-hint">Add it if you have it</span> : null)})}
+            {box("BL number", <input className="fc" placeholder="MERA33836900" value={f.bl} onChange={e=>upd("bl",e.target.value)}/>)}
+            {box("Driver", !addingDriver ? <>
+              <div className="tf-pick">
+                <select className="fc" value={f.driverId||""} onChange={e=>{
+                  const id=e.target.value; const d=drivers.find(x=>x.id===id);
+                  sCDN(""); sCDP(""); sf(p=>({...p, driverId:id, driverName:d?d.name:"", driverPhone:d?.phone||""}));
+                }}>
+                  <option value="">{!f.driverId&&f.driverName?`Outside driver: ${f.driverName}`:"No driver"}</option>
+                  {drivers.map(d=><option key={d.id} value={d.id}>{d.name}{d.pos?` (${d.pos})`:""}</option>)}
+                </select>
+                {plus("Outside driver, not on the staff list",()=>{sADR(true);sCDN(f.driverId?"":(f.driverName||""));sCDP(f.driverId?"":(f.driverPhone||""));})}
+              </div>
+            </> : <div className="tf-driver">
+              <input className="fc" autoFocus placeholder="Outside driver's name" value={customDriverName} onChange={e=>sCDN(e.target.value)}
+                onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();applyCustomDriver();} if(e.key==="Escape")sADR(false);}}/>
+              <input className="fc" inputMode="tel" placeholder="Phone" value={customDriverPhone} onChange={e=>sCDP(e.target.value)}
+                onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();applyCustomDriver();} if(e.key==="Escape")sADR(false);}}/>
+              <div className="tf-pick"><button type="button" className="tf-ok" onClick={applyCustomDriver}>Use driver</button><button type="button" className="tf-no" onClick={()=>sADR(false)}>✕</button></div>
+            </div>)}
+            {box("Status", <select className="fc" value={f.status} onChange={e=>upd("status",e.target.value)}>{Object.keys(ST).map(s=><option key={s}>{s}</option>)}</select>)}
+          </div>
+        </section>
+
+        {/* 3. Money */}
+        <section className="tf-sec">
+          <h3><span>3</span>Money</h3>
+          <div className="tf-money" role="table" aria-label="Client and vendor amounts">
+            <div className="tf-mrow head" role="row"><span/><b role="columnheader">Client pays PGT</b><b role="columnheader">PGT pays vendor</b></div>
+            <div className="tf-mrow" role="row"><span className="tf-lab">Freight by</span><FreightBy value={f.freightMode} onPick={m=>upd("freightMode",m)}/><FreightBy value={f.vFreightMode} onPick={m=>upd("vFreightMode",m)}/></div>
+            <div className="tf-mrow" role="row">
+              <span className="tf-lab">{f.freightMode==="perTon"||f.vFreightMode==="perTon"?"Rate per ton / lump sum":"Lump sum"}</span>
+              {f.freightMode==="perTon" ? num("cRate","12,200") : num("cFreight","410,000")}
+              {f.vFreightMode==="perTon" ? num("vRate","11,700") : num("vFreight","320,000")}
+            </div>
+            {(f.freightMode==="perTon"||f.vFreightMode==="perTon")&&<div className="tf-mrow" role="row">
+              <span className="tf-lab">Freight</span>
+              <output className="tf-auto">{f.freightMode==="perTon"?(amt(f.cFreight)?pkr(amt(f.cFreight)):"—"):pkr(amt(f.cFreight))}</output>
+              <output className="tf-auto">{f.vFreightMode==="perTon"?(amt(f.vFreight)?pkr(amt(f.vFreight)):"—"):pkr(amt(f.vFreight))}</output>
+            </div>}
+            <div className="tf-mrow" role="row"><span className="tf-lab">Weigh station</span>{num("weightStationCharges")}{num("vendorWeightStation")}</div>
+            <div className="tf-mrow" role="row"><span className="tf-lab">Halting (waited over 24h)</span>{num("clientHalting")}{num("vendorHalting")}</div>
+          </div>
+          <div className="tf-grid">
+            {box("Munshiyana / bank charge", num("munshiyana"), {note:<span className="tf-hint">Taken from the vendor, adds to PGT profit</span>})}
+            {box("Local / shift charges", num("localShift"), {note:<span className="tf-hint">Charged to client and paid out, not in profit</span>})}
+            {box("GST", <>
               <Choices label="GST" value={f.isGSTInvoice?String(f.gstPct):"0"} onPick={v=>upd(v==="0"?{isGSTInvoice:false}:{isGSTInvoice:true,gstPct:v})}
                 options={[["0","No GST"],...[...new Set(["15","16",...(f.isGSTInvoice?[String(f.gstPct)]:[])])].map(r=>[r,r+"%"])]}/>
-              {f.isGSTInvoice&&<label style={{display:"flex",alignItems:"center",gap:8,minHeight:34,marginTop:4,fontSize:12.5,color:"var(--tx)",cursor:"pointer"}}>
-                <input type="checkbox" id="gst-ded" checked={f.gstDeduct20} onChange={e=>upd("gstDeduct20",e.target.checked)} style={{width:17,height:17,cursor:"pointer",accentColor:"#1D4ED8"}}/>
-                Deduct 20% from GST</label>}
-            </div>
-            <div className="fgp"><span className="flab">Withholding Tax</span>
-              <Choices label="Withholding Tax" faded={!f.isGSTInvoice} value={f.whtPct} onPick={v=>upd("whtPct",v)} options={WHT_RATES.map(r=>[String(r),r+"%"])}/>
-              <div style={{fontSize:11.5,color:"var(--mu)",marginTop:6,lineHeight:1.4}}>{f.isGSTInvoice?(Number(f.incomeTax)>0?`${pkr(f.incomeTax)} taken off this bill`:"Taken off the bill after GST"):"Counts when GST is chosen"}</div>
-            </div>
+              {f.isGSTInvoice&&<span className="tf-tick"><input type="checkbox" checked={f.gstDeduct20} onChange={e=>upd("gstDeduct20",e.target.checked)}/>Deduct 20% from GST</span>}
+            </>)}
+            {box("Withholding tax", <Choices label="Withholding Tax" faded={!f.isGSTInvoice} value={f.whtPct} onPick={v=>upd("whtPct",v)} options={WHT_RATES.map(r=>[String(r),r+"%"])}/>,
+              {note:<span className="tf-hint">{f.isGSTInvoice?"Taken off the bill after GST":"Counts only with GST"}</span>})}
           </div>
-          {jobs.length>0&&<div style={{background:"var(--bg)",borderRadius:10,padding:"10px 12px",marginBottom:14}}>
-            <div style={{fontSize:12,fontWeight:700,color:"var(--nv)",marginBottom:7}}>Usual trips for this client. Press one to fill in the details.</div>
-            <div style={{display:"flex",flexDirection:"column",gap:6}}>
-              {jobs.map(({trip:t,details})=>{
-                const on=usedJob===t.id;
-                return <button key={t.id} type="button" aria-pressed={on} onClick={()=>{setUsedJob(t.id);upd({...details,
-                    // Freight worked out from the old rate must not stay behind.
-                    ...(f.freightMode==="perTon"?{cFreight:""}:{}),...(f.vFreightMode==="perTon"?{vFreight:""}:{})});}}
-                  style={{textAlign:"start",padding:"8px 11px",minHeight:42,borderRadius:9,cursor:"pointer",background:"var(--wh)",border:on?"1.5px solid var(--am)":"1.5px solid var(--bd)",fontFamily:"inherit",fontSize:12.5,color:"var(--nv)",lineHeight:1.45}}>
-                  <strong>{t.route}</strong>{t.product?` · ${t.product}`:""}{t.broker?` · ${t.broker}`:""}
-                  <span style={{display:"block",fontSize:11.5,color:"var(--mu)"}}>Last on {fmtDate(t.date)}: {t.freightMode==="perTon"&&t.cRate?`Rs ${Number(t.cRate).toLocaleString()} per ton`:`freight ${pkr(t.cFreight)} (not filled in)`}</span>
-                </button>;
-              })}
-            </div>
-          </div>}
-          <div className="fg fg3 mb14">
-            <div className="fgp"><label className="flab">Vehicle # *</label>
-              <input className="fc" list="vlist" placeholder="JW-6444" value={f.vehicle} onChange={e=>upd("vehicle",e.target.value)}/>
-              <datalist id="vlist">{vehicles.map(v=><option key={v.id} value={v.reg}/>)}</datalist>
-            </div>
-            <div className="fgp"><label className="flab">Driver</label>
-              {!addingDriver ? (
-                <div>
-                  <div style={{display:"flex",gap:5}}>
-                    <select className="fc" style={{flex:1}} value={f.driverId||""} onChange={e=>{
-                      const id=e.target.value;
-                      const d=drivers.find(x=>x.id===id);
-                      sCDN(""); sCDP("");
-                      sf(p=>({...p, driverId:id, driverName:d?d.name:"", driverPhone:d?.phone||""}));
-                    }}>
-                      <option value="">— Unassigned —</option>
-                      {drivers.map(d=><option key={d.id} value={d.id}>{d.id} · {d.name}{d.pos?` (${d.pos})`:""}</option>)}
-                    </select>
-                    <button type="button" title="Add external driver (name + phone)" onClick={()=>{
-                      sADR(true);
-                      sCDN(f.driverId ? "" : (f.driverName||""));
-                      sCDP(f.driverId ? "" : (f.driverPhone||""));
-                    }}
-                      style={{padding:"0 9px",background:"var(--am)",color:"#fff",border:"none",borderRadius:7,cursor:"pointer",fontSize:14,fontWeight:800}}>+</button>
-                  </div>
-                  {!f.driverId && f.driverName && (
-                    <div style={{marginTop:5,padding:"6px 9px",background:"#FFFBEB",border:"1px solid #FDE68A",borderRadius:7,fontSize:11,color:"#92400E"}}>
-                      External driver: <strong>{f.driverName}</strong>
-                      {f.driverPhone ? ` · ${f.driverPhone}` : ""}
-                      <button type="button" onClick={()=>{sf(p=>({...p,driverId:"",driverName:"",driverPhone:""}));sCDN("");sCDP("");}}
-                        style={{marginLeft:8,border:"none",background:"transparent",color:"#DC2626",cursor:"pointer",fontWeight:700,fontSize:11}}>Clear</button>
-                    </div>
-                  )}
-                  <div style={{fontSize:9,color:"var(--mu)",marginTop:3}}>Staff list, or + for outside driver name &amp; phone</div>
-                </div>
-              ) : (
-                <div style={{padding:"8px 10px",background:"#FFFBEB",border:"1.5px solid #FDE68A",borderRadius:8}}>
-                  <div style={{fontSize:10,fontWeight:800,color:"#92400E",marginBottom:6}}>External driver (not on staff list)</div>
-                  <div className="fg fg2" style={{marginBottom:6}}>
-                    <div className="fgp" style={{marginBottom:0}}>
-                      <label className="flab">Driver Name *</label>
-                      <input className="fc" placeholder="e.g. Ali Raza" value={customDriverName} autoFocus
-                        onChange={e=>sCDN(e.target.value)}
-                        onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();applyCustomDriver();} if(e.key==="Escape")sADR(false);}}/>
-                    </div>
-                    <div className="fgp" style={{marginBottom:0}}>
-                      <label className="flab">Phone Number</label>
-                      <input className="fc" placeholder="03XX-XXXXXXX" value={customDriverPhone}
-                        onChange={e=>sCDP(e.target.value)}
-                        onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();applyCustomDriver();} if(e.key==="Escape")sADR(false);}}/>
-                    </div>
-                  </div>
-                  <div style={{display:"flex",gap:5}}>
-                    <button type="button" onClick={applyCustomDriver}
-                      style={{padding:"5px 12px",background:"var(--gn)",color:"#fff",border:"none",borderRadius:7,cursor:"pointer",fontWeight:700,fontSize:12}}>✓ Use Driver</button>
-                    <button type="button" onClick={()=>sADR(false)}
-                      style={{padding:"5px 10px",background:"var(--bd)",border:"none",borderRadius:7,cursor:"pointer",fontSize:12}}>✕ Cancel</button>
-                  </div>
-                </div>
-              )}
-            </div>
-            <div className="fgp"><label className="flab">Vehicle Type</label>
-              <div style={{display:"flex",gap:5}}>
-                <select className="fc" style={{flex:1}} value={f.vtype} onChange={e=>upd("vtype",e.target.value)}>
-                  {[...new Set([...VTYPES,f.vtype])].filter(Boolean).map(v=><option key={v}>{v}</option>)}
-                </select>
-                <button type="button" title="Add custom type" onClick={()=>sAVT(v=>!v)}
-                  style={{padding:"0 9px",background:"var(--am)",color:"#fff",border:"none",borderRadius:7,cursor:"pointer",fontSize:14,fontWeight:800}}>+</button>
-              </div>
-              {addingVtype&&<div style={{marginTop:5,display:"flex",gap:5}}>
-                <input className="fc" style={{flex:1,marginTop:0}} placeholder="e.g. 60 Ft Lowbed" value={newVtype} onChange={e=>sNVT(e.target.value)}
-                  onKeyDown={async e=>{if(e.key==="Enter"&&newVtype.trim()){try{const r=await API.createOption({category:"vtype",value:newVtype.trim()});setCVT(p=>[...p,r.data]);upd("vtype",newVtype.trim());sNVT("");sAVT(false);}catch(err){alert(err.message);}}}}/>
-                <button type="button" onClick={async()=>{if(!newVtype.trim()){alert("Enter type name");return;}try{const r=await API.createOption({category:"vtype",value:newVtype.trim()});setCVT(p=>[...p,r.data]);upd("vtype",newVtype.trim());sNVT("");sAVT(false);}catch(err){alert(err.message);}}}
-                  style={{padding:"0 10px",background:"var(--gn)",color:"#fff",border:"none",borderRadius:7,cursor:"pointer",fontWeight:700}}>✓ Add</button>
-                <button type="button" onClick={()=>sAVT(false)} style={{padding:"0 9px",background:"var(--bd)",border:"none",borderRadius:7,cursor:"pointer"}}>✕</button>
-              </div>}
-            </div>
-            <div className="fgp"><label className="flab">Product / Cargo</label>
-              <div style={{display:"flex",gap:5}}>
-                <select className="fc" style={{flex:1}} value={f.product} onChange={e=>upd("product",e.target.value)}>
-                  <option value="">Select…</option>{[...new Set([...PRODUCTS,f.product])].filter(Boolean).map(p=><option key={p}>{p}</option>)}
-                </select>
-                <button type="button" title="Add custom product" onClick={()=>sAPR(v=>!v)}
-                  style={{padding:"0 9px",background:"var(--am)",color:"#fff",border:"none",borderRadius:7,cursor:"pointer",fontSize:14,fontWeight:800}}>+</button>
-              </div>
-              {addingProduct&&<div style={{marginTop:5,display:"flex",gap:5}}>
-                <input className="fc" style={{flex:1,marginTop:0}} placeholder="e.g. Steel Coils" value={newProduct} onChange={e=>sNPR(e.target.value)}
-                  onKeyDown={async e=>{if(e.key==="Enter"&&newProduct.trim()){try{const r=await API.createOption({category:"product",value:newProduct.trim()});setCPR(p=>[...p,r.data]);upd("product",newProduct.trim());sNPR("");sAPR(false);}catch(err){alert(err.message);}}}}/>
-                <button type="button" onClick={async()=>{if(!newProduct.trim()){alert("Enter product name");return;}try{const r=await API.createOption({category:"product",value:newProduct.trim()});setCPR(p=>[...p,r.data]);upd("product",newProduct.trim());sNPR("");sAPR(false);}catch(err){alert(err.message);}}}
-                  style={{padding:"0 10px",background:"var(--gn)",color:"#fff",border:"none",borderRadius:7,cursor:"pointer",fontWeight:700}}>✓ Add</button>
-                <button type="button" onClick={()=>sAPR(false)} style={{padding:"0 9px",background:"var(--bd)",border:"none",borderRadius:7,cursor:"pointer"}}>✕</button>
-              </div>}
-            </div>
-          </div>
-          <div className="fgp"><label className="flab">Route / Destination *</label>
-            <div style={{display:"flex",gap:5}}>
-              <input className="fc" style={{flex:1}} list="rdlist" placeholder="e.g. Karachi → Lahore" value={f.route} onChange={e=>upd("route",e.target.value)}/>
-              <datalist id="rdlist">{DESTS.map(d=><option key={d} value={d}/>)}</datalist>
-              <button type="button" title="Save as custom destination" onClick={()=>sADST(v=>!v)}
-                style={{padding:"0 9px",background:"var(--am)",color:"#fff",border:"none",borderRadius:7,cursor:"pointer",fontSize:14,fontWeight:800}}>+</button>
-            </div>
-            {addingDest&&<div style={{marginTop:5,display:"flex",gap:5}}>
-              <input className="fc" style={{flex:1,marginTop:0}} placeholder="e.g. Karachi → Faisalabad" value={newDest} onChange={e=>sNDST(e.target.value)}
-                onKeyDown={async e=>{if(e.key==="Enter"&&newDest.trim()){try{const r=await API.createOption({category:"destination",value:newDest.trim()});setCDST(p=>[...p,r.data]);upd("route",newDest.trim());sNDST("");sADST(false);}catch(err){alert(err.message);}}}}/>
-              <button type="button" onClick={async()=>{const v=newDest.trim()||f.route.trim();if(!v){alert("Enter destination");return;}try{const r=await API.createOption({category:"destination",value:v});setCDST(p=>[...p,r.data]);sNDST("");sADST(false);alert("Destination saved!");}catch(err){alert(err.message);}}}
-                style={{padding:"0 10px",background:"var(--gn)",color:"#fff",border:"none",borderRadius:7,cursor:"pointer",fontWeight:700}}>✓ Save</button>
-              <button type="button" onClick={()=>sADST(false)} style={{padding:"0 9px",background:"var(--bd)",border:"none",borderRadius:7,cursor:"pointer"}}>✕</button>
-            </div>}
-          </div>
-          {/* Province / Region */}
-          <div className="fgp" style={{marginTop:8}}>
-            <label className="flab">📍 Province / Region</label>
-            <div style={{display:"flex",flexWrap:"wrap",gap:6}}>
-              {["Punjab","Karachi","Sindh","KPK","Balochistan","AJK","Other"].map(pv=>(
-                <button key={pv} type="button"
-                  onClick={()=>upd("province",pv)}
-                  style={{padding:"5px 12px",borderRadius:8,border:"1.5px solid",cursor:"pointer",fontSize:11,fontWeight:700,
-                    borderColor:f.province===pv?"var(--am)":"var(--bd)",
-                    background:f.province===pv?"var(--am)":"var(--bg)",
-                    color:f.province===pv?"#fff":"var(--mu)"}}>
-                  {pv}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
+        </section>
 
-        {/* Freight Grid */}
-        <div className="trip-sides" style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12,marginBottom:12}}>
-          {/* Client Freight */}
-          <div className="sec" style={{marginBottom:0,background:"#F0F7FF",borderColor:"#BFDBFE"}}>
-            <div className="sec-t" style={{color:"#1D4ED8",marginBottom:8}}>💰 Client Freight</div>
-            <ModeBtn current={f.freightMode} onChange={v=>upd("freightMode",v)}/>
-            <div className="fgp mb14">
-              <label className="flab">Weight (Ton)</label>
-              <input className="fc" type="number" step="0.01" placeholder="38.05" value={f.weight} onChange={e=>upd("weight",e.target.value)}/>
-            </div>
-            {f.freightMode==="perTon" ? (
-              <>
-                <div className="fgp mb14"><label className="flab">Rate / Ton (Rs)</label><input className="fc" type="number" placeholder="12,200" value={f.cRate} onChange={e=>upd("cRate",e.target.value)}/></div>
-                <div className="fgp"><label className="flab">Total Freight (Rs) — auto</label><input className="fc fc-b" readOnly style={{background:"#EFF6FF",color:"#1D4ED8"}} value={f.cFreight?pkr(parseFloat(f.cFreight)||0):""}/></div>
-              </>
-            ) : (
-              <div className="fgp"><label className="flab">Lump Sum Freight (Rs)</label><input className="fc fc-b" type="number" placeholder="410,000" value={f.cFreight} onChange={e=>upd("cFreight",e.target.value)}/></div>
-            )}
-            {/* Weight Station Charges — TWO separate fields */}
-            <div style={{marginTop:8,background:"#FAFAFA",borderRadius:9,border:"1px solid #E5E7EB",padding:"10px 12px"}}>
-              <div style={{fontSize:10,fontWeight:800,color:"#374151",marginBottom:8}}>⚖ Weight Station Charges</div>
-              <div className="fg fg2">
-                <div className="fgp">
-                  <label className="flab" style={{color:"#166534",fontWeight:700,fontSize:10}}>↑ Client Side (Rs)</label>
-                  <input className="fc" type="number" placeholder="0" value={f.weightStationCharges} onChange={e=>upd("weightStationCharges",e.target.value)}
-                    style={{borderColor:"#BBF7D0",background:"#F0FDF4"}}/>
-                  <div style={{fontSize:8.5,color:"#166534",marginTop:2}}>Charged to client — added to invoice</div>
-                </div>
-                <div className="fgp">
-                  <label className="flab" style={{color:"#DC2626",fontWeight:700,fontSize:10}}>↓ Vendor Side (Rs)</label>
-                  <input className="fc" type="number" placeholder="0" value={f.vendorWeightStation} onChange={e=>upd("vendorWeightStation",e.target.value)}
-                    style={{borderColor:"#FECACA",background:"#FEF2F2"}}/>
-                  <div style={{fontSize:8.5,color:"#DC2626",marginTop:2}}>Paid at weigh bridge — deducted from vendor payable</div>
-                </div>
-              </div>
-              {(parseFloat(f.weightStationCharges)||0)>0||(parseFloat(f.vendorWeightStation)||0)>0?(
-                <div style={{marginTop:6,fontSize:9.5,color:"#64748B",background:"#F1F5F9",borderRadius:6,padding:"4px 8px",display:"flex",gap:12}}>
-                  <span style={{color:"#166534",fontWeight:700}}>Client: +{pkr(parseFloat(f.weightStationCharges)||0)}</span>
-                  <span>·</span>
-                  <span style={{color:"#DC2626",fontWeight:700}}>Vendor: −{pkr(parseFloat(f.vendorWeightStation)||0)}</span>
-                  {(parseFloat(f.weightStationCharges)||0)!==(parseFloat(f.vendorWeightStation)||0)&&
-                    <span style={{color:"#B45309",fontWeight:700}}>· Net PGT: {pkr((parseFloat(f.weightStationCharges)||0)-(parseFloat(f.vendorWeightStation)||0))}</span>}
-                </div>
-              ):null}
-            </div>
-            {/* How the client's bill is worked out, once GST and freight are in */}
-            {f.isGSTInvoice&&(parseFloat(f.cFreight)||0)>0&&(
-                    <div id="gst-bill" style={{marginTop:8,background:"#fff",borderRadius:9,padding:"9px 12px",border:"1px solid #BFDBFE",fontSize:11.5}}>
-                      <div style={{fontWeight:700,color:"#1D4ED8",marginBottom:6}}>Client bill with GST and withholding tax</div>
-                      <div style={{display:"flex",justifyContent:"space-between",marginBottom:2}}>
-                        <span style={{color:"#64748B"}}>Base Freight</span>
-                        <span style={{fontWeight:700,color:"#1B2A4A"}}>{pkr(parseFloat(f.cFreight)||0)}</span>
-                      </div>
-                      {(parseFloat(f.clientHalting)||0)>0&&<div style={{display:"flex",justifyContent:"space-between",marginBottom:2}}>
-                        <span style={{color:"#1D4ED8"}}>+ Client Halting</span>
-                        <span style={{fontWeight:700,color:"#1D4ED8"}}>+{pkr(parseFloat(f.clientHalting)||0)}</span>
-                      </div>}
-                      <div style={{display:"flex",justifyContent:"space-between",marginBottom:4,paddingTop:3,borderTop:"1px solid #BFDBFE"}}>
-                        <span style={{fontWeight:700,color:"#1B2A4A"}}>Sub Total</span>
-                        <span style={{fontWeight:700}}>{pkr((parseFloat(f.cFreight)||0)+(parseFloat(f.clientHalting)||0))}</span>
-                      </div>
-                      <div style={{display:"flex",justifyContent:"space-between",marginBottom:2}}>
-                        <span style={{color:"#166534"}}>+ GST ({f.gstPct}%) on Sub Total</span>
-                        <span style={{fontWeight:700,color:"#166534"}}>+{pkr(f.gstAmount||0)}</span>
-                      </div>
-                      <div style={{display:"flex",justifyContent:"space-between",marginBottom:4,paddingTop:3,borderTop:"1px solid #BFDBFE"}}>
-                        <span style={{color:"#1D4ED8",fontWeight:700}}>Total Invoice (incl. GST)</span>
-                        <span style={{fontWeight:700,color:"#1D4ED8"}}>{pkr(f.totalInvoice||0)}</span>
-                      </div>
-                      <div style={{display:"flex",justifyContent:"space-between",marginBottom:2}}>
-                        <span style={{color:"#DC2626"}}>− Withholding Tax {f.whtPct}% (on Total Invoice)</span>
-                        <span style={{fontWeight:700,color:"#DC2626"}}>−{pkr(f.incomeTax||0)}</span>
-                      </div>
-                      {f.gstDeduct20&&<div style={{display:"flex",justifyContent:"space-between",marginBottom:2}}>
-                        <span style={{color:"#DC2626"}}>− GST Deduction (20% of GST)</span>
-                        <span style={{fontWeight:700,color:"#DC2626"}}>−{pkr(f.gstDeduction||0)}</span>
-                      </div>}
-                      <div style={{display:"flex",justifyContent:"space-between",borderTop:"1px solid #BFDBFE",paddingTop:4}}>
-                        <span style={{fontWeight:800,color:"#166534"}}>✅ Net Receivable</span>
-                        <span style={{fontWeight:800,fontSize:13,color:"#166534"}}>{pkr(f.invoiceTotal||0)}</span>
-                      </div>
-                      <div style={{fontSize:9,color:"#64748B",marginTop:4}}>GST figures affect invoice only — PGT profit is based on base freight</div>
-                    </div>
-            )}
-          </div>
-
-          {/* Vendor Cost */}
-          <div className="sec" style={{marginBottom:0,borderColor:"#FED7AA",background:"#FFFBF0"}}>
-            <div className="sec-t" style={{color:"#B45309",marginBottom:8}}>🚛 Vendor / Broker Cost</div>
-            <ModeBtn current={f.vFreightMode} onChange={v=>upd("vFreightMode",v)}/>
-            {f.vFreightMode==="perTon" ? (
-              <>
-                <div className="fgp mb14"><label className="flab">V. Rate / Ton (Rs)</label><input className="fc" type="number" placeholder="11,700" value={f.vRate} onChange={e=>upd("vRate",e.target.value)}/></div>
-                <div className="fgp mb10"><label className="flab">V. Freight (Rs) — auto</label><input className="fc" readOnly style={{background:"#FFF7ED",color:"#B45309"}} value={f.vFreight?pkr(parseFloat(f.vFreight)||0):""}/></div>
-              </>
-            ) : (
-              <div className="fgp mb10"><label className="flab">V. Lump Sum Freight (Rs)</label><input className="fc" type="number" placeholder="320,000" value={f.vFreight} onChange={e=>upd("vFreight",e.target.value)}/></div>
-            )}
-            <div className="fg fg2 mb10">
-              <div className="fgp">
-                <label className="flab" style={{fontSize:10}}>Munshiyana / Bank Chg</label>
-                <input className="fc" type="number" placeholder="0" value={f.munshiyana} onChange={e=>upd("munshiyana",e.target.value)}/>
-                <div style={{fontSize:9,color:"#166534",marginTop:2}}>↑ Deducted from vendor, adds to PGT margin</div>
-              </div>
-              <div className="fgp">
-                <label className="flab" style={{fontSize:10}}>Local / Shift Charges</label>
-                <input className="fc" type="number" placeholder="0" value={f.localShift} onChange={e=>upd("localShift",e.target.value)}/>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Halting Charges — TWO separate fields: client amount vs vendor amount */}
-        <div className="sec" style={{marginBottom:12,background:"#FFFBEB",borderColor:"#FDE68A"}}>
-          <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:8}}>
-            <div className="sec-t" style={{color:"#B45309",marginBottom:0}}>⏱ Halting Charges (Vehicle waited &gt;24h)</div>
-            {(()=>{const ch=parseFloat(f.clientHalting)||0,vh=parseFloat(f.vendorHalting)||0,net=ch-vh;
-              return net!==0&&<span style={{fontSize:10,background:net>0?"#DCFCE7":"#FEF2F2",color:net>0?"#166534":"#DC2626",padding:"3px 10px",borderRadius:20,fontWeight:700}}>
-                {net>0?"PGT gains ":"PGT pays "}{pkr(Math.abs(net))} extra
-              </span>;})()}
-          </div>
-          <div className="fg fg2">
-            <div className="fgp">
-              <label className="flab" style={{color:"#166534",fontWeight:700}}>↑ Client Halting (Rs)</label>
-              <input className="fc" type="number" placeholder="0" value={f.clientHalting} onChange={e=>upd("clientHalting",e.target.value)}
-                style={{borderColor:"#BBF7D0",background:"#F0FDF4"}}/>
-              <div style={{fontSize:9,color:"#166534",marginTop:2}}>Amount charged TO client — added to client receivable &amp; invoice</div>
-            </div>
-            <div className="fgp">
-              <label className="flab" style={{color:"#DC2626",fontWeight:700}}>↓ Vendor Halting (Rs)</label>
-              <input className="fc" type="number" placeholder="0" value={f.vendorHalting} onChange={e=>upd("vendorHalting",e.target.value)}
-                style={{borderColor:"#FECACA",background:"#FEF2F2"}}/>
-              <div style={{fontSize:9,color:"#DC2626",marginTop:2}}>Amount paid TO vendor — added to vendor payable &amp; ledger</div>
-            </div>
-          </div>
-          {(()=>{const ch=parseFloat(f.clientHalting)||0,vh=parseFloat(f.vendorHalting)||0;
-            return (ch>0||vh>0)&&(
-              <div style={{display:"flex",gap:12,marginTop:8,padding:"8px 11px",background:"#FFFBF5",borderRadius:7,border:"1px solid #FDE68A",fontSize:10}}>
-                <span style={{color:"#166534",fontWeight:700}}>Client: +{pkr(ch)}</span>
-                <span style={{color:"#94A3B8"}}>→</span>
-                <span style={{color:"#DC2626",fontWeight:700}}>Vendor: −{pkr(vh)}</span>
-                <span style={{color:"#94A3B8"}}>→</span>
-                <span style={{fontWeight:700,color:ch-vh>=0?"#166534":"#DC2626"}}>
-                  PGT net: {ch-vh>=0?"+":""}{pkr(ch-vh)}
-                </span>
-              </div>
-            );})()}
-        </div>
-
-        {/* Bottom row: Profit + Status */}
-        <div className="fg fg2">
-          <div className="fgp">
-            <label className="flab">Net Profit (PGT)</label>
-            <input className="fc" readOnly
-              style={{background:pv>=0?"#F0FDF4":"#FEF2F2",borderColor:pv>=0?"#86EFAC":"#FECACA",
-                color:pv>=0?"#166534":"#DC2626",fontWeight:800,fontSize:15}}
-              value={f.cFreight?pkr(pv):"Enter freight to calculate"}/>
-            <div style={{fontSize:9,color:"#64748B",marginTop:2}}>= Client Freight + Client Halting + Client WSC − Vendor Freight + Munshiyana − Vendor Halting − Vendor WSC</div>
-            {!!(parseFloat(f.cFreight)||0) && (
-              <div style={{fontSize:10,marginTop:4,fontWeight:700,color:isLowMarginTrip({cFreight:parseFloat(f.cFreight)||0,profit:pv})?"#B45309":"#166534"}}>
-                Margin {tripMarginPct({cFreight:parseFloat(f.cFreight)||0,profit:pv}).toFixed(1)}%
-                {isLowMarginTrip({cFreight:parseFloat(f.cFreight)||0,profit:pv}) ? ` · ⚠ below ${MARGIN_WARN_PCT}% threshold` : " · healthy"}
-              </div>
-            )}
-          </div>
-          <div className="fgp">
-            <label className="flab">Status</label>
-            <select className="fc" value={f.status} onChange={e=>upd("status",e.target.value)}>{Object.keys(ST).map(s=><option key={s}>{s}</option>)}</select>
-          </div>
-        </div>
-        {(()=>{
-          const cFr=parseFloat(f.cFreight)||0, vFr=parseFloat(f.vFreight)||0;
-          const draft={...f,cFreight:cFr,vFreight:vFr,profit:pv};
-          const {warnings,blockers}=findTripAnomalies(draft,trips,isEdit?f.id:null);
-          if(!warnings.length&&!blockers.length) return null;
-          return (
-            <div style={{marginTop:10,padding:"10px 12px",borderRadius:9,border:"1.5px solid #FDE68A",background:"#FFFBEB"}}>
-              <div style={{fontSize:11,fontWeight:800,color:"#92400E",marginBottom:6}}>⚠ Save checks</div>
-              {blockers.map((m,i)=><div key={"b"+i} style={{fontSize:11,color:"#DC2626",fontWeight:700,marginBottom:3}}>⛔ {m}</div>)}
-              {warnings.map((m,i)=><div key={"w"+i} style={{fontSize:11,color:"#B45309",marginBottom:3}}>⚠ {m}</div>)}
-            </div>
-          );
-        })()}
+        {(checks.warnings.length>0||checks.blockers.length>0)&&<div className="tf-checks" role="status">
+          {checks.blockers.map((m,i)=><div key={"b"+i} className="bad">{m}</div>)}
+          {checks.warnings.map((m,i)=><div key={"w"+i}>{m}</div>)}
+        </div>}
       </div>
 
-      <div className="mft">
-        <button className="btn b-o" disabled={saving} onClick={onClose}>Cancel</button>
-        <button className="btn b-p" disabled={saving} onClick={async()=>{
-          if(!f.client||!f.vehicle||!f.broker){alert("Fill: Client, Vehicle, Broker");return;}
-          const cFr  = parseFloat(f.cFreight)||0;
-          const vFr  = parseFloat(f.vFreight)||0;
-          const mu   = parseFloat(f.munshiyana)||0;
-          const ls   = parseFloat(f.localShift)||0;
-          const ch   = parseFloat(f.clientHalting)||0;
-          const vh   = parseFloat(f.vendorHalting)||0;
-          const wsc  = parseFloat(f.weightStationCharges)||0;
-          const vwsc = parseFloat(f.vendorWeightStation)||0;
-          const profit = computeTripProfit({ cFr, wsc, ch, vFr, mu, vh, vwsc });
-          // If external-driver panel is open, take name/phone from it
-          let drvId = f.driverId || null;
-          let drvName = f.driverName || null;
-          let drvPhone = f.driverPhone || null;
-          if (addingDriver || (!drvId && customDriverName.trim())) {
-            if (!customDriverName.trim() && !drvName) { alert("Enter driver name or pick staff"); return; }
-            if (customDriverName.trim()) {
-              drvId = null;
-              drvName = customDriverName.trim();
-              drvPhone = customDriverPhone.trim() || null;
-            }
-          }
-          const payload = {...f, id:isEdit?f.id:uid(), fromEasyForm:undefined, whtPicked:undefined,
-            cFreight:cFr, vFreight:vFr, munshiyana:mu, localShift:ls,
-            clientHalting:ch, vendorHalting:vh,
-            haltingCharges:ch,  // legacy field kept for backward compat
-            weightStationCharges:wsc,
-            vendorWeightStation:vwsc,
-            province:f.province||"Punjab",
-            driverId:drvId,
-            driverName:drvName,
-            driverPhone:drvPhone,
-            isGSTInvoice:f.isGSTInvoice||false,
-            gstPct:f.gstPct||"16",
-            gstDeduct20:f.gstDeduct20||false,
-            whtPct:Number(f.whtPct),
-            gstAmount:f.gstAmount||0,
-            gstDeduction:f.gstDeduction||0,
-            totalInvoice:f.totalInvoice||cFr,
-            incomeTax:f.incomeTax||0,
-            invoiceTotal:f.invoiceTotal||cFr,
-            profit,
-            weight: parseFloat(f.weight)||null,
-            cRate:  parseFloat(f.cRate)||0,
-            vRate:  parseFloat(f.vRate)||0,
-          };
-          const {warnings,blockers}=findTripAnomalies(payload,trips,isEdit?f.id:null);
-          if(blockers.length){
-            const ok=window.confirm(blockers.join("\n")+"\n\nSave anyway as a confirmed duplicate?");
-            if(!ok) return;
-            payload.confirmDuplicate=true;
-          } else if(warnings.length){
-            const ok=window.confirm(warnings.join("\n")+"\n\nContinue saving this trip?");
-            if(!ok) return;
-          }
-          if(builtyNote){
-            if(!window.confirm(builtyNote+"\n\nSave with this builty number anyway?")) return;
-            payload.confirmBuilty=true;
-          }
-          // The form closes only after the trip is saved, so nothing typed is lost if saving fails.
-          setSaving(true);
-          if(await onSave(payload)) onClose(); else setSaving(false);
-        }}>{saving?"Saving…":isEdit?"✓ Update Trip":"✓ Save Trip"}</button>
+      <div className="tf-foot">
+        <div className="tf-sum">
+          <div><small>Client bill{f.isGSTInvoice?" (after tax)":""}</small><b>{pkr(clientBill)}</b></div>
+          <div><small>Vendor gets</small><b>{pkr(vendorOwed)}</b></div>
+          <div className={pv<0?"bad":low?"warn":"good"}><small>{pv<0?"Loss":"PGT profit"}{amt(f.cFreight)>0?` · ${margin}%`:""}</small><b>{pkr(pv)}</b></div>
+        </div>
+        <div className="tf-btns">
+          <button className="btn b-o" disabled={saving} onClick={onClose}>Cancel</button>
+          {!isEdit&&<button className="btn b-o" disabled={saving} onClick={()=>saveTrip(true)} title="Save, then keep the client, vendor, route and rates for the next vehicle">Save and add next vehicle</button>}
+          <button className="btn b-p" disabled={saving} onClick={()=>saveTrip(false)}>{saving?"Saving…":isEdit?"Save changes":"Save trip"}</button>
+        </div>
       </div>
     </div></div>
   );
 };
+
+// The one trip form: three numbered parts, the same box sizes everywhere, and the totals always in view.
+const TF_CSS = `
+.tf .mb{padding:14px 20px 6px}
+.tf-added{font-size:12px;font-weight:600;opacity:.85}
+.tf-info{background:#EFF6FF;border:1px solid #BFDBFE;color:#1E3A8A;border-radius:10px;padding:9px 12px;font-size:12.5px;line-height:1.5;margin-bottom:12px}
+.tf-sec{border:1px solid var(--bd);border-radius:14px;padding:14px 16px 16px;margin-bottom:12px;background:#fff}
+.tf-sec h3{display:flex;align-items:center;gap:9px;font:700 14px 'Sora',sans-serif;color:var(--nv);margin:0 0 12px}
+.tf-sec h3 span{width:24px;height:24px;border-radius:50%;background:var(--nv);color:#fff;display:grid;place-items:center;font-size:12px}
+.tf-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px 14px;align-items:start}
+.tf-grid+.tf-grid,.tf-jobs+.tf-grid,.tf-money+.tf-grid{margin-top:12px}
+.tf-box{display:flex;flex-direction:column;gap:5px;min-width:0}
+.tf-box.need .fc{border-color:#DC2626;background:#FEF2F2}
+.tf-lab{font-size:12px;font-weight:600;color:var(--mu)}
+.tf-lab i{color:#DC2626;font-style:normal}
+.tf .fc{height:40px;padding:0 11px;font-size:14px}
+.tf-pick{display:flex;gap:6px;min-width:0}.tf-pick>.fc{flex:1;min-width:0}
+.tf-plus{flex:0 0 40px;height:40px;border:1px solid #D5DCE7;border-radius:11px;background:#F8FAFC;color:var(--nv);font-size:18px;font-weight:700;cursor:pointer}
+.tf-plus:hover{border-color:var(--nv)}
+.tf-add,.tf-driver{display:flex;gap:6px;flex-wrap:wrap}.tf-add .fc{flex:1;min-width:120px}.tf-driver .fc{flex:1 1 120px}
+.tf-ok{height:40px;padding:0 14px;border:0;border-radius:11px;background:var(--gn);color:#fff;font-weight:700;cursor:pointer}
+.tf-no{height:40px;width:40px;border:1px solid #D5DCE7;border-radius:11px;background:#fff;cursor:pointer}
+.tf-hint{font-size:11.5px;color:var(--mu);line-height:1.35}
+.tf-warn{font-size:11.5px;color:#B45309;font-weight:600;line-height:1.35}
+.tf-tick{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--tx);margin-top:4px}.tf-tick input{width:17px;height:17px;accent-color:#1D4ED8}
+.tf-jobs{margin-top:12px;padding:10px 12px;border-radius:12px;background:var(--lt)}
+.tf-jobs>div{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:8px;margin-top:8px}
+.tf-jobs button{text-align:start;padding:8px 11px;border:1.5px solid var(--bd);border-radius:10px;background:#fff;cursor:pointer;font-family:inherit;display:flex;flex-direction:column;gap:1px;color:var(--nv)}
+.tf-jobs button[aria-pressed=true]{border-color:var(--am);background:#FFFBEB}
+.tf-jobs strong{font-size:13px}.tf-jobs span{font-size:12px;color:var(--tx)}.tf-jobs small{font-size:11px;color:var(--mu)}
+.tf-money{display:flex;flex-direction:column;gap:8px}
+.tf-mrow{display:grid;grid-template-columns:minmax(120px,1fr) minmax(0,1.3fr) minmax(0,1.3fr);gap:10px 14px;align-items:center}
+.tf-mrow.head b{font-size:12.5px;color:var(--nv)}
+.tf-mode{display:flex;border:1px solid #D5DCE7;border-radius:11px;overflow:hidden;height:40px}
+.tf-mode button{flex:1;border:0;background:#fff;font-size:12.5px;font-weight:600;color:var(--mu);cursor:pointer}
+.tf-mode button+button{border-left:1px solid #D5DCE7}
+.tf-mode button[aria-pressed=true]{background:var(--nv);color:#fff}
+.tf-auto{height:40px;display:flex;align-items:center;padding:0 11px;border-radius:11px;background:var(--lt);font-weight:700;color:var(--nv);font-variant-numeric:tabular-nums}
+.tf-checks{border:1px solid #FDE68A;background:#FFFBEB;border-radius:12px;padding:9px 12px;font-size:12.5px;color:#92400E;display:flex;flex-direction:column;gap:3px;margin-bottom:8px}
+.tf-checks .bad{color:#B91C1C;font-weight:700}
+.tf-foot{position:sticky;bottom:0;background:#fff;border-top:1px solid var(--bd);padding:10px 20px 12px;display:flex;align-items:center;gap:14px;flex-wrap:wrap;z-index:1}
+.tf-sum{display:flex;gap:18px;flex:1;min-width:0;flex-wrap:wrap}
+.tf-sum div{display:flex;flex-direction:column}.tf-sum small{font-size:11px;color:var(--mu)}.tf-sum b{font-size:15px;color:var(--nv);font-variant-numeric:tabular-nums}
+.tf-sum .good b{color:#166534}.tf-sum .warn b{color:#B45309}.tf-sum .bad b{color:#DC2626}
+.tf-btns{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+@media(max-width:760px){
+  .tf-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .tf-mrow{grid-template-columns:minmax(84px,.8fr) minmax(0,1fr) minmax(0,1fr);gap:8px}
+  .tf-foot{padding:10px 14px calc(10px + env(safe-area-inset-bottom))}
+  .tf-btns{width:100%}.tf-btns .btn{flex:1}
+}
+@media(max-width:460px){.tf-grid{grid-template-columns:1fr}.tf-sum{gap:12px}}
+`;
 
 // ─── PAYMENT MODAL ─────────────────────────────────────────
 const PaymentModal = ({party,type,onClose,onSave,initPayment=null,customBanks:propBanks=[],setCustomBanks:setPropBanks=null}) => {
@@ -1746,7 +1597,7 @@ const TripsPage = ({trips,setTrips,clients,setClients,vendors,setVendors,vehicle
           <option value="">All Provinces</option>
           {["Punjab","Karachi","Sindh","KPK","Balochistan","AJK","Other"].map(p=><option key={p} value={p}>{p}</option>)}
         </select>
-        <button className="btn b-p" style={{marginLeft:"auto"}} onClick={()=>{se(null);setCopied(null);sm("easy");}}>➕ New Trip</button>
+        <button className="btn b-p" style={{marginLeft:"auto"}} onClick={()=>{se(null);setCopied(null);sm("form");}}>➕ New Trip</button>
         {!addOnly&&<button className="btn b-o" style={{position:"relative"}} onClick={()=>{setBin(true);loadBin();}}>🗑 Recycle Bin{binItems.length>0&&<span style={{position:"absolute",top:-5,right:-5,background:"#DC2626",color:"#fff",borderRadius:"50%",width:16,height:16,fontSize:9,display:"flex",alignItems:"center",justifyContent:"center",fontWeight:800}}>{binItems.length}</span>}</button>}
         <button className="btn b-o" onClick={async()=>{
           const r = await API.fetchTrips(filterParams()).catch(()=>({ data: localList }));
@@ -1832,7 +1683,7 @@ const TripsPage = ({trips,setTrips,clients,setClients,vendors,setVendors,vehicle
                     </select>
                   </td>
                   <td><div style={{display:"flex",gap:4}}>
-                    <button className="btn b-o b-xs" onClick={()=>{se(null);setCopied(t);sm("easy");}} title="Make a new trip like this one">Copy</button>
+                    <button className="btn b-o b-xs" onClick={()=>{se(null);setCopied(copyOfTrip(t));sm("form");}} title="Make a new trip like this one">Copy</button>
                     {!addOnly&&<button className="btn b-o b-xs" onClick={()=>{se(t);sm("form");}} title="Edit" aria-label="Edit">✏</button>}
                     {!addOnly&&<button className="btn b-r b-xs" onClick={()=>sd(t.id)} title="Delete" aria-label="Delete">🗑</button>}
                   </div></td>
@@ -1846,10 +1697,6 @@ const TripsPage = ({trips,setTrips,clients,setClients,vendors,setVendors,vehicle
           <span>Profit: <strong className="c-gn">{pkr(totP)}</strong></span>
         </div>}
       </div>
-      {modal==="easy"&&<NewTrip copy={copied} userId={userId} canAdd={!addOnly} clients={clients} vendors={vendors} vehicles={vehicles} staff={staff} trips={trips} toast={toast}
-        goods={[...BASE_PRODUCTS,...customProducts.map(x=>x.value)].filter(x=>x!=="Other")} types={[...BASE_VTYPES,...customVtypes.map(x=>x.value)].filter(x=>x!=="Other")} routes={customDests.map(x=>x.value)}
-        addClient={addClient} addVendor={addVendor} onClose={()=>{sm(null);setCopied(null);}} onFull={details=>{setCopied(details);sm("form");}}
-        onSaved={t=>setTrips(p=>[...p,t])} onDone={()=>{setReloadKey(k=>k+1);refreshParties();}}/>}
       {modal==="form"&&<TripModal init={edit||copied} addClient={addClient} addVendor={addVendor} clients={clients} vendors={vendors} vehicles={vehicles} staff={staff} trips={trips} customVtypes={customVtypes} setCVT={setCVT} customProducts={customProducts} setCPR={setCPR} customDests={customDests} setCDST={setCDST} onClose={()=>{sm(null);se(null);setCopied(null);}} onSave={async t=>{
         // Paid is set in the next step, together with the money received.
         const askPayment=canRecordPayments&&t.status==="Paid"&&edit?.status!=="Paid";
@@ -4776,3 +4623,6 @@ export default function App() {
 // Expenses: Uses setExpenses from App state
 // All mutations call API first, then update local React state on success
 // This ensures UI is always in sync with the database
+
+// For checks of the trip form outside the app.
+export { TripModal, copyOfTrip };
