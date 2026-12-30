@@ -24,6 +24,7 @@ import AssetsPage from './pages/AssetsPage.jsx';
 import DashboardView from './pages/DashboardView.jsx';
 import FieldPage from './pages/FieldPage.jsx';
 import AuditPanel from './pages/AuditPanel.jsx';
+import DataHealth, { PaidTripsCard } from './pages/DataHealth.jsx';
 import FbrDesk from './pages/FbrDesk.jsx';
 import { AskPgt, AgentKeysPanel } from './pages/AskPgt.jsx';
 import { PROVINCES } from './lib/fbrCatalog.js';
@@ -2130,6 +2131,7 @@ const ClientsPage = ({clients,setClients,trips,toast,addOnly=false,customBanks=[
   };
   return (
     <div>
+      {!addOnly&&<PaidTripsCard toast={toast} compact/>}
       <div className="fstrip">
         <Srch v={q} oc={sq} ph="Search client name…"/>
         <div style={{display:"flex",gap:4,background:"var(--bg)",borderRadius:8,padding:3,border:"1px solid var(--bd)"}}>
@@ -4244,12 +4246,14 @@ const SettingsPage = ({company,setCompany,users,setUsers,currentUser,toast,trips
         <button className={"tab"+(tab==="company"?" on":"")} onClick={()=>st("company")}>🏢 Company Info</button>
         {["Super Admin","Manager Finance","Accounts Manager"].includes(currentUser?.role)&&<button className={"tab"+(tab==="fbr"?" on":"")} onClick={()=>st("fbr")}>FBR</button>}
         <button className={"tab"+(tab==="users"?" on":"")} onClick={()=>st("users")}>👥 Users & Roles</button>
+        {["Super Admin","Manager Finance","Accounts Manager"].includes(currentUser?.role)&&<button className={"tab"+(tab==="check"?" on":"")} onClick={()=>st("check")}>✅ Data check</button>}
         {["Super Admin","Manager Finance","Accounts Manager"].includes(currentUser?.role)&&<button className={"tab"+(tab==="audit"?" on":"")} onClick={()=>st("audit")}>Audit</button>}
         {currentUser?.role==="Super Admin"&&<button className={"tab"+(tab==="agent"?" on":"")} onClick={()=>st("agent")}>Ask PGT</button>}
         {currentUser?.role==="Super Admin"&&<button className={"tab"+(tab==="backup"?" on":"")} onClick={()=>st("backup")}>💾 Backup</button>}
         {currentUser?.role==="Super Admin"&&<button className={"tab"+(tab==="maintenance"?" on":"")} onClick={()=>st("maintenance")}>Maintenance</button>}
       </div>
 
+      {tab==="check"&&<DataHealth toast={toast} role={currentUser?.role}/>}
       {tab==="audit"&&<AuditPanel toast={toast}/>}
       {tab==="agent"&&currentUser?.role==="Super Admin"&&<AgentKeysPanel toast={toast}/>}
       {tab==="fbr"&&<FbrDesk toast={toast} section="settings"/>}

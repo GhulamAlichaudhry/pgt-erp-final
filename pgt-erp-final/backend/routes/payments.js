@@ -2,6 +2,7 @@
 import { Router } from 'express';
 import { prisma }  from '../server.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
+import { checkSmallAmount } from '../lib/dataChecks.js';
 import { syncClientBalance, syncVendorBalance } from '../lib/syncBalances.js';
 import { parsePayment, recordPayment } from '../lib/recordPayment.js';
 import { writeAudit } from '../lib/audit.js';
@@ -37,6 +38,7 @@ router.get('/banks', async (req, res, next) => {
 router.post('/', requireRole('Accounts Manager'), async (req, res, next) => {
   try {
     const data = parsePayment(req.body);
+    checkSmallAmount(data.amount, req.body.confirmSmall);
     const payment = await prisma.$transaction(tx => recordPayment(tx, data, req.user?.id));
 
     await writeAudit(prisma, {
@@ -58,6 +60,7 @@ router.put('/:id', requireRole('Accounts Manager'), async (req, res, next) => {
 
     const newAmount = b.amount !== undefined ? parseInt(b.amount) : existing.amount;
     if (!newAmount || newAmount <= 0) return res.status(400).json({ error: 'amount must be a positive number' });
+    if (newAmount !== existing.amount) checkSmallAmount(newAmount, b.confirmSmall);
 
     const payment = await prisma.$transaction(async (tx) => {
       const updated = await tx.payment.update({

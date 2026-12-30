@@ -89,6 +89,7 @@ async function request(path, opts = {}, retry = true) {
     err.code = body.code;
     err.warnings = body.warnings;
     err.blockers = body.blockers;
+    err.details = body.details;
     throw err;
   }
 
@@ -96,6 +97,37 @@ async function request(path, opts = {}, retry = true) {
   if (res.status === 204) return null;
   return res.json();
 }
+
+
+// ── SECOND "YES" FOR LOOK-ALIKE NAMES AND TINY AMOUNTS ─────────────
+// The server answers 409 with one of these codes when a save looks like a mistake.
+// The person sees what looks wrong and chooses; OK sends the same save again with the flag.
+const CHECKS = {
+  SIMILAR_NAME: {
+    flag: 'confirmSimilar',
+    ask: 'Press OK to add it as a new name anyway.\nPress Cancel to go back and pick the name that is already there.',
+    no: 'Not added. Pick the name that is already in the list.',
+  },
+  SMALL_AMOUNT: {
+    flag: 'confirmSmall',
+    ask: 'Press OK if this amount is right.\nPress Cancel to go back and fix it.',
+    no: 'Not saved. Check the amount.',
+  },
+};
+export const withSecondYes = send => async data => {
+  try {
+    return await send(data);
+  } catch (e) {
+    const check = e.status === 409 && CHECKS[e.code];
+    if (!check) throw e;
+    if (!window.confirm(`${e.message}\n\n${check.ask}`)) {
+      const stop = new Error(check.no);
+      stop.cancelled = true;
+      throw stop;
+    }
+    return send({ ...data, [check.flag]: true });
+  }
+};
 
 // ── AUTH ────────────────────────────────────────────────────────
 export const login = async (email, password) => {
@@ -172,6 +204,9 @@ export const createTrip    = (data,signal) => request('/trips',    { method:'POS
 export const fetchTrip     = (id)      => request(`/trips/${id}`);
 export const updateTrip    = (id,data) => request(`/trips/${id}`,  { method:'PUT',    body:JSON.stringify(data) });
 export const updateTripStatus = (id,status,payment) => request(`/trips/${id}/status`, { method:'PATCH', body:JSON.stringify({status,payment}) });
+export const fetchPaidSuggestions = (clientId) => request('/trips/paid-suggestions' + (clientId ? `?clientId=${clientId}` : ''));
+export const markTripsPaid = (tripIds) => request('/trips/mark-paid', { method:'POST', body:JSON.stringify({ tripIds }) });
+export const fetchDataHealth = () => request('/reports/data-health');
 export const deleteTrip    = (id)      => request(`/trips/${id}`,  { method:'DELETE' });
 
 // ── CLIENTS ──────────────────────────────────────────────────────
@@ -195,19 +230,21 @@ export const fetchParties  = async () => {
     })),
   };
 };
-export const createClient  = (data)    => request('/clients',       { method:'POST',   body:JSON.stringify(data) });
-export const updateClient  = (id,data) => request(`/clients/${id}`, { method:'PUT',    body:JSON.stringify(data) });
+export const createClient  = withSecondYes(data => request('/clients', { method:'POST', body:JSON.stringify(data) }));
+export const updateClient  = (id,data) => withSecondYes(d => request(`/clients/${id}`, { method:'PUT', body:JSON.stringify(d) }))(data);
+export const mergeClient   = (id,intoId) => request(`/clients/${id}/merge`, { method:'POST', body:JSON.stringify({ intoId }) });
 export const deleteClient  = (id)      => request(`/clients/${id}`, { method:'DELETE' });
 export const fetchLedger   = (id)      => request(`/clients/${id}/ledger`);
 
 // ── PAYMENTS (new unified endpoint) ─────────────────────────────
-export const createPayment = (data)    => request('/payments',       { method:'POST', body:JSON.stringify(data) });
-export const updatePayment = (id,data) => request(`/payments/${id}`, { method:'PUT',  body:JSON.stringify(data) });
+export const createPayment = withSecondYes(data => request('/payments', { method:'POST', body:JSON.stringify(data) }));
+export const updatePayment = (id,data) => withSecondYes(d => request(`/payments/${id}`, { method:'PUT', body:JSON.stringify(d) }))(data);
 export const fetchBanks    = ()        => request('/payments/banks');
 
 // ── VENDORS ──────────────────────────────────────────────────────
-export const createVendor  = (data)    => request('/vendors',       { method:'POST',   body:JSON.stringify(data) });
-export const updateVendor  = (id,data) => request(`/vendors/${id}`, { method:'PUT',    body:JSON.stringify(data) });
+export const createVendor  = withSecondYes(data => request('/vendors', { method:'POST', body:JSON.stringify(data) }));
+export const updateVendor  = (id,data) => withSecondYes(d => request(`/vendors/${id}`, { method:'PUT', body:JSON.stringify(d) }))(data);
+export const mergeVendor   = (id,intoId) => request(`/vendors/${id}/merge`, { method:'POST', body:JSON.stringify({ intoId }) });
 export const deleteVendor  = (id)      => request(`/vendors/${id}`, { method:'DELETE' });
 export const fetchVendorLedger = (id)  => request(`/vendors/${id}/ledger`);
 
@@ -227,7 +264,7 @@ export const updateInstallment  = (id,iid,data) => request(`/assets/${id}/instal
 export const deleteInstallment  = (id,iid)   => request(`/assets/${id}/installments/${iid}`, { method:'DELETE' });
 
 // ── EXPENSES ─────────────────────────────────────────────────────
-export const createExpense = (data)    => request('/expenses',      { method:'POST',   body:JSON.stringify(data) });
+export const createExpense = withSecondYes(data => request('/expenses', { method:'POST', body:JSON.stringify(data) }));
 export const deleteExpense = (id)      => request(`/expenses/${id}`,{ method:'DELETE' });
 
 // ── STAFF ────────────────────────────────────────────────────────

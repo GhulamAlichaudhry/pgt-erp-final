@@ -4,8 +4,12 @@
  */
 import { computeClientBalance, computeVendorBalance } from './balances.js';
 
-function flattenTrip(t) {
+export function flattenTrip(t) {
   return {
+    id: t.id,
+    date: t.date,
+    builty: t.builty || '',
+    clientId: t.clientId,
     client: t.client?.name || '',
     broker: t.vendor?.name || '',
     status: t.status,

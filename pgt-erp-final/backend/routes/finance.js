@@ -2,6 +2,7 @@
 import { Router } from 'express';
 import { prisma }  from '../server.js';
 import { authenticate, requireRole, superAdminOnly } from '../middleware/auth.js';
+import { checkSmallAmount } from '../lib/dataChecks.js';
 import { movePayroll, payrollPeriod, payrollPlan, runPayroll, undoPayroll } from '../lib/payroll.js';
 import { todayIn } from '../lib/agent/dates.js';
 import { nextEmployeeId } from '../lib/staffId.js';
@@ -30,6 +31,9 @@ router.get('/expenses', async (req, res, next) => {
 router.post('/expenses', requireRole('Accounts Manager'), async (req, res, next) => {
   try {
     const b = req.body;
+    const amount = parseInt(b.amt) || 0;
+    if (amount <= 0) return res.status(400).json({ error: 'Write an amount above zero' });
+    checkSmallAmount(amount, b.confirmSmall);
     const expense = await prisma.$transaction(async (tx) => {
       const last = await tx.expense.findFirst({
         where: { office: b.office || 'SWL' },

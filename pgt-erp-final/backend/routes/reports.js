@@ -5,6 +5,7 @@ import { authenticate, financialReportsOnly } from '../middleware/auth.js';
 import { computeClientBalance, computeVendorBalance, BILLED_STATUSES } from '../lib/balances.js';
 import { isLowMarginTrip } from '../../frontend/src/lib/insights.js';
 import { withLiveClientBalances, withLiveVendorBalances } from '../lib/syncBalances.js';
+import { dataHealth } from '../lib/dataChecks.js';
 
 const router = Router();
 router.use(authenticate);
@@ -240,6 +241,12 @@ router.get('/excel', async (req, res, next) => {
     py.stdin.write(payload);
     py.stdin.end();
   } catch (e) { next(e); }
+});
+
+// GET /v1/reports/data-health — what most likely needs fixing: look-alike names, tiny amounts,
+// trips with no builty, trips already paid but not marked, advances with no deduction. Reads only.
+router.get('/data-health', async (req, res, next) => {
+  try { return res.json({ data: await dataHealth(prisma) }); } catch (e) { next(e); }
 });
 
 export default router;

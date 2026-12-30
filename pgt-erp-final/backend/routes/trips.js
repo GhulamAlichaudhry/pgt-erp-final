@@ -10,6 +10,7 @@ import { roleSatisfies } from '../lib/agent/permissions.js';
 import { builtyKey, builtyMessage, tripsWithBuilty } from '../../frontend/src/lib/tripShortcuts.js';
 import { writeAudit } from '../lib/audit.js';
 import { pageParams } from '../lib/page.js';
+import { paidSuggestions } from '../lib/dataChecks.js';
 import { computeGstInvoice, tripWhtRate, WHT_RATES, whtRateOn } from '../lib/tax.js';
 
 const router = Router();
@@ -127,7 +128,8 @@ router.get('/', async (req, res, next) => {
       prisma.trip.findMany({
         where,
         include: INCLUDE,
-        orderBy: { date: 'desc' },
+        // The id breaks ties, so trips on the same date keep one order and no page skips or repeats them.
+        orderBy: [{ date: 'desc' }, { id: 'desc' }],
         ...(page.all ? {} : { skip: page.offset, take: page.limit }),
       }),
     ]);
@@ -137,6 +139,36 @@ router.get('/', async (req, res, next) => {
       limit: page.all ? total : page.limit,
       offset: page.offset,
     });
+  } catch (e) { next(e); }
+});
+
+// GET /v1/trips/paid-suggestions — trips the money received already covers, oldest first, per client.
+router.get('/paid-suggestions', requireRole('Accounts Manager'), async (req, res, next) => {
+  try {
+    const clientId = req.query.clientId ? parseInt(req.query.clientId) : null;
+    return res.json({ data: await paidSuggestions(prisma, clientId) });
+  } catch (e) { next(e); }
+});
+
+// POST /v1/trips/mark-paid { tripIds } — marks only trips the money received still covers in full.
+// Balances and profit stay the same: Paid trips are billed the same as Delivered and Invoiced ones.
+router.post('/mark-paid', requireRole('Accounts Manager'), async (req, res, next) => {
+  try {
+    const asked = [...new Set((req.body.tripIds || []).map(n => parseInt(n)).filter(Number.isInteger))];
+    if (!asked.length) return res.status(400).json({ error: 'Choose the trips to mark Paid' });
+    if (asked.length > 2000) return res.status(400).json({ error: 'Too many trips at once' });
+    const covered = new Set((await paidSuggestions(prisma)).flatMap(r => r.trips.map(t => t.id)));
+    const ids = asked.filter(id => covered.has(id));
+    const skipped = asked.length - ids.length;
+    if (!ids.length) return res.status(409).json({ error: 'None of these trips is fully paid any more. Refresh and look again.' });
+    const before = await prisma.trip.findMany({ where: { id: { in: ids } }, select: { id: true, status: true } });
+    await prisma.$transaction(async tx => {
+      await tx.trip.updateMany({ where: { id: { in: ids }, status: { in: ['Delivered', 'Invoiced'] } }, data: { status: 'Paid' } });
+    });
+    for (const t of before) {
+      await writeAudit(prisma, { table: 'trips', recordId: t.id, action: 'status', oldValues: { status: t.status }, newValues: { status: 'Paid', how: 'matched to payments received' }, userId: req.user?.id });
+    }
+    return res.json({ marked: ids.length, skipped });
   } catch (e) { next(e); }
 });
 

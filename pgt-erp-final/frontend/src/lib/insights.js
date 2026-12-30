@@ -47,6 +47,9 @@ export function findTripAnomalies(draft, trips = [], excludeId = null) {
   if (hasProfit < 0) {
     warnings.push(`Projected profit is negative (${hasProfit.toLocaleString()})`);
   }
+  if (['Delivered', 'Invoiced', 'Paid'].includes(draft.status) && !String(draft.builty || '').trim()) {
+    warnings.push('No builty number yet. Add it so this trip is easy to find and invoice.');
+  }
 
   const date = (draft.date || '').slice(0, 10);
   const client = (draft.client || '').trim().toLowerCase();

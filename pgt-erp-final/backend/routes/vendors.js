@@ -2,6 +2,8 @@
 import { Router } from 'express';
 import { prisma }  from '../server.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
+import { checkPartyName, mergeParty } from '../lib/dataChecks.js';
+import { writeAudit } from '../lib/audit.js';
 import { withLiveVendorBalances, syncVendorBalance } from '../lib/syncBalances.js';
 import { buildVendorLedger } from '../../frontend/src/lib/statement.js';
 
@@ -73,9 +75,10 @@ router.get('/:id/ledger', async (req, res, next) => {
 router.post('/', requireRole('Operations'), async (req, res, next) => {
   try {
     const b = req.body;
+    const name = await checkPartyName(prisma, 'vendor', b.name, { confirmed: !!b.confirmSimilar });
     const vendor = await prisma.vendor.create({
       data: {
-        name:    b.name,
+        name:    name,
         phone:   b.phone   || null,
         bank:    b.bank    || null,
         type:    b.type    || 'broker',
@@ -90,10 +93,17 @@ router.post('/', requireRole('Operations'), async (req, res, next) => {
 router.put('/:id', requireRole('Accounts Manager'), async (req, res, next) => {
   try {
     const b = req.body;
+    const id = parseInt(req.params.id);
+    const current = await prisma.vendor.findUnique({ where: { id } });
+    if (!current) return res.status(404).json({ error: 'Vendor not found' });
+    // A changed name is checked like a new one; an unchanged name is left alone.
+    const name = String(b.name ?? current.name).trim() === current.name
+      ? current.name
+      : await checkPartyName(prisma, 'vendor', b.name, { exceptId: id, confirmed: !!b.confirmSimilar });
     const vendor = await prisma.vendor.update({
-      where: { id: parseInt(req.params.id) },
+      where: { id },
       data: {
-        name:    b.name,
+        name:    name,
         phone:   b.phone   || null,
         bank:    b.bank    || null,
         type:    b.type    || 'broker',
@@ -116,6 +126,17 @@ router.delete('/:id', requireRole('Super Admin'), async (req, res, next) => {
     }
     await prisma.vendor.update({ where: { id: parseInt(req.params.id) }, data: { isActive: false } });
     return res.json({ message: 'Vendor deactivated' });
+  } catch (e) { next(e); }
+});
+
+// POST /v1/vendors/:id/merge — move this name's trips, payments and opening balance onto another and retire it.
+// Super Admin only, one pair at a time, after the person confirms the pair in the app.
+router.post('/:id/merge', requireRole('Super Admin'), async (req, res, next) => {
+  try {
+    const fromId = parseInt(req.params.id), intoId = parseInt(req.body.intoId);
+    const result = await mergeParty(prisma, 'vendor', fromId, intoId);
+    await writeAudit(prisma, { table: 'vendors', recordId: fromId, action: 'merge', oldValues: result.from, newValues: { intoId, moved: result.moved }, userId: req.user?.id });
+    return res.json({ data: result.into, moved: result.moved });
   } catch (e) { next(e); }
 });
 
