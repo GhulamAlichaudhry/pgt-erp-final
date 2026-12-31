@@ -30,6 +30,7 @@ import { PROVINCES } from './lib/fbrCatalog.js';
 import { ask, tell, AskHost, ASK_CSS } from './lib/ask.jsx';
 import { RowMenu, useTableHelper } from './lib/RowMenu.jsx';
 import { CommandBar, PageSkeleton, MODERN_CSS, useTheme } from './lib/modern.jsx';
+import LoginView from './pages/LoginView.jsx';
 import { rateHint, statusCounts, periodOptions } from './lib/hints.js';
 import { fbrComplianceHtml } from './lib/fbrPrint.js';
 import {
@@ -4502,28 +4503,7 @@ const LoginPage = ({onLogin}) => {
       else setErr(e.message||"Login failed. Please try again.");
     } finally { setLoading(false); }
   };
-  return (
-    <div className="lw">
-      <div className="lc">
-        <div style={{display:"flex",alignItems:"center",gap:12,marginBottom:28}}>
-          <div style={{width:48,height:48,borderRadius:13,background:"#FFB020",color:"#1B1300",display:"flex",alignItems:"center",justifyContent:"center",fontSize:20}}>🚛</div>
-          <div><div className="sf" style={{fontSize:20,fontWeight:800,color:"var(--nv)",lineHeight:1.15}}>PGT International</div><div style={{fontSize:13,color:"var(--mu)",marginTop:2}}>(Private) Limited — ERP System v3.0</div></div>
-        </div>
-        <div style={{background:"var(--bg)",borderRadius:9,padding:"10px 13px",marginBottom:20,fontSize:13,color:"var(--mu)"}}>
-          📍 {CO.address}<br/>📞 {CO.phone} · NTN: {CO.ntn}<br/>🏦 {CO.bankName} · {CO.bankNum}
-        </div>
-        {err&&<div style={{background:"#FEF2F2",border:"1px solid #FECACA",borderRadius:8,padding:"9px 12px",marginBottom:12,fontSize:13,color:"#DC2626",fontWeight:600}}>{err}</div>}
-        {[["Email","email",em,se],["Password","password",pw,sp]].map(([l,t,v,sv])=>(
-          <div key={l} style={{marginBottom:13}}>
-            <label style={{display:"block",fontSize:13,fontWeight:700,color:"var(--mu)",marginBottom:5,textTransform:"uppercase",letterSpacing:".5px"}}>{l}</label>
-            <input className="lin" type={t} value={v} onChange={e=>sv(e.target.value)} onKeyDown={e=>e.key==="Enter"&&doLogin()}/>
-          </div>
-        ))}
-        <button className="lbtn" onClick={doLogin} disabled={loading}>{loading?"Signing in…":"Sign In →"}</button>
-        <div style={{textAlign:"center",fontSize:13,color:"var(--mu)",marginTop:14}}>{CO.email}</div>
-      </div>
-    </div>
-  );
+  return <LoginView co={CO} em={em} setEm={se} pw={pw} setPw={sp} err={err} loading={loading} onSubmit={doLogin}/>;
 };
 
 // ─── NAV ──────────────────────────────────────────────────
@@ -4849,4 +4829,4 @@ export default function App() {
 // This ensures UI is always in sync with the database
 
 // For checks of the trip form outside the app.
-export { TripModal, copyOfTrip, ClientsPage, VendorsPage, Dashboard, TripsPage, Toast, pageLine, CSS, NAV, NAV_GROUP, PT, PHONE_BAR };
+export { TripModal, copyOfTrip, ClientsPage, VendorsPage, Dashboard, TripsPage, Toast, pageLine, CSS, NAV, NAV_GROUP, PT, PHONE_BAR, LoginPage };
