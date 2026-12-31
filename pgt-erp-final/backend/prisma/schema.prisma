@@ -544,7 +544,9 @@ model VehicleLoan {
   id          Int      @id @default(autoincrement())
   assetId     Int      @unique
   asset       Asset    @relation(fields: [assetId], references: [id], onDelete: Cascade)
-  bank        String   // the bank or company the installments go to
+  kind        String   @default("bank") // bank: fixed monthly installments | person: a private seller paid any amount on any date
+  bank        String   // the bank, company or person the installments go to
+  price       Int      @default(0) // person: the full price agreed with the seller
   monthly     Int      @default(0) // the usual installment
   months      Int      @default(0) // how many installments in all, 0 when not known
   firstMonth  String?  // YYYY-MM of the first installment
@@ -569,6 +571,8 @@ model AssetInstallment {
   amount      Int
   bank        String?  // account it was paid from
   extra       Boolean  @default(false) // a payment on top of the month's installment
+  kind        String   @default("installment") // installment | down (the down payment to a private seller)
+  recordOnly  Boolean  @default(false) // already written in Cash Flow by hand, so no Cash Flow entry is made for it
   note        String?
   expenseId   Int?     @unique
   expense     Expense? @relation(fields: [expenseId], references: [id], onDelete: SetNull)

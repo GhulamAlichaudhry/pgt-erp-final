@@ -6,7 +6,7 @@ import { karachiToday } from './PayrollDialog.jsx';
 import {
   ASSET_CATEGORIES, assetNeeds, assetNo, assetTotals, cleanAsset, cleanRepair, CONDITIONS, dayText, GONE, HERE, isHere, REMINDERS, rupees,
 } from '../lib/assets.js';
-import { cleanInstallment, cleanLoan, loanProgress, nextMonth, paidMonths } from '../lib/installments.js';
+import { cleanInstallment, cleanLoan, isPerson, loanProgress, nextMonth, paidMonths } from '../lib/installments.js';
 import { monthLabel } from '../lib/payrollMonth.js';
 
 const CSS = `
@@ -243,16 +243,21 @@ function AssetForm({ start, people, places, types, onClose, onSaved, toast }) {
   );
 }
 
-/** The bank loan on one asset: its details, how far it has got, and every installment paid. */
+/**
+ * Installments on one asset: to a bank (a fixed amount each month, reminded from the 10th), or to a person
+ * who sold it to PGT (a full price and a down payment, then any amount on any date, never reminded).
+ */
 export function LoanSection({ a, can, today, start, onSaved, onCash, toast, reload, onClose = () => {} }) {
   const loan = a.loan, list = a.installments || [];
+  const person = isPerson(loan);
   const [panel, setPanel] = useState(start || '');
-  const loanForm = () => ({ bank: loan?.bank || '', monthly: loan?.monthly || '', months: loan?.months || '', firstMonth: loan?.firstMonth || '', loanAmount: loan?.loanAmount || '', payFrom: loan?.payFrom || '', notes: loan?.notes || '', closed: !!loan?.closed });
+  const loanForm = () => ({ kind: loan?.kind || 'bank', bank: loan?.bank || '', monthly: loan?.monthly || '', months: loan?.months || '', firstMonth: loan?.firstMonth || '', loanAmount: loan?.loanAmount || '', price: loan?.price || '', payFrom: loan?.payFrom || '', notes: loan?.notes || '', closed: !!loan?.closed, down: { amount: '', paidOn: today, bank: '', recordOnly: false } });
   const [p, setP] = useState(() => (start === 'loan' ? loanForm() : {}));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [sure, setSure] = useState(0);
   const set = (k, v) => { setP(x => ({ ...x, [k]: v })); setError(''); };
+  const setDown = (k, v) => { setP(x => ({ ...x, down: { ...x.down, [k]: v } })); setError(''); };
   const prog = loanProgress(loan, list);
   const done = paidMonths(list);
   const thisMonth = today.slice(0, 7);
@@ -268,7 +273,7 @@ export function LoanSection({ a, can, today, start, onSaved, onCash, toast, relo
   const openPay = row => {
     setError(''); setSure(0);
     setPanel(row ? `edit${row.id}` : 'pay');
-    setP(row ? { ...row, note: row.note || '', bank: row.bank || '' } : { forMonth: suggest(), paidOn: today, amount: loan?.monthly || '', bank: loan?.payFrom || '', extra: false, note: '' });
+    setP(row ? { ...row, note: row.note || '', bank: row.bank || '' } : { forMonth: suggest(), paidOn: today, amount: person ? '' : loan?.monthly || '', bank: loan?.payFrom || '', extra: false, recordOnly: false, note: '' });
   };
   const run = async (work, done, cash) => {
     setBusy(true); setError('');
@@ -283,16 +288,24 @@ export function LoanSection({ a, can, today, start, onSaved, onCash, toast, relo
   const saveLoan = () => {
     const checked = cleanLoan(p);
     if (checked.error) { setError(checked.error); return; }
-    run(() => API.saveAssetLoan(a.id, p), loan ? 'Loan details saved' : 'Bank loan added');
+    const withDown = !loan && checked.data.kind === 'person' && String(p.down.amount).trim();
+    if (withDown) {
+      const d = cleanInstallment({ ...p.down, kind: 'down' }, { today, loan: checked.data });
+      if (d.error) { setError(`Down payment: ${d.error.toLowerCase()}`); return; }
+    }
+    const body = { ...p, down: withDown ? p.down : undefined };
+    const words = loan ? 'Details saved' : checked.data.kind === 'person' ? 'Seller and price saved' : 'Bank loan added';
+    run(() => API.saveAssetLoan(a.id, body), words, r => ({ add: r.expense }));
   };
   const savePay = row => {
-    const checked = cleanInstallment(p, { today });
+    const checked = cleanInstallment(p, { today, loan });
     if (checked.error) { setError(checked.error); return; }
-    if (!checked.data.extra && list.some(i => !i.extra && i.forMonth === checked.data.forMonth && i.id !== row?.id)) {
+    if (!person && !checked.data.extra && list.some(i => !i.extra && i.forMonth === checked.data.forMonth && i.id !== row?.id)) {
       setError(`${monthLabel(checked.data.forMonth)} already has its installment. Change that one, or tick “Extra payment”.`); return;
     }
+    const saved = person ? (checked.data.kind === 'down' ? 'Down payment saved' : 'Payment saved') : `${monthLabel(checked.data.forMonth)} installment saved`;
     run(row ? () => API.updateInstallment(a.id, row.id, p) : () => API.addInstallment(a.id, p),
-      row ? 'Installment corrected' : `${monthLabel(checked.data.forMonth)} installment saved`, r => ({ add: r.expense }));
+      row ? 'Payment corrected' : saved, r => ({ add: r.expense, drop: r.expenseId }));
   };
   const foot = save => (
     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'flex-end', marginTop: 14 }}>
@@ -301,61 +314,99 @@ export function LoanSection({ a, can, today, start, onSaved, onCash, toast, relo
       <button type="button" className="btn b-p" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save'}</button>
     </div>
   );
+  const recordTick = (value, onTick) => (
+    <label className="as-tick"><input type="checkbox" checked={!!value} onChange={e => onTick(e.target.checked)} /> Already written in Cash Flow by hand: record it here only, with no second Cash Flow entry</label>
+  );
   const payForm = row => (
     <div className="as-panel" style={{ marginTop: 12 }}>
-      <h3>{row ? `Correct the ${monthLabel(row.forMonth)} installment` : 'Write an installment'}</h3>
-      <div className="fg fg3">
-        <Field label="For the month *"><input className="fc" type="month" value={p.forMonth || ''} max={nextMonth(thisMonth)} onChange={e => set('forMonth', e.target.value)} /></Field>
+      <h3>{row ? `Correct this ${row.kind === 'down' ? 'down payment' : person ? 'payment' : `${monthLabel(row.forMonth)} installment`}` : person ? (p.kind === 'down' ? 'Write the down payment' : 'Write a payment') : 'Write an installment'}</h3>
+      <div className={`fg ${person ? 'fg2' : 'fg3'}`}>
+        {!person && <Field label="For the month *"><input className="fc" type="month" value={p.forMonth || ''} max={nextMonth(thisMonth)} onChange={e => set('forMonth', e.target.value)} /></Field>}
         <Field label="Paid on *"><input className="fc" type="date" max={today} value={p.paidOn || ''} onChange={e => set('paidOn', e.target.value)} /></Field>
         <Field label="Amount, Rs *"><input className="fc" type="number" inputMode="numeric" min="1" value={p.amount} onChange={e => set('amount', e.target.value)} /></Field>
       </div>
       <div className="fg fg2" style={{ marginTop: 12 }}>
-        <Field label="Paid from"><input className="fc" value={p.bank || ''} onChange={e => set('bank', e.target.value)} placeholder="Bank account" /></Field>
+        <Field label="Paid from"><input className="fc" value={p.bank || ''} onChange={e => set('bank', e.target.value)} placeholder="Cash or bank account" /></Field>
         <Field label="Note"><input className="fc" value={p.note || ''} onChange={e => set('note', e.target.value)} /></Field>
       </div>
-      <label className="as-tick"><input type="checkbox" checked={!!p.extra} onChange={e => set('extra', e.target.checked)} /> Extra payment, on top of this month’s installment</label>
-      <div className="as-hint" style={{ marginTop: 10 }}>This also writes a Cash Flow entry under “Vehicle Installment”, and company profit goes down by this amount in the month it was paid.</div>
+      {!person && <label className="as-tick"><input type="checkbox" checked={!!p.extra} onChange={e => set('extra', e.target.checked)} /> Extra payment, on top of this month’s installment</label>}
+      {recordTick(p.recordOnly, v => set('recordOnly', v))}
+      <div className="as-hint" style={{ marginTop: 10 }}>{p.recordOnly
+        ? 'Nothing new goes into Cash Flow, so profit stays as it is. The payment still counts toward what is paid and what is left.'
+        : 'This also writes a Cash Flow entry under “Vehicle Installment”, and company profit goes down by this amount in the month it was paid.'}</div>
       {foot(() => savePay(row))}
     </div>
   );
+  const what = i => (i.kind === 'down' ? 'Down payment' : person ? 'Payment' : monthLabel(i.forMonth));
 
   if (!loan && panel !== 'loan') return null;
+  const formPerson = p.kind === 'person';
   return (
     <div className="as-loan">
-      <h3>Bank loan{loan ? `: ${loan.bank}` : ''}</h3>
-      {loan && <div className="as-hint">
+      <h3>{!loan ? 'Installments' : person ? `Bought on installments from ${loan.bank}` : `Bank loan: ${loan.bank}`}</h3>
+      {loan && !person && <div className="as-hint">
         {rupees(loan.monthly)} a month{loan.months ? ` for ${loan.months} months` : ''}{loan.firstMonth ? `, from ${monthLabel(loan.firstMonth)}` : ''}{loan.payFrom ? `, paid from ${loan.payFrom}` : ''}{prog.finished ? '. Finished.' : ''}
       </div>}
-      {loan && <div className="as-facts">
+      {loan && person && <div className="as-hint">Paid whenever PGT can, any amount on any date{loan.payFrom ? `, usually from ${loan.payFrom}` : ''}{prog.finished ? '. Fully paid.' : '.'}</div>}
+      {loan && !person && <div className="as-facts">
         <div><span>Installments written</span><b>{prog.count}{prog.months ? ` of ${prog.months}` : ''}</b></div>
         <div><span>Paid so far</span><b>{rupees(prog.paid)}</b></div>
         {prog.left != null && <div><span>{loan.loanAmount ? 'Left of the loan' : 'Left to pay'}</span><b>{rupees(prog.left)}</b></div>}
         {prog.next && <div><span>Next installment</span><b>{monthLabel(prog.next)}</b></div>}
       </div>}
+      {loan && person && <div className="as-facts">
+        <div><span>Price</span><b>{rupees(loan.price)}</b></div>
+        <div><span>Down payment</span><b>{prog.down ? rupees(prog.down) : 'Not written'}</b></div>
+        <div><span>Paid since</span><b>{rupees(prog.paid - prog.down)}{prog.count ? ` in ${prog.count} payment${prog.count === 1 ? '' : 's'}` : ''}</b></div>
+        <div><span>Left to pay</span><b>{rupees(prog.left)}</b></div>
+      </div>}
       {can.money && loan && !panel && (
         <div className="as-do" style={{ margin: '4px 0 0' }}>
-          <button type="button" onClick={() => openPay(null)}>Write installment</button>
-          <button type="button" onClick={openLoan}>Change loan details</button>
+          <button type="button" onClick={() => openPay(null)}>{person ? 'Write payment' : 'Write installment'}</button>
+          {person && !prog.down && <button type="button" onClick={() => { openPay(null); setP(x => ({ ...x, kind: 'down' })); }}>Write down payment</button>}
+          <button type="button" onClick={openLoan}>{person ? 'Change seller or price' : 'Change loan details'}</button>
         </div>
       )}
-      {!can.money && loan && <div className="as-hint">Installments are written by Accounts and the Super Admin.</div>}
+      {!can.money && loan && <div className="as-hint">Payments are written by Accounts and the Super Admin.</div>}
 
       {panel === 'loan' && (
         <div className="as-panel" style={{ marginTop: 12 }}>
-          <h3>{loan ? 'Change loan details' : 'Add a bank loan'}</h3>
-          <div className="fg fg3">
-            <Field label="Bank or company *"><input className="fc" value={p.bank} onChange={e => set('bank', e.target.value)} placeholder="Meezan Bank" autoFocus /></Field>
-            <Field label="Monthly installment, Rs *"><input className="fc" type="number" inputMode="numeric" min="1" value={p.monthly} onChange={e => set('monthly', e.target.value)} /></Field>
-            <Field label="Number of installments"><input className="fc" type="number" inputMode="numeric" min="0" value={p.months} onChange={e => set('months', e.target.value)} placeholder="36" /></Field>
-          </div>
-          <div className="fg fg3" style={{ marginTop: 12 }}>
-            <Field label="First installment month"><input className="fc" type="month" value={p.firstMonth} onChange={e => set('firstMonth', e.target.value)} /></Field>
-            <Field label="Loan amount, Rs"><input className="fc" type="number" inputMode="numeric" min="0" value={p.loanAmount} onChange={e => set('loanAmount', e.target.value)} /></Field>
-            <Field label="Usually paid from"><input className="fc" value={p.payFrom} onChange={e => set('payFrom', e.target.value)} placeholder="Bank account" /></Field>
-          </div>
+          <h3>{loan ? (person ? 'Change seller or price' : 'Change loan details') : 'Add installments'}</h3>
+          {(!loan || !list.length) && <div className="fgp" style={{ marginBottom: 12 }}><span className="flab">Paid to</span>
+            <Seg label="Paid to" options={['A bank or company', 'A person who sold it']} value={formPerson ? 'A person who sold it' : 'A bank or company'} onPick={v => set('kind', v === 'A person who sold it' ? 'person' : 'bank')} /></div>}
+          {!formPerson && <>
+            <div className="fg fg3">
+              <Field label="Bank or company *"><input className="fc" value={p.bank} onChange={e => set('bank', e.target.value)} placeholder="Meezan Bank" autoFocus /></Field>
+              <Field label="Monthly installment, Rs *"><input className="fc" type="number" inputMode="numeric" min="1" value={p.monthly} onChange={e => set('monthly', e.target.value)} /></Field>
+              <Field label="Number of installments"><input className="fc" type="number" inputMode="numeric" min="0" value={p.months} onChange={e => set('months', e.target.value)} placeholder="36" /></Field>
+            </div>
+            <div className="fg fg3" style={{ marginTop: 12 }}>
+              <Field label="First installment month"><input className="fc" type="month" value={p.firstMonth} onChange={e => set('firstMonth', e.target.value)} /></Field>
+              <Field label="Loan amount, Rs"><input className="fc" type="number" inputMode="numeric" min="0" value={p.loanAmount} onChange={e => set('loanAmount', e.target.value)} /></Field>
+              <Field label="Usually paid from"><input className="fc" value={p.payFrom} onChange={e => set('payFrom', e.target.value)} placeholder="Bank account" /></Field>
+            </div>
+          </>}
+          {formPerson && <>
+            <div className="fg fg3">
+              <Field label="Seller's name *"><input className="fc" value={p.bank} onChange={e => set('bank', e.target.value)} placeholder="Name of the person" autoFocus /></Field>
+              <Field label="Full price, Rs *"><input className="fc" type="number" inputMode="numeric" min="1" value={p.price} onChange={e => set('price', e.target.value)} /></Field>
+              <Field label="Usually paid from"><input className="fc" value={p.payFrom} onChange={e => set('payFrom', e.target.value)} placeholder="Cash or bank account" /></Field>
+            </div>
+            {!loan && <div className="sec" style={{ marginTop: 12 }}>
+              <div className="sec-t">Down payment, if one was paid</div>
+              <div className="fg fg3">
+                <Field label="Down payment, Rs"><input className="fc" type="number" inputMode="numeric" min="0" value={p.down.amount} onChange={e => setDown('amount', e.target.value)} /></Field>
+                <Field label="Paid on"><input className="fc" type="date" max={today} value={p.down.paidOn} onChange={e => setDown('paidOn', e.target.value)} /></Field>
+                <Field label="Paid from"><input className="fc" value={p.down.bank} onChange={e => setDown('bank', e.target.value)} placeholder="Cash or bank account" /></Field>
+              </div>
+              {recordTick(p.down.recordOnly, v => setDown('recordOnly', v))}
+            </div>}
+          </>}
           <div style={{ marginTop: 12 }}><Field label="Notes"><input className="fc" value={p.notes} onChange={e => set('notes', e.target.value)} /></Field></div>
-          {loan && <label className="as-tick"><input type="checkbox" checked={!!p.closed} onChange={e => set('closed', e.target.checked)} /> The loan is finished, stop the monthly reminder</label>}
-          <div className="as-hint" style={{ marginTop: 10 }}>The number of installments and the loan amount are optional. With either one, this page shows what is left to pay.</div>
+          {loan && <label className="as-tick"><input type="checkbox" checked={!!p.closed} onChange={e => set('closed', e.target.checked)} /> {person ? 'Fully paid, nothing more to pay' : 'The loan is finished, stop the monthly reminder'}</label>}
+          <div className="as-hint" style={{ marginTop: 10 }}>{formPerson
+            ? 'Payments to a person have no fixed date or amount, so there is no monthly reminder. The page shows what is left of the price.'
+            : 'The number of installments and the loan amount are optional. With either one, this page shows what is left to pay.'}</div>
           {foot(saveLoan)}
         </div>
       )}
@@ -363,11 +414,11 @@ export function LoanSection({ a, can, today, start, onSaved, onCash, toast, relo
 
       {list.length > 0 && (
         <div style={{ marginTop: 14 }}>
-          <div className="as-pay hd"><span>Month</span><span>Paid on</span><span>From</span><span className="r">Amount</span></div>
+          <div className="as-pay hd"><span>{person ? 'Payment' : 'Month'}</span><span>Paid on</span><span>From</span><span className="r">Amount</span></div>
           {list.map(i => (
             <div key={i.id}>
               <div className="as-pay">
-                <span className="when"><b>{monthLabel(i.forMonth)}</b>{i.extra && <span className="as-tag">Extra</span>}{i.note && <small className="as-dim" style={{ display: 'block' }}>{i.note}</small>}</span>
+                <span className="when"><b>{what(i)}</b>{i.extra && <span className="as-tag">Extra</span>}{i.recordOnly && <span className="as-tag">Recorded only</span>}{i.note && <small className="as-dim" style={{ display: 'block' }}>{i.note}</small>}</span>
                 <span className="as-dim">{dayText(i.paidOn)}</span>
                 <span className="as-dim">{i.bank || '—'}</span>
                 <span className="r">{rupees(i.amount)}</span>
@@ -375,8 +426,8 @@ export function LoanSection({ a, can, today, start, onSaved, onCash, toast, relo
                   <span className="act" style={{ gridColumn: '1/-1', display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
                     <button type="button" className="btn b-o b-xs" onClick={() => openPay(i)}>Correct</button>
                     <button type="button" className="btn b-o b-xs" disabled={busy}
-                      onClick={() => (sure === i.id ? run(() => API.deleteInstallment(a.id, i.id), 'Installment deleted', r => ({ drop: r.expenseId })) : setSure(i.id))}>
-                      {sure === i.id ? 'Yes, delete it and its Cash Flow entry' : 'Delete'}
+                      onClick={() => (sure === i.id ? run(() => API.deleteInstallment(a.id, i.id), 'Payment deleted', r => ({ drop: r.expenseId })) : setSure(i.id))}>
+                      {sure === i.id ? (i.recordOnly ? 'Yes, delete it' : 'Yes, delete it and its Cash Flow entry') : 'Delete'}
                     </button>
                   </span>
                 )}
@@ -450,7 +501,7 @@ function AssetCard({ a, needs, can, people, places, onClose, onSaved, onGone, on
         {!removed && can.edit && <button type="button" onClick={() => onEdit(a)}>Edit</button>}
         {!removed && <button type="button" onClick={() => onCopy(a)}>Add one like it</button>}
         {!removed && here && a.holder && <button type="button" onClick={() => printSlip(a)}>Handover slip</button>}
-        {!removed && !a.loan && can.money && <button type="button" aria-pressed={!!loanOpen} onClick={() => setLoanOpen(loanOpen ? 0 : Date.now())}>Bank loan</button>}
+        {!removed && !a.loan && can.money && <button type="button" aria-pressed={!!loanOpen} onClick={() => setLoanOpen(loanOpen ? 0 : Date.now())}>Installments</button>}
         {!removed && can.remove && tool('remove', 'Remove', {})}
         {removed && <button type="button" disabled={busy} onClick={async () => { setBusy(true); try { const { data } = await API.restoreAsset(a.id); onSaved(data); toast(`${a.name} is back in the register`); onClose(); } catch (e) { setError(e.message); setBusy(false); } }}>Put back in the register</button>}
       </div>

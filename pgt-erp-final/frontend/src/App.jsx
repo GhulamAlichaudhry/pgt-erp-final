@@ -3639,7 +3639,7 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,assets,staff,expenses,p
       ${directorRows.map(r=>`<tr><td>Director salary, ${r.cat.replace('Drawing - ','')}</td><td class="r rd">${cost(r.amount)}</td></tr>`).join('')}
       ${officeRows.map(r=>`<tr><td>${r.cat}</td><td class="r rd">${cost(r.amount)}</td></tr>`).join('')}
       <tr><td><strong>Total office expenses</strong></td><td class="r rd">(${pkr(office)})</td></tr>
-      ${loans?`<tr><td>Vehicle installments paid to the bank</td><td class="r rd">${cost(loans)}</td></tr>`:''}
+      ${loans?`<tr><td>Vehicle installments paid to banks and sellers</td><td class="r rd">${cost(loans)}</td></tr>`:''}
       <tr class="tot" style="background:#0f1c34"><td>COMPANY PROFIT</td><td class="r" style="color:#F59E0B;font-size:15px">${pkr(net)} <span style="font-size:10px;opacity:.8">(${pct(net)} margin)</span></td></tr></tbody></table>
       ${missingPay?`<div style="background:#FEF3C7;border:1px solid #FDE68A;border-radius:6px;padding:7px 12px;margin-top:10px;font-size:10.5px;color:#92400E">${missingPay}</div>`:''}
       ${heldRows.length?`<div class="sec-h">NOT SUBTRACTED YET, WAITING FOR A DECISION</div>

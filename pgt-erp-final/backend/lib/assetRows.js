@@ -1,6 +1,6 @@
 // The one place that reads assets: for the Assets page, the dashboard alert and Ask PGT.
 
-const PAYMENT = { id: true, assetId: true, forMonth: true, paidOn: true, amount: true, bank: true, extra: true, note: true, byName: true };
+const PAYMENT = { id: true, assetId: true, forMonth: true, paidOn: true, amount: true, bank: true, extra: true, kind: true, recordOnly: true, note: true, byName: true };
 
 /**
  * Adds what a row does not store: the cost of its repairs, whether the person holding it has left PGT,
