@@ -35,6 +35,7 @@ router.post('/login', async (req, res, next) => {
         branch:   user.branch,
         phone:    user.phone,
         initials: user.initials,
+        limits:   user.limits ?? null,
       }
     });
   } catch (e) { next(e); }
