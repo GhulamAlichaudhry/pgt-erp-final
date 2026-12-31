@@ -524,7 +524,7 @@ function sheetPnL(trips,payroll,expenses,{range={},tripOnly=false,due=[]}={}) {
   }
   directorRows.forEach(o=>row(`Director salary, ${o.cat.replace('Drawing - ','')}`,o.amount,false,S.mRed(false)));
   officeRows.forEach((o,i)=>row(o.cat,o.amount,i%2===0,S.mRed(i%2===0)));
-  if(loans) row('Vehicle installments paid to the bank',loans,false,S.mRed(false));
+  if(loans) row('Vehicle installments paid to banks and sellers',loans,false,S.mRed(false));
   wc(ws,r,0,'TOTAL INDIRECT COSTS',S.totLbl); mg(ws,r,0,r,2); wc(ws,r,3,n(costs),S.totRed); r++;
   for(let c=0;c<NC;c++) wc(ws,r,c,'',S.blank); mg(ws,r,0,r,NC-1); r++;
 

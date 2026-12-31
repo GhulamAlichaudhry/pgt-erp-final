@@ -36,6 +36,7 @@ if (!safeThrowaway) {
       if (made.length) {
         await prisma.assetInstallment.deleteMany({ where: { assetId: { in: made } } });
         await prisma.expense.deleteMany({ where: { cat: INSTALLMENT_HEAD, desc: { contains: 'Test truck' } } });
+        await prisma.vehicleLoan.deleteMany({ where: { assetId: { in: made } } });
         await prisma.asset.deleteMany({ where: { id: { in: made } } });
       }
       server.close();
@@ -110,6 +111,39 @@ if (!safeThrowaway) {
     const history = (await call(ops, 'GET', `/assets/${id}/history`)).body.data.map(e => e.detail);
     assert.ok(history.some(d => /^Deleted: Installment for/.test(d) && /Cash Flow entry was deleted too/.test(d)));
     assert.ok(history.some(d => /^Bank loan: Meezan Bank/.test(d)));
+
+    // A vehicle bought from a person: price and down payment, then any amount on any date
+    const revo = await call(ops, 'POST', '/assets', { name: 'Test truck Revo', category: 'Car & motorcycle', serial: `RV-${Date.now()}`, cost: 7500000 });
+    const rid = revo.body.data.id;
+    made.push(rid);
+    const recordOnlyDown = await call(accounts, 'PUT', `/assets/${rid}/loan`, { kind: 'person', bank: 'Haji Aslam', price: 7500000, down: { amount: 2000000, paidOn: today, recordOnly: true } });
+    assert.equal(recordOnlyDown.status, 200);
+    assert.equal(recordOnlyDown.body.expense, null); // already in Cash Flow by hand: nothing new written
+    const r1 = recordOnlyDown.body.data;
+    assert.deepEqual([r1.loan.kind, r1.loan.price, r1.installments.length, r1.installments[0].kind, r1.installments[0].recordOnly], ['person', 7500000, 1, 'down', true]);
+    assert.equal((await call(accounts, 'POST', `/assets/${rid}/installments`, { paidOn: today, amount: 5000, kind: 'down' })).status, 409); // one down payment only
+    const p1 = await call(accounts, 'POST', `/assets/${rid}/installments`, { paidOn: today, amount: 300000 });
+    const p2 = await call(accounts, 'POST', `/assets/${rid}/installments`, { paidOn: today, amount: 450000 });
+    assert.deepEqual([p1.status, p2.status], [201, 201]); // two in one month are fine for a person
+    assert.match((await prisma.expense.findUnique({ where: { id: p2.body.expense.id } })).desc, /^Payment to Haji Aslam · PGT-/);
+    assert.equal(p2.body.data.installmentsPaid, 2750000);
+    // Marking a payment as already in Cash Flow takes its entry out; unmarking writes it back
+    const marked = await call(accounts, 'PUT', `/assets/${rid}/installments/${p1.body.installment.id}`, { recordOnly: true });
+    assert.equal(marked.status, 200);
+    assert.equal(marked.body.expenseId, p1.body.expense.id);
+    assert.equal(await prisma.expense.findUnique({ where: { id: p1.body.expense.id } }), null);
+    const unmarked = await call(accounts, 'PUT', `/assets/${rid}/installments/${p1.body.installment.id}`, { recordOnly: false });
+    assert.equal(unmarked.body.expense.amt, 300000);
+    // With payments written, a person cannot become a bank by mistake
+    assert.equal((await call(accounts, 'PUT', `/assets/${rid}/loan`, { kind: 'bank', bank: 'HBL', monthly: 1000 })).status, 400);
+    assert.equal((await call(accounts, 'PUT', `/assets/${rid}/loan`, { kind: 'person', bank: 'Haji Aslam', price: 7600000 })).status, 200);
+    const revoHistory = (await call(ops, 'GET', `/assets/${rid}/history`)).body.data.map(e => e.detail);
+    assert.ok(revoHistory.some(d => /^Down payment to Haji Aslam written/.test(d) && /recorded only/.test(d)));
+    assert.ok(revoHistory.some(d => /^Bought on installments from Haji Aslam, price Rs 7,600,000/.test(d)));
+    // A payment needs the loan details first
+    const bare = await call(ops, 'POST', '/assets', { name: 'Test truck bare', category: 'Other' });
+    made.push(bare.body.data.id);
+    assert.equal((await call(accounts, 'POST', `/assets/${bare.body.data.id}/installments`, { paidOn: today, amount: 1 })).status, 400);
 
     // Everyone who can see assets sees the loan and its installments
     const list = await call(ops, 'GET', '/assets');

@@ -111,3 +111,35 @@ test('loans and installments are in the daily backup, after the assets and Cash 
   assert.ok(TABLES.indexOf('assetInstallment') > TABLES.indexOf('asset'));
   assert.ok(TABLES.indexOf('assetInstallment') > TABLES.indexOf('expense'));
 });
+
+// ── A vehicle bought from a person: a price, a down payment, then any amount on any date ──
+const seller = { kind: 'person', bank: 'Haji Aslam', price: 7500000, monthly: 0, months: 0, closed: false };
+
+test('a private seller needs a name and the full price, and no monthly amount', () => {
+  assert.match(cleanLoan({ kind: 'person', price: 7500000 }).error, /name of the person/);
+  assert.match(cleanLoan({ kind: 'person', bank: 'Haji Aslam' }).error, /full price/);
+  const { data } = cleanLoan({ kind: 'person', bank: ' Haji  Aslam ', price: '7,500,000', months: '36', firstMonth: '2026-03', loanAmount: '9' });
+  assert.deepEqual([data.kind, data.bank, data.price, data.monthly, data.months, data.firstMonth, data.loanAmount], ['person', 'Haji Aslam', 7500000, 0, 0, null, 0]);
+  assert.equal(cleanLoan({ bank: 'HBL', monthly: 1000, price: 5 }).data.price, 0); // a bank loan keeps no price
+});
+
+test('a payment to a person needs only a date and an amount; the month comes from the date', () => {
+  const { data } = cleanInstallment({ paidOn: '2026-12-02', amount: '250,000', forMonth: '' }, { today, loan: seller });
+  assert.deepEqual([data.forMonth, data.amount, data.kind, data.extra, data.recordOnly], ['2026-12', 250000, 'installment', false, false]);
+  assert.equal(cleanInstallment({ paidOn: '2026-02-25', amount: 2000000, kind: 'down', recordOnly: true }, { today, loan: seller }).data.kind, 'down');
+  assert.equal(cleanInstallment({ forMonth: '2026-12', paidOn: '2026-12-02', amount: 5, kind: 'down' }, { today, loan }).data.kind, 'installment'); // no down payment on a bank loan
+  assert.equal(installmentDesc({ id: 3, name: 'Toyota Revo', serial: 'AABK-492' }, { kind: 'down' }, seller), 'Down payment to Haji Aslam · PGT-003 Toyota Revo (AABK-492)');
+  assert.equal(installmentDesc({ id: 3, name: 'Toyota Revo' }, { kind: 'installment' }, seller), 'Payment to Haji Aslam · PGT-003 Toyota Revo');
+});
+
+test('what is left of the price counts the down payment and every payment, recorded-only ones too', () => {
+  const list = [{ kind: 'down', amount: 2000000, recordOnly: true }, { kind: 'installment', amount: 300000 }, { kind: 'installment', amount: 450000 }];
+  const p = loanProgress(seller, list);
+  assert.deepEqual([p.paid, p.down, p.count, p.left, p.finished, p.next], [2750000, 2000000, 2, 4750000, false, null]);
+  assert.equal(loanProgress(seller, [{ kind: 'down', amount: 7500000 }]).finished, true);
+});
+
+test('a person is never reminded, whatever the day', () => {
+  assert.equal(installmentDue(seller, [], '2026-12-20'), null);
+  assert.deepEqual(assetNeeds({ status: 'In use', loan: seller, installments: [] }, { today: '2026-12-28' }), []);
+});

@@ -22,42 +22,64 @@ export const nextMonth = ym => {
 };
 const MAX = 2000000000;
 
+/** Loan details on one asset: a bank with fixed monthly installments, or a person paid any amount on any date. */
+export const LOAN_KINDS = ['bank', 'person'];
+export const isPerson = loan => loan?.kind === 'person';
+
 /** Loan details on one asset. Returns { error } or { data }. */
 export function cleanLoan(b) {
+  const kind = b.kind === 'person' ? 'person' : 'bank';
+  const person = kind === 'person';
   const bank = text(b.bank, 120);
-  if (!bank) return { error: 'Write the bank or company the installments are paid to' };
+  if (!bank) return { error: person ? 'Write the name of the person PGT is paying' : 'Write the bank or company the installments are paid to' };
   const monthly = Math.round(whole(b.monthly));
-  if (!Number.isFinite(monthly) || monthly <= 0 || monthly > MAX) return { error: 'The monthly installment must be a number above 0' };
-  const months = whole(b.months);
+  if (!Number.isFinite(monthly) || monthly < 0 || monthly > MAX || (!person && monthly === 0)) return { error: 'The monthly installment must be a number above 0' };
+  const price = Math.round(whole(b.price));
+  if (!Number.isFinite(price) || price < 0 || price > MAX || (person && price === 0)) return { error: 'Write the full price agreed with the seller' };
+  const months = person ? 0 : whole(b.months);
   if (!Number.isInteger(months) || months < 0 || months > 600) return { error: 'Number of installments must be a whole number from 0 to 600' };
-  const loanAmount = Math.round(whole(b.loanAmount));
+  const loanAmount = person ? 0 : Math.round(whole(b.loanAmount));
   if (!Number.isFinite(loanAmount) || loanAmount < 0 || loanAmount > MAX) return { error: 'The loan amount must be a number from 0' };
-  const firstMonth = text(b.firstMonth, 7);
+  const firstMonth = person ? '' : text(b.firstMonth, 7);
   if (firstMonth && !isMonth(firstMonth)) return { error: 'The first installment month is not a real month' };
   return {
     data: {
-      bank, monthly, months, loanAmount, firstMonth: firstMonth || null,
+      kind, bank, monthly, price: person ? price : 0, months, loanAmount, firstMonth: firstMonth || null,
       payFrom: text(b.payFrom, 120) || null, notes: text(b.notes, 600) || null, closed: !!b.closed,
     },
   };
 }
 
-/** One installment. Returns { error } or { data }. */
-export function cleanInstallment(b, { today }) {
-  const forMonth = text(b.forMonth, 7);
-  if (!isMonth(forMonth)) return { error: 'Choose the month this installment is for' };
+/**
+ * One payment. Returns { error } or { data }.
+ * To a bank it is the installment for a month. To a person there is no month: the month paid is kept only for sorting.
+ * recordOnly: it is already written in Cash Flow by hand, so it is recorded here and no second Cash Flow entry is made.
+ */
+export function cleanInstallment(b, { today, loan } = {}) {
+  const person = isPerson(loan);
   const paidOn = text(b.paidOn, 10);
   if (!isDay(paidOn)) return { error: 'Write the date it was paid' };
   if (paidOn > today) return { error: 'The paid date cannot be in the future' };
+  const forMonth = person ? paidOn.slice(0, 7) : text(b.forMonth, 7);
+  if (!isMonth(forMonth)) return { error: 'Choose the month this installment is for' };
   if (forMonth > nextMonth(today.slice(0, 7))) return { error: 'That month is too far ahead. Write the month this payment is for' };
   const amount = Math.round(whole(b.amount));
   if (!Number.isFinite(amount) || amount <= 0 || amount > MAX) return { error: 'The amount must be a number above 0' };
-  return { data: { forMonth, paidOn, amount, bank: text(b.bank, 120) || null, extra: !!b.extra, note: text(b.note, 300) || null } };
+  const kind = person && b.kind === 'down' ? 'down' : 'installment';
+  return {
+    data: {
+      forMonth, paidOn, amount, bank: text(b.bank, 120) || null, extra: person ? false : !!b.extra, kind,
+      recordOnly: !!b.recordOnly, note: text(b.note, 300) || null,
+    },
+  };
 }
 
-/** What the Cash Flow entry says, so anyone reading Cash Flow knows which vehicle and month it was. */
-export const installmentDesc = (asset, { forMonth, extra }) =>
-  `${extra ? 'Extra payment' : 'Installment'} ${monthLabel(forMonth)} · PGT-${String(asset.id).padStart(3, '0')} ${asset.name}${asset.serial ? ` (${asset.serial})` : ''}`;
+/** What the Cash Flow entry says, so anyone reading Cash Flow knows which vehicle, and which month or seller, it was. */
+export function installmentDesc(asset, { forMonth, extra, kind }, loan) {
+  const what = `PGT-${String(asset.id).padStart(3, '0')} ${asset.name}${asset.serial ? ` (${asset.serial})` : ''}`;
+  if (isPerson(loan)) return `${kind === 'down' ? 'Down payment' : 'Payment'} to ${loan.bank} · ${what}`;
+  return `${extra ? 'Extra payment' : 'Installment'} ${monthLabel(forMonth)} · ${what}`;
+}
 
 /** Months that already have their installment (extra payments do not count as a month's installment). */
 export const paidMonths = list => new Set((list || []).filter(i => !i.extra).map(i => i.forMonth));
@@ -68,6 +90,11 @@ export const paidMonths = list => new Set((list || []).filter(i => !i.extra).map
  */
 export function loanProgress(loan, list = []) {
   const paid = list.reduce((s, i) => s + (Number(i.amount) || 0), 0);
+  if (isPerson(loan)) {
+    const down = list.filter(i => i.kind === 'down').reduce((s, i) => s + (Number(i.amount) || 0), 0);
+    const left = Math.max(0, (loan.price || 0) - paid);
+    return { paid, down, count: list.filter(i => i.kind !== 'down').length, months: 0, planned: loan.price || 0, left, monthsLeft: null, next: null, finished: loan.closed || (loan.price > 0 && left === 0) };
+  }
   const count = paidMonths(list).size;
   const planned = loan?.loanAmount || (loan?.months && loan?.monthly ? loan.months * loan.monthly : 0);
   const months = [...paidMonths(list)].sort();
@@ -86,7 +113,7 @@ export function loanProgress(loan, list = []) {
  * late after the 15th. Nothing for a finished or closed loan, a loan that starts later, or a month already written.
  */
 export function installmentDue(loan, list, today) {
-  if (!loan || loan.closed) return null;
+  if (!loan || loan.closed || isPerson(loan)) return null; // a person has no fixed date, so nothing is reminded
   const ym = today.slice(0, 7), day = Number(today.slice(8, 10));
   if (loan.firstMonth && loan.firstMonth > ym) return null;
   if (loanProgress(loan, list).finished) return null;

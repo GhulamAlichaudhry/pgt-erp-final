@@ -9,7 +9,7 @@ import { withDetails } from '../lib/assetRows.js';
 import { resolveRules } from '../lib/agent/alerts.js';
 import { todayIn } from '../lib/agent/dates.js';
 import { assetChanges, assetNo, cleanAsset, cleanRepair, dayText, HERE, rupees, serialKey } from '../../frontend/src/lib/assets.js';
-import { cleanInstallment, cleanLoan, INSTALLMENT_HEAD, installmentDesc } from '../../frontend/src/lib/installments.js';
+import { cleanInstallment, cleanLoan, INSTALLMENT_HEAD, installmentDesc, isPerson } from '../../frontend/src/lib/installments.js';
 import { monthLabel } from '../../frontend/src/lib/payrollMonth.js';
 
 const router = Router();
@@ -134,69 +134,95 @@ router.delete('/:id/repairs/:eventId', requireRole('Operations'), async (req, re
   } catch (e) { next(e); }
 });
 
-// ── Bank loan and installments ─────────────────────────────────
+// ── Bank loan, private seller, and installments ─────────────────
 // Money: Accounts Manager and above write, change and delete. Everyone who sees the asset sees them.
+// Every payment writes its own Cash Flow entry, unless it is marked as already written in Cash Flow by hand.
 
 const lock = tx => tx.$executeRaw`SELECT pg_advisory_xact_lock(724002)`;
 const TX = { timeout: 30000, maxWait: 10000 };
 const fail = (status, error) => Object.assign(new Error(error), { status, expose: true });
 const sendFail = (res, next) => e => (e.expose ? res.status(e.status).json({ error: e.error || e.message }) : next(e));
-const loanLine = l => `Bank loan: ${l.bank}, ${rupees(l.monthly)} a month${l.months ? ` for ${l.months} months` : ''}${l.closed ? ', finished' : ''}`;
-const payLine = (i, what) => `${i.extra ? 'Extra payment' : 'Installment'} for ${monthLabel(i.forMonth)} ${what}, paid ${dayText(i.paidOn)}${i.bank ? ` from ${i.bank}` : ''}`;
+const loanLine = l => (isPerson(l)
+  ? `Bought on installments from ${l.bank}, price ${rupees(l.price)}${l.closed ? ', finished' : ''}`
+  : `Bank loan: ${l.bank}, ${rupees(l.monthly)} a month${l.months ? ` for ${l.months} months` : ''}${l.closed ? ', finished' : ''}`);
+const payName = (i, loan) => (isPerson(loan) ? `${i.kind === 'down' ? 'Down payment' : 'Payment'} to ${loan.bank}` : `${i.extra ? 'Extra payment' : 'Installment'} for ${monthLabel(i.forMonth)}`);
+const payLine = (i, loan, what) => `${payName(i, loan)} ${what}, paid ${dayText(i.paidOn)}${i.bank ? ` from ${i.bank}` : ''}${i.recordOnly ? ' (already in Cash Flow, recorded only)' : ''}`;
 
-/** The month already has its installment, unless this one is an extra payment. */
-async function twin(tx, assetId, data, exceptId = 0) {
-  if (data.extra) return null;
+/** To a bank, the month already has its installment, unless this one is an extra payment. A person has no months. */
+async function twin(tx, assetId, data, loan, exceptId = 0) {
+  if (data.extra || isPerson(loan)) return null;
   return tx.assetInstallment.findFirst({ where: { assetId, forMonth: data.forMonth, extra: false, id: { not: exceptId } } });
 }
 const twinError = (data, row) => `${monthLabel(data.forMonth)} already has its installment (${rupees(row.amount)}, paid ${dayText(row.paidOn)}). Change that one, or tick “Extra payment” if this is a second payment.`;
+const oneDown = async (tx, assetId, exceptId = 0) => tx.assetInstallment.findFirst({ where: { assetId, kind: 'down', id: { not: exceptId } } });
 
 /** Writes the Cash Flow entry, the same way payroll writes its own. */
-async function cashEntry(tx, req, asset, data) {
+async function cashEntry(tx, req, asset, data, loan) {
   const last = await tx.expense.findFirst({ where: { office: 'SWL', date: { lte: data.paidOn } }, orderBy: [{ date: 'desc' }, { id: 'desc' }] });
   return tx.expense.create({
     data: {
-      date: data.paidOn, cat: INSTALLMENT_HEAD, desc: installmentDesc(asset, data), amt: data.amount, type: 'out', office: 'SWL',
+      date: data.paidOn, cat: INSTALLMENT_HEAD, desc: installmentDesc(asset, data, loan), amt: data.amount, type: 'out', office: 'SWL',
       bank: data.bank, balance: (last?.balance || 0) - data.amount, createdById: req.user?.id || null,
     },
   });
 }
 
-// PUT /v1/assets/:id/loan — the loan details, new or changed
+/** Saves one payment, with its Cash Flow entry unless it is recorded only. */
+async function addPayment(tx, req, asset, loan, data) {
+  const same = await twin(tx, asset.id, data, loan);
+  if (same) throw fail(409, twinError(data, same));
+  if (data.kind === 'down' && await oneDown(tx, asset.id)) throw fail(409, 'The down payment is already written. Correct that one instead.');
+  const entry = data.recordOnly ? null : await cashEntry(tx, req, asset, data, loan);
+  const row = await tx.assetInstallment.create({ data: { ...data, assetId: asset.id, expenseId: entry?.id ?? null, byName: req.user?.name || null, createdById: req.user?.id || null } });
+  await tx.assetEvent.create({ data: event(req, asset.id, data.paidOn, 'installment', payLine(data, loan, 'written'), data.amount) });
+  return { row, entry };
+}
+
+// PUT /v1/assets/:id/loan — the loan details, new or changed. A new private seller loan can bring its down payment.
 router.put('/:id/loan', requireRole('Accounts Manager'), async (req, res, next) => {
   try {
     const asset = await find(req);
     if (!asset) return missing(res);
-    const { data, error } = cleanLoan(req.body || {});
+    const b = req.body || {};
+    const { data, error } = cleanLoan(b);
     if (error) return res.status(400).json({ error });
     const before = await prisma.vehicleLoan.findUnique({ where: { assetId: asset.id } });
-    await prisma.$transaction(async tx => {
+    if (before && before.kind !== data.kind && await prisma.assetInstallment.count({ where: { assetId: asset.id } })) {
+      return res.status(400).json({ error: 'Payments are already written, so this cannot change between a bank and a person. Delete the payments first if it was chosen by mistake.' });
+    }
+    let down = null;
+    const wantsDown = !before && isPerson(data) && b.down && String(b.down.amount ?? '').trim() !== '' && Number(String(b.down.amount).replace(/[,\s]/g, '')) !== 0;
+    if (wantsDown) {
+      const checked = cleanInstallment({ ...b.down, kind: 'down' }, { today: todayIn(), loan: data });
+      if (checked.error) return res.status(400).json({ error: `Down payment: ${checked.error.toLowerCase()}` });
+      down = checked.data;
+    }
+    const made = await prisma.$transaction(async tx => {
+      await lock(tx);
       const saved = before
         ? await tx.vehicleLoan.update({ where: { assetId: asset.id }, data })
         : await tx.vehicleLoan.create({ data: { ...data, assetId: asset.id, createdById: req.user?.id || null } });
       const line = loanLine(saved);
-      if (!before || loanLine(before) !== line) await tx.assetEvent.create({ data: event(req, asset.id, todayIn(), 'changed', before ? `${line} (before: ${loanLine(before).replace('Bank loan: ', '')})` : line) });
-    });
+      if (!before || loanLine(before) !== line) await tx.assetEvent.create({ data: event(req, asset.id, todayIn(), 'changed', before ? `${line} (before: ${loanLine(before).replace(/^Bank loan: |^Bought on installments from /, '')})` : line) });
+      return down ? addPayment(tx, req, asset, saved, down) : null;
+    }, TX);
     await writeAudit(prisma, { table: 'vehicle_loans', recordId: asset.id, action: before ? 'update' : 'create', oldValues: before, newValues: data, userId: req.user?.id });
-    return res.json({ data: await shapeOne(asset) });
-  } catch (e) { next(e); }
+    return res.json({ data: await shapeOne(asset), expense: made?.entry || null });
+  } catch (e) { sendFail(res, next)(e); }
 });
 
-// POST /v1/assets/:id/installments — one installment paid
+// POST /v1/assets/:id/installments — one payment
 router.post('/:id/installments', requireRole('Accounts Manager'), async (req, res, next) => {
   try {
     const asset = await find(req);
     if (!asset) return missing(res);
-    const { data, error } = cleanInstallment(req.body || {}, { today: todayIn() });
+    const loan = await prisma.vehicleLoan.findUnique({ where: { assetId: asset.id } });
+    if (!loan) return res.status(400).json({ error: 'Write the loan details first: who is paid, and how much.' });
+    const { data, error } = cleanInstallment(req.body || {}, { today: todayIn(), loan });
     if (error) return res.status(400).json({ error });
     const made = await prisma.$transaction(async tx => {
       await lock(tx);
-      const same = await twin(tx, asset.id, data);
-      if (same) throw fail(409, twinError(data, same));
-      const entry = await cashEntry(tx, req, asset, data);
-      const row = await tx.assetInstallment.create({ data: { ...data, assetId: asset.id, expenseId: entry.id, byName: req.user?.name || null, createdById: req.user?.id || null } });
-      await tx.assetEvent.create({ data: event(req, asset.id, data.paidOn, 'installment', payLine(data, 'written'), data.amount) });
-      return { row, entry };
+      return addPayment(tx, req, asset, loan, data);
     }, TX);
     await writeAudit(prisma, { table: 'asset_installments', recordId: made.row.id, action: 'create', newValues: made.row, userId: req.user?.id });
     return res.status(201).json({ data: await shapeOne(asset), installment: made.row, expense: made.entry });
@@ -210,29 +236,33 @@ router.put('/:id/installments/:iid', requireRole('Accounts Manager'), async (req
     if (!asset) return missing(res);
     const before = await prisma.assetInstallment.findFirst({ where: { id: parseInt(req.params.iid) || 0, assetId: asset.id } });
     if (!before) return res.status(404).json({ error: 'This installment was not found. It may have been deleted.' });
-    const { data, error } = cleanInstallment({ ...before, ...(req.body || {}) }, { today: todayIn() });
+    const loan = await prisma.vehicleLoan.findUnique({ where: { assetId: asset.id } });
+    const { data, error } = cleanInstallment({ ...before, ...(req.body || {}) }, { today: todayIn(), loan });
     if (error) return res.status(400).json({ error });
     const made = await prisma.$transaction(async tx => {
       await lock(tx);
-      const same = await twin(tx, asset.id, data, before.id);
+      const same = await twin(tx, asset.id, data, loan, before.id);
       if (same) throw fail(409, twinError(data, same));
-      const fields = { date: data.paidOn, desc: installmentDesc(asset, data), amt: data.amount, bank: data.bank };
-      const entry = before.expenseId && await tx.expense.findUnique({ where: { id: before.expenseId } })
-        ? await tx.expense.update({ where: { id: before.expenseId }, data: fields })
-        : await cashEntry(tx, req, asset, data); // its entry was lost: write it again so profit stays right
-      const row = await tx.assetInstallment.update({ where: { id: before.id }, data: { ...data, expenseId: entry.id } });
+      if (data.kind === 'down' && await oneDown(tx, asset.id, before.id)) throw fail(409, 'The down payment is already written. Correct that one instead.');
+      const fields = { date: data.paidOn, desc: installmentDesc(asset, data, loan), amt: data.amount, bank: data.bank };
+      const old = before.expenseId ? await tx.expense.findUnique({ where: { id: before.expenseId } }) : null;
+      let entry = null;
+      if (data.recordOnly) { if (old) await tx.expense.delete({ where: { id: old.id } }); } // now marked as already in Cash Flow
+      else entry = old ? await tx.expense.update({ where: { id: old.id }, data: fields }) : await cashEntry(tx, req, asset, data, loan);
+      const row = await tx.assetInstallment.update({ where: { id: before.id }, data: { ...data, expenseId: entry?.id ?? null } });
       const changed = [
-        before.forMonth !== data.forMonth && `month ${monthLabel(before.forMonth)} → ${monthLabel(data.forMonth)}`,
+        before.forMonth !== data.forMonth && !isPerson(loan) && `month ${monthLabel(before.forMonth)} → ${monthLabel(data.forMonth)}`,
         before.amount !== data.amount && `amount ${rupees(before.amount)} → ${rupees(data.amount)}`,
         before.paidOn !== data.paidOn && `paid ${dayText(before.paidOn)} → ${dayText(data.paidOn)}`,
         (before.bank || '') !== (data.bank || '') && `from ${before.bank || 'empty'} → ${data.bank || 'empty'}`,
         before.extra !== data.extra && (data.extra ? 'now an extra payment' : 'now the month’s installment'),
+        before.recordOnly !== data.recordOnly && (data.recordOnly ? 'now recorded only, its Cash Flow entry was taken out' : 'now has its own Cash Flow entry'),
       ].filter(Boolean);
-      if (changed.length) await tx.assetEvent.create({ data: event(req, asset.id, todayIn(), 'changed', `Installment for ${monthLabel(data.forMonth)} corrected: ${changed.join('; ')}`) });
-      return { row, entry };
+      if (changed.length) await tx.assetEvent.create({ data: event(req, asset.id, todayIn(), 'changed', `${payName(data, loan)} corrected: ${changed.join('; ')}`) });
+      return { row, entry, dropped: data.recordOnly && old ? old.id : null };
     }, TX);
     await writeAudit(prisma, { table: 'asset_installments', recordId: before.id, action: 'update', oldValues: before, newValues: made.row, userId: req.user?.id });
-    return res.json({ data: await shapeOne(asset), installment: made.row, expense: made.entry });
+    return res.json({ data: await shapeOne(asset), installment: made.row, expense: made.entry, expenseId: made.dropped });
   } catch (e) { sendFail(res, next)(e); }
 });
 
@@ -243,10 +273,11 @@ router.delete('/:id/installments/:iid', requireRole('Accounts Manager'), async (
     if (!asset) return missing(res);
     const before = await prisma.assetInstallment.findFirst({ where: { id: parseInt(req.params.iid) || 0, assetId: asset.id } });
     if (!before) return res.status(404).json({ error: 'This installment was already deleted.' });
+    const loan = await prisma.vehicleLoan.findUnique({ where: { assetId: asset.id } });
     await prisma.$transaction(async tx => {
       await tx.assetInstallment.delete({ where: { id: before.id } });
       if (before.expenseId) await tx.expense.deleteMany({ where: { id: before.expenseId } });
-      await tx.assetEvent.create({ data: event(req, asset.id, todayIn(), 'changed', `Deleted: ${payLine(before, `of ${rupees(before.amount)}`)}. Its Cash Flow entry was deleted too.`) });
+      await tx.assetEvent.create({ data: event(req, asset.id, todayIn(), 'changed', `Deleted: ${payLine(before, loan, `of ${rupees(before.amount)}`)}.${before.expenseId ? ' Its Cash Flow entry was deleted too.' : ''}`) });
     }, TX);
     await writeAudit(prisma, { table: 'asset_installments', recordId: before.id, action: 'delete', oldValues: before, userId: req.user?.id });
     return res.json({ data: await shapeOne(asset), expenseId: before.expenseId });
