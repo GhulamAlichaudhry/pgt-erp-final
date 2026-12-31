@@ -8,6 +8,7 @@ import { syncClientBalance, syncVendorBalance } from '../lib/syncBalances.js';
 import { parsePayment, recordPayment } from '../lib/recordPayment.js';
 import { roleSatisfies } from '../lib/agent/permissions.js';
 import { builtyKey, builtyMessage, tripsWithBuilty } from '../../frontend/src/lib/tripShortcuts.js';
+import { mayUseProvince } from '../../frontend/src/lib/limits.js';
 import { writeAudit } from '../lib/audit.js';
 import { pageParams } from '../lib/page.js';
 import { paidSuggestions } from '../lib/dataChecks.js';
@@ -110,6 +111,8 @@ router.get('/', async (req, res, next) => {
     if (status)   where.status   = status;
     if (clientId) where.clientId = parseInt(clientId);
     if (province) where.province = province;
+    // A limited user sees only the trips of their provinces.
+    if (req.limits) where.province = { in: req.limits.trips.provinces.filter(p => !province || p === province) };
     if (client)   where.client   = { name: client };
     if (from || to) where.date   = { gte: from || '2000-01-01', lte: to || '2099-12-31' };
     if (q) {
@@ -184,7 +187,7 @@ router.get('/recycle', async (req, res, next) => {
 router.get('/:id', async (req, res, next) => {
   try {
     const trip = await prisma.trip.findUnique({ where: { id: parseInt(req.params.id) }, include: INCLUDE });
-    if (!trip) return res.status(404).json({ error: 'Trip not found' });
+    if (!trip || !tripOpenTo(req, trip)) return res.status(404).json({ error: 'Trip not found' });
     return res.json({ data: flattenTrip(trip) });
   } catch (e) { next(e); }
 });
@@ -194,6 +197,9 @@ router.post('/', requireRole('Data Entry'), async (req, res, next) => {
   try {
     const b = req.body;
     if (b.status && !TRIP_STATUSES.includes(b.status)) return res.status(400).json({ error: 'Unknown trip status' });
+    if (req.limits && !mayUseProvince(req.limits, b.province)) {
+      return res.status(403).json({ error: `Your account can add trips for ${req.limits.trips.provinces.join(', ')} only` });
+    }
     if (!b.client || !b.broker || !b.vehicle) {
       return res.status(400).json({ error: 'client, broker, and vehicle are required' });
     }
@@ -479,6 +485,9 @@ const MAX_DOC_BYTES = 1_500_000;
 
 router.get('/:id/documents', async (req, res, next) => {
   try {
+    if (req.limits && !tripOpenTo(req, await prisma.trip.findUnique({ where: { id: parseInt(req.params.id) }, select: { province: true } }))) {
+      return res.status(404).json({ error: 'Trip not found' });
+    }
     const rows = await prisma.tripDocument.findMany({
       where: { tripId: parseInt(req.params.id) },
       orderBy: { createdAt: 'desc' },
@@ -492,7 +501,7 @@ router.post('/:id/documents', requireRole('Data Entry'), async (req, res, next) 
   try {
     const tripId = parseInt(req.params.id);
     const trip = await prisma.trip.findUnique({ where: { id: tripId } });
-    if (!trip) return res.status(404).json({ error: 'Trip not found' });
+    if (!trip || !tripOpenTo(req, trip)) return res.status(404).json({ error: 'Trip not found' });
     const mime = req.body.mime || 'image/jpeg';
     const filename = String(req.body.filename || 'builty.jpg').slice(0, 180);
     const raw = String(req.body.dataBase64 || '').replace(/^data:[^;]+;base64,/, '');
@@ -514,6 +523,9 @@ router.get('/documents/:docId', async (req, res, next) => {
   try {
     const doc = await prisma.tripDocument.findUnique({ where: { id: parseInt(req.params.docId) } });
     if (!doc) return res.status(404).json({ error: 'Document not found' });
+    if (req.limits && !tripOpenTo(req, await prisma.trip.findUnique({ where: { id: doc.tripId }, select: { province: true } }))) {
+      return res.status(404).json({ error: 'Document not found' });
+    }
     return res.json({
       data: {
         id: doc.id, tripId: doc.tripId, kind: doc.kind, filename: doc.filename, mime: doc.mime,
@@ -522,6 +534,12 @@ router.get('/documents/:docId', async (req, res, next) => {
     });
   } catch (e) { next(e); }
 });
+
+// A limited user may open only trips of their provinces. Everyone else may open every trip.
+function tripOpenTo(req, trip) {
+  if (!req.limits) return true;
+  return !!trip && mayUseProvince(req.limits, trip.province);
+}
 
 function flattenTrip(t) {
   return {

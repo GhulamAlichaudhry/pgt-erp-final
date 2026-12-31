@@ -20,6 +20,8 @@ import { assetNo, assetTable, assetTotals, dayText, isHere } from './lib/assets.
 import { companyProfit } from './lib/companyProfit.js';
 import { payrollRunsNotInExpenses, withRunningBalance, paidOut } from './lib/payrollCash.js';
 import AssetsPage from './pages/AssetsPage.jsx';
+import LimitedCashPage from './pages/LimitedCashPage.jsx';
+import { LIMITED, LIMITED_HEAD_GROUPS, PROVINCES as TRIP_PROVINCES, cleanLimits, limitedPages, limitsOf, limitsSummary } from './lib/limits.js';
 import DashboardView from './pages/DashboardView.jsx';
 import FieldPage from './pages/FieldPage.jsx';
 import AuditPanel from './pages/AuditPanel.jsx';
@@ -644,7 +646,7 @@ const copyOfTrip = t => {
     isGSTInvoice: !!t.isGSTInvoice, gstPct: t.gstPct||"16", gstDeduct20: !!t.gstDeduct20, status: "Booked",
   };
 };
-const TripModal = ({init,clients,vendors,vehicles,staff=[],trips=[],customVtypes,setCVT,customProducts,setCPR,customDests,setCDST,addClient,addVendor,onClose,onSave}) => {
+const TripModal = ({init,provinces=null,clients,vendors,vehicles,staff=[],trips=[],customVtypes,setCVT,customProducts,setCPR,customDests,setCDST,addClient,addVendor,onClose,onSave}) => {
   const isEdit = !!init?.id;
   const fromEasy = !isEdit && !!init?.fromEasyForm; // opened with Full form from the easy New Trip
   const VTYPES   = [...BASE_VTYPES,  ...(customVtypes ||[]).map(x=>x.value)];
@@ -661,7 +663,7 @@ const TripModal = ({init,clients,vendors,vehicles,staff=[],trips=[],customVtypes
   const [customDriverPhone,sCDP]=useState(isExternalDriverInit ? (init.driverPhone||"") : "");
   const blank = {
     date:today(), client:"", broker:"", vehicle:"", builty:"", bl:"",
-    vtype:"40 Ft Container", product:"", route:"", province:"Punjab", weight:"",
+    vtype:"40 Ft Container", product:"", route:"", province:provinces?.[0]||"Punjab", weight:"",
     freightMode:"lumpSum", cRate:"", cFreight:"",
     vFreightMode:"lumpSum", vRate:"", vFreight:"",
     munshiyana:"0", localShift:"0", clientHalting:"0", vendorHalting:"0",
@@ -682,7 +684,8 @@ const TripModal = ({init,clients,vendors,vehicles,staff=[],trips=[],customVtypes
     clientHalting:          init.clientHalting!==undefined ? String(init.clientHalting) : String(init.haltingCharges||"0"),
     vendorHalting:          init.vendorHalting!==undefined ? String(init.vendorHalting) : "0",
     weightStationCharges:   init.weightStationCharges||"0",
-    province:               init.province||"Punjab",
+    // A limited user may add trips of their own provinces only.
+    province:               provinces&&!provinces.includes(init.province||"Punjab") ? provinces[0] : (init.province||"Punjab"),
     vendorWeightStation:    init.vendorWeightStation||"0",
     driverId:               init.driverId||"",
     driverName:             init.driverName||"",
@@ -982,7 +985,7 @@ const TripModal = ({init,clients,vendors,vehicles,staff=[],trips=[],customVtypes
               {smallAdd(addingVtype,newVtype,sNVT,()=>addOption("vtype",newVtype,setCVT,"vtype",()=>{sNVT("");sAVT(false);}),()=>sAVT(false),"e.g. 60 Ft Lowbed")}
             </>)}
             {box("Province", <select className="fc" value={f.province} onChange={e=>upd("province",e.target.value)}>
-              {["Punjab","Karachi","Sindh","KPK","Balochistan","AJK","Other"].map(p=><option key={p}>{p}</option>)}</select>)}
+              {(provinces||TRIP_PROVINCES).map(p=><option key={p}>{p}</option>)}</select>)}
           </div>
         </section>
 
@@ -1605,7 +1608,7 @@ const Dashboard = ({trips: recentTrips,clients,vendors,assetBook,expenses=[],pay
 };
 
 
-const TripsPage = ({jump,trips,setTrips,clients,setClients,vendors,setVendors,vehicles,staff=[],toast,customVtypes,setCVT,customProducts,setCPR,customDests,setCDST,addOnly=false,canRecordPayments=false,customBanks=[],userId}) => {
+const TripsPage = ({jump,trips,setTrips,clients,setClients,vendors,setVendors,vehicles,staff=[],toast,customVtypes,setCVT,customProducts,setCPR,customDests,setCDST,addOnly=false,canRecordPayments=false,provinces=null,canChangeStatus=true,customBanks=[],userId}) => {
   const [paying,setPaying]=useState(null);
   const [arriving,setArriving]=useState(null); // the trip that is being marked Delivered
   const [copied,setCopied]=useState(null);
@@ -1811,14 +1814,14 @@ const TripsPage = ({jump,trips,setTrips,clients,setClients,vendors,setVendors,ve
                     )}
                   </td>
                   <td>
-                    <select value={t.status} onChange={e=>changeStatus(t,e.target.value)}
+                    {canChangeStatus?<select value={t.status} onChange={e=>changeStatus(t,e.target.value)}
                       style={{border:"1px solid var(--bd)",borderRadius:7,padding:"3px 7px",fontSize:13,cursor:"pointer",background:"#fff",fontFamily:"inherit"}}>
                       {Object.keys(ST).map(s=><option key={s}>{s}</option>)}
-                    </select>
+                    </select>:<span style={{fontSize:13,fontWeight:700}}>{t.status}</span>}
                   </td>
 
                   <td className="rm-cell"><RowMenu label={`Actions for ${t.vehicle||"this trip"}`}>
-                    {(()=>{const order=Object.keys(ST),nx=order[order.indexOf(t.status)+1];return nx&&<button className="btn b-o b-xs" role="menuitem" onClick={()=>changeStatus(t,nx)}>→ Mark as {nx}</button>;})()}
+                    {canChangeStatus&&(()=>{const order=Object.keys(ST),nx=order[order.indexOf(t.status)+1];return nx&&<button className="btn b-o b-xs" role="menuitem" onClick={()=>changeStatus(t,nx)}>→ Mark as {nx}</button>;})()}
                     {!addOnly&&<button className="btn b-o b-xs" role="menuitem" onClick={()=>{se(t);sm("form");}}>✏ Edit trip</button>}
                     <button className="btn b-o b-xs" role="menuitem" onClick={()=>{se(null);setCopied(copyOfTrip(t));sm("form");}}>📋 Copy as a new trip</button>
                     {!addOnly&&<button className="btn b-r b-xs" role="menuitem" onClick={()=>sd(t.id)}>🗑 Delete</button>}
@@ -1833,7 +1836,7 @@ const TripsPage = ({jump,trips,setTrips,clients,setClients,vendors,setVendors,ve
           <span>Profit: <strong className="c-gn">{pkr(totP)}</strong></span>
         </div>}
       </div>
-      {modal==="form"&&<TripModal init={edit||copied} addClient={addClient} addVendor={addVendor} clients={clients} vendors={vendors} vehicles={vehicles} staff={staff} trips={trips} customVtypes={customVtypes} setCVT={setCVT} customProducts={customProducts} setCPR={setCPR} customDests={customDests} setCDST={setCDST} onClose={()=>{sm(null);se(null);setCopied(null);}} onSave={async t=>{
+      {modal==="form"&&<TripModal provinces={provinces} init={edit||copied} addClient={addClient} addVendor={addVendor} clients={clients} vendors={vendors} vehicles={vehicles} staff={staff} trips={trips} customVtypes={customVtypes} setCVT={setCVT} customProducts={customProducts} setCPR={setCPR} customDests={customDests} setCDST={setCDST} onClose={()=>{sm(null);se(null);setCopied(null);}} onSave={async t=>{
         // Paid is set in the next step, together with the money received.
         const askPayment=canRecordPayments&&t.status==="Paid"&&edit?.status!=="Paid";
         if(askPayment) t={...t,status:edit?.status||"Invoiced"};
@@ -4170,17 +4173,49 @@ const ReportsPage = ({trips: recentTrips,clients,vendors,assets,staff,expenses,p
   );
 };
 
+// What a Limited Entry user may do: which Cash Flow heads and which trip provinces.
+const LimitsPicker = ({value,onChange}) => {
+  const l = cleanLimits(value) || {};
+  const heads = l.expenses?.heads || [];
+  const provs = l.trips?.provinces || [];
+  const put = (h,p) => onChange(cleanLimits({expenses:{heads:h},trips:{provinces:p}}));
+  const flip = (arr,x) => arr.includes(x) ? arr.filter(y=>y!==x) : [...arr,x];
+  const box = (checked,label,on,key) => (
+    <label key={key||label} style={{display:"flex",alignItems:"center",gap:7,fontSize:13,cursor:"pointer",padding:"3px 0"}}>
+      <input type="checkbox" checked={checked} onChange={on}/>{label}
+    </label>);
+  return (
+    <div style={{border:"1px solid var(--bd)",borderRadius:8,padding:"10px 12px",marginTop:12}}>
+      <div style={{fontWeight:700,fontSize:13,color:"var(--nv)",marginBottom:6}}>Cash Flow: heads this user adds and sees</div>
+      {LIMITED_HEAD_GROUPS.map(g=>{
+        const all = g.heads.every(h=>heads.includes(h));
+        return (
+          <div key={g.label} style={{marginBottom:8}}>
+            {box(all, <strong>{g.label} (all)</strong>, ()=>put(all?heads.filter(h=>!g.heads.includes(h)):[...new Set([...heads,...g.heads])],provs), g.label)}
+            <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(170px,1fr))",paddingLeft:18}}>
+              {g.heads.map(h=>box(heads.includes(h),h,()=>put(flip(heads,h),provs)))}
+            </div>
+          </div>);
+      })}
+      <div style={{fontWeight:700,fontSize:13,color:"var(--nv)",margin:"6px 0"}}>Trips: provinces this user adds and sees</div>
+      <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(120px,1fr))"}}>
+        {TRIP_PROVINCES.map(p=>box(provs.includes(p),p,()=>put(heads,flip(provs,p))))}
+      </div>
+      <div style={{fontSize:12,color:"var(--mu)",marginTop:6}}>{limitsSummary(cleanLimits(value))}</div>
+    </div>);
+};
+
 const SettingsPage = ({company,setCompany,users,setUsers,currentUser,toast,trips=[],clients=[],vendors=[],assets=[],staff=[],expenses=[],payroll=[]}) => {
   const [tab,st]=useState("company");
   const [f,sf]=useState(company);
   const [showForm,sF]=useState(false);
   const [editU,sEU]=useState(null);
   const [del,sd]=useState(null);
-  const ROLES=["Super Admin","Manager Finance","Accounts Manager","Operations","Data Entry","Report Viewer"];
+  const ROLES=["Super Admin","Manager Finance","Accounts Manager","Operations","Data Entry","Report Viewer",LIMITED];
   const BRANCHES=["SWL","KHI","LHR"];
   const isAdmin=currentUser?.role==="Super Admin";
 
-  const roleColors={"Super Admin":{bg:"#FEF2F2",c:"#991B1B",dot:"#DC2626"},"Accounts Manager":{bg:"#EFF6FF",c:"#1D4ED8",dot:"#1E40AF"},"Operations":{bg:"#FFFBEB",c:"#B45309",dot:"#FFB020"},"Data Entry":{bg:"#F0FDF4",c:"#166534",dot:"#16A34A"},"Report Viewer":{bg:"#EFF6FF",c:"#1D4ED8",dot:"#1D4ED8"}};
+  const roleColors={"Super Admin":{bg:"#FEF2F2",c:"#991B1B",dot:"#DC2626"},"Accounts Manager":{bg:"#EFF6FF",c:"#1D4ED8",dot:"#1E40AF"},"Operations":{bg:"#FFFBEB",c:"#B45309",dot:"#FFB020"},"Data Entry":{bg:"#F0FDF4",c:"#166534",dot:"#16A34A"},"Report Viewer":{bg:"#EFF6FF",c:"#1D4ED8",dot:"#1D4ED8"},[LIMITED]:{bg:"#F5F3FF",c:"#6D28D9",dot:"#7C3AED"}};
 
   const UserForm=({init,onClose,onSave})=>{
     const isE=!!init?.id;
@@ -4223,14 +4258,16 @@ const SettingsPage = ({company,setCompany,users,setUsers,currentUser,toast,trips
           {/* Role permissions hint */}
           <div style={{background:"#F8FAFC",border:"1px solid var(--bd)",borderRadius:8,padding:"9px 12px",fontSize:13,color:"var(--mu)"}}>
             <strong style={{color:"var(--nv)"}}>Permissions for {uf.role}: </strong>
-            {{"Super Admin":"Full access to all modules, users, and settings.","Accounts Manager":"Finance, ledgers, payroll, and the audit trail.","Operations":"Trips, field desk, and assets.","Data Entry":"Can add trips, expenses and assets. Cannot edit or delete.","Report Viewer":"Read-only access to reports."}[uf.role]}
+            {{"Super Admin":"Full access to all modules, users, and settings.","Accounts Manager":"Finance, ledgers, payroll, and the audit trail.","Operations":"Trips, field desk, and assets.","Data Entry":"Can add trips, expenses and assets. Cannot edit or delete.","Report Viewer":"Read-only access to reports.",[LIMITED]:"Sees only what is ticked below, and only adds. No dashboard, no other page, no edit or delete."}[uf.role]}
           </div>
+          {uf.role===LIMITED&&<LimitsPicker value={uf.limits} onChange={l=>suf(p=>({...p,limits:l}))}/>}
         </div>
         <div className="mft">
           <button className="btn b-o" onClick={onClose}>Cancel</button>
           <button className="btn b-p" onClick={()=>{
             if(!uf.name.trim()||!uf.email.trim()){tell("Name and email required");return;}
             if(!isE&&!uf.password.trim()){tell("Password required for new users");return;}
+            if(uf.role===LIMITED&&!cleanLimits(uf.limits)){tell("Tick at least one Cash Flow head or one trip province");return;}
             const initials2=uf.name.trim().split(" ").map(w=>w[0]||"").join("").toUpperCase().slice(0,2);
             onSave({...uf,id:isE?uf.id:uid(),initials:initials2});
             onClose();
@@ -4340,7 +4377,8 @@ const SettingsPage = ({company,setCompany,users,setUsers,currentUser,toast,trips
                         </td>
                         <td style={{fontFamily:"monospace",fontSize:13,color:"var(--mu)"}}>{u.email}</td>
                         <td style={{fontFamily:"monospace",fontSize:13,color:"var(--mu)"}}>{u.phone||"—"}</td>
-                        <td><span style={{background:rc.bg,color:rc.c,padding:"3px 9px",borderRadius:20,fontSize:13,fontWeight:700,display:"inline-flex",alignItems:"center",gap:4}}><span style={{width:5,height:5,borderRadius:"50%",background:rc.dot}}/>{u.role}</span></td>
+                        <td><span style={{background:rc.bg,color:rc.c,padding:"3px 9px",borderRadius:20,fontSize:13,fontWeight:700,display:"inline-flex",alignItems:"center",gap:4}}><span style={{width:5,height:5,borderRadius:"50%",background:rc.dot}}/>{u.role}</span>
+                          {u.role===LIMITED&&<div style={{fontSize:12,color:"var(--mu)",marginTop:3}}>{limitsSummary(cleanLimits(u.limits))}</div>}</td>
                         <td><span style={{background:"var(--bg)",padding:"3px 8px",borderRadius:6,fontSize:13,fontWeight:700,color:"var(--nv)"}}>{u.branch}</span></td>
                         <td>
                           <span style={{fontSize:13,background:u.active?"#F0FDF4":"#F1F5F9",color:u.active?"var(--gn)":"var(--mu)",padding:"3px 9px",borderRadius:20,fontWeight:700}}>{u.active?"Active":"Inactive"}</span>
@@ -4531,7 +4569,7 @@ function pageLine(page,{user,live,clients,vendors}) {
     case "trips": return live?`${plural(live,"trip")} on the road right now.`:"Every trip, from booking to payment.";
     case "clients": { const o=owed(clients); return o.length?`${short(sum(o))} to collect from ${plural(o.length,"client")}.`:"Nothing to collect right now."; }
     case "vendors": { const o=owed(vendors); return o.length?`${short(sum(o))} to pay to ${plural(o.length,"vendor")}.`:"Nothing to pay right now."; }
-    case "expenses": return "Money in and out, with the running balance.";
+    case "expenses": return signedInLimits ? "Expenses you add, under your heads." : "Money in and out, with the running balance.";
     case "staff": return "Salaries, advances and payroll for your team.";
     case "assets": return "Things PGT owns, who has them and what they cost.";
     case "reports": return "Statements, summaries and Excel files.";
@@ -4563,9 +4601,15 @@ const ROLE_ACCESS = {
   "Data Entry":       { pages:["trips","field","expenses","assets"],                                                                      default:"trips", addOnly:true },
   "Report Viewer":    { pages:["reports"],                                                                                default:"reports"   },
 };
-const canAccess = (role, pageId) => ROLE_ACCESS[role]?.pages.includes(pageId) ?? false;
-const defaultPage = (role) => ROLE_ACCESS[role]?.default ?? "trips";
-const isAddOnly  = (role) => ROLE_ACCESS[role]?.addOnly === true;
+// A Limited Entry user sees only the pages ticked for them in Users & Roles, and only adds.
+// App sets this from the signed-in user, so every check below sees the same limits.
+let signedInLimits = null;
+const accessOf = (role) => role === LIMITED
+  ? { pages: limitedPages(signedInLimits), default: limitedPages(signedInLimits)[0] || "trips", addOnly: true }
+  : ROLE_ACCESS[role];
+const canAccess = (role, pageId) => accessOf(role)?.pages.includes(pageId) ?? false;
+const defaultPage = (role) => accessOf(role)?.default ?? "trips";
+const isAddOnly  = (role) => accessOf(role)?.addOnly === true;
 // Per-page addOnly: Operations can add clients/vendors but not pay/edit/delete them
 const isPageAddOnly = (role, pageId) => {
   if(isAddOnly(role)) return true;  // Data Entry is addOnly on all pages
@@ -4653,6 +4697,7 @@ export default function App() {
   }, []);
 
   const handleLogin = useCallback(async (userData) => {
+    signedInLimits = limitsOf(userData);
     su(userData);
     sp(defaultPage(userData.role));
   }, []);
@@ -4686,6 +4731,8 @@ export default function App() {
   }, [user, loadData]);
 
   if(!user) return <><style>{CSS}</style><LoginPage onLogin={handleLogin}/></>;
+  signedInLimits = limitsOf(user);
+  const limits = signedInLimits;
 
   const live=trips.filter(t=>t.status==="In Transit").length;
   const myActions=ACTIONS.filter(a=>canAccess(user.role,a.page)&&a.can(user.role)).map(a=>({...a,kind:"action"}));
@@ -4784,11 +4831,12 @@ export default function App() {
               </div>
             ) : dataLoading ? <PageSkeleton/> : (<div key={page} className="page-in">
             {page==="dashboard"&&<Dashboard jump={goJump} trips={trips} clients={clients} vendors={vendors} assetBook={assetBook} expenses={expenses} payroll={payroll} staff={staff} go={sp} userRole={user.role}/>}
-            {page==="trips"&&<TripsPage jump={jump} userId={user.id} canRecordPayments={["Super Admin","Manager Finance","Accounts Manager"].includes(user.role)} customBanks={customBanks} trips={trips} setTrips={st} clients={clients} setClients={sc} vendors={vendors} setVendors={sv} vehicles={vehicles} staff={staff} toast={toast} customVtypes={customVtypes} setCVT={sCVT} customProducts={customProducts} setCPR={sCPR} customDests={customDests} setCDST={sCDST} addOnly={isAddOnly(user.role)}/>}
+            {page==="trips"&&<TripsPage provinces={limits?.trips?.provinces||null} canChangeStatus={!limits} jump={jump} userId={user.id} canRecordPayments={["Super Admin","Manager Finance","Accounts Manager"].includes(user.role)} customBanks={customBanks} trips={trips} setTrips={st} clients={clients} setClients={sc} vendors={vendors} setVendors={sv} vehicles={vehicles} staff={staff} toast={toast} customVtypes={customVtypes} setCVT={sCVT} customProducts={customProducts} setCPR={sCPR} customDests={customDests} setCDST={sCDST} addOnly={isAddOnly(user.role)}/>}
             {page==="field"&&<FieldPage toast={toast} canChange={!isAddOnly(user.role)}/>}
             {page==="clients"&&<ClientsPage jump={jump} clients={clients} setClients={sc} trips={trips} toast={toast} addOnly={isPageAddOnly(user.role,"clients")} customBanks={customBanks} setCustomBanks={setCustomBanks}/>}
             {page==="vendors"&&<VendorsPage jump={jump} vendors={vendors} setVendors={sv} trips={trips} toast={toast} addOnly={isPageAddOnly(user.role,"vendors")} customBanks={customBanks} setCustomBanks={setCustomBanks}/>}
-            {page==="expenses"&&<ExpensesPage jump={jump} expenses={expenses} setExpenses={sExp} trips={trips} clients={clients} vendors={vendors} staff={staff} payroll={payroll} toast={toast} addOnly={isAddOnly(user.role)}/>}
+            {page==="expenses"&&limits&&<LimitedCashPage heads={limits.expenses?.heads||[]} expenses={expenses} setExpenses={sExp} toast={toast}/>}
+            {page==="expenses"&&!limits&&<ExpensesPage jump={jump} expenses={expenses} setExpenses={sExp} trips={trips} clients={clients} vendors={vendors} staff={staff} payroll={payroll} toast={toast} addOnly={isAddOnly(user.role)}/>}
             {page==="staff"&&<StaffPage staff={staff} setStaff={ss} payroll={payroll} setPayroll={sPay} expenses={expenses} setExpenses={sExp} trips={trips} toast={toast} addOnly={isAddOnly(user.role)} userRole={user.role}/>}
             {page==="assets"&&<AssetsPage book={assetBook} setBook={setAssetBook} toast={toast} can={{edit:!isAddOnly(user.role),remove:["Super Admin","Manager Finance"].includes(user.role),money:["Super Admin","Manager Finance","Accounts Manager"].includes(user.role)}}
               onCash={({add,drop})=>sExp(p=>[...p.filter(x=>x.id!==drop&&x.id!==add?.id),...(add?[add]:[])])}
@@ -4816,7 +4864,7 @@ export default function App() {
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg><span>More</span>
         </button>
       </nav>
-      <AskPgt role={user.role} onNavigate={sp} canOpen={(id) => canAccess(user.role, id)} />
+      {!limits&&<AskPgt role={user.role} onNavigate={sp} canOpen={(id) => canAccess(user.role, id)} />}
     </>
   );
 }

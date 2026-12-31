@@ -1,6 +1,7 @@
 // middleware/auth.js
 import jwt from 'jsonwebtoken';
 import { prisma } from '../server.js';
+import { LIMITED, limitsOf, limitedMayCall } from '../../frontend/src/lib/limits.js';
 
 export const authenticate = async (req, res, next) => {
   const header = req.headers.authorization;
@@ -15,6 +16,14 @@ export const authenticate = async (req, res, next) => {
       return res.status(401).json({ error: 'User not found or inactive' });
     }
     req.user = user;
+    if (user.role === LIMITED) {
+      // A limited user may call only the addresses of the pages they were given. Everything else is closed.
+      const limits = limitsOf(user);
+      if (!limitedMayCall(req.method, req.baseUrl + req.path, limits)) {
+        return res.status(403).json({ error: 'Your account cannot open this. Ask the office if you need it.' });
+      }
+      req.limits = limits;
+    }
     next();
   } catch (e) {
     const msg = e.name === 'TokenExpiredError' ? 'Token expired' : 'Invalid token';
@@ -35,6 +44,9 @@ export const FINANCIAL_REPORT_ROLES = [
 ];
 
 export const requireRole = (...roles) => (req, res, next) => {
+  // authenticate let a limited user through only to the few calls their pages need,
+  // and each of those checks the head or province itself.
+  if (req.user.role === LIMITED && req.limits) return next();
   const userLevel = HIERARCHY.indexOf(req.user.role);
   // Manager Finance keeps the operational access the UI already gives that role
   // (payroll, staff, edits). It does NOT satisfy requireAnyRole('Super Admin'),

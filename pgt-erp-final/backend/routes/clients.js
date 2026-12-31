@@ -35,6 +35,8 @@ router.get('/', async (req, res, next) => {
       }),
       prisma.trip.groupBy({ by: ['clientId'], _count: { _all: true } }),
     ]);
+    // A limited user picks a client in the trip form and sees no balances.
+    if (req.limits) return res.json({ data: clients.map(c => ({ id: c.id, name: c.name, isGSTClient: c.isGSTClient, gstPct: c.gstPct, gstDeduct20: c.gstDeduct20, isActive: c.isActive })) });
     const countMap = new Map(counts.map(row => [row.clientId, row._count._all]));
     const data = (await withLiveClientBalances(prisma, clients))
       .map(c => ({ ...c, tripCount: countMap.get(c.id) || 0 }));

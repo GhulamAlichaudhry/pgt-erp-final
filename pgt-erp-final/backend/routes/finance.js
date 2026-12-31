@@ -1,12 +1,14 @@
 // routes/finance.js
 import { Router } from 'express';
 import { prisma }  from '../server.js';
+import { Prisma } from '@prisma/client';
 import { authenticate, requireRole, superAdminOnly } from '../middleware/auth.js';
 import { checkSmallAmount } from '../lib/dataChecks.js';
 import { movePayroll, payrollPeriod, payrollPlan, runPayroll, undoPayroll } from '../lib/payroll.js';
 import { todayIn } from '../lib/agent/dates.js';
 import { nextEmployeeId } from '../lib/staffId.js';
 import { writeAudit } from '../lib/audit.js';
+import { LIMITED, cleanLimits, mayUseHead } from '../../frontend/src/lib/limits.js';
 
 const router = Router();
 router.use(authenticate);
@@ -20,10 +22,12 @@ router.get('/expenses', async (req, res, next) => {
     const where = {};
     if (office) where.office = office;
     if (month)  where.date   = { gte: month + '-01', lte: month + '-31' };
+    // A limited user sees only their own heads, and no running balance of the office cash.
+    if (req.limits) where.cat = { in: req.limits.expenses.heads };
     const expenses = await prisma.expense.findMany({
       where, orderBy: { date: 'asc' }
     });
-    return res.json({ data: expenses });
+    return res.json({ data: req.limits ? expenses.map(limitedExpense) : expenses });
   } catch (e) { next(e); }
 });
 
@@ -31,6 +35,10 @@ router.get('/expenses', async (req, res, next) => {
 router.post('/expenses', requireRole('Accounts Manager'), async (req, res, next) => {
   try {
     const b = req.body;
+    if (req.limits) {
+      if (!mayUseHead(req.limits, b.cat)) return res.status(403).json({ error: `Your account cannot add entries under ${b.cat || 'this head'}` });
+      b.type = 'out'; // a limited user writes money paid out, never money received
+    }
     const amount = parseInt(b.amt) || 0;
     if (amount <= 0) return res.status(400).json({ error: 'Write an amount above zero' });
     checkSmallAmount(amount, b.confirmSmall);
@@ -56,9 +64,12 @@ router.post('/expenses', requireRole('Accounts Manager'), async (req, res, next)
         }
       });
     });
-    return res.status(201).json({ data: expense });
+    return res.status(201).json({ data: req.limits ? limitedExpense(expense) : expense });
   } catch (e) { next(e); }
 });
+
+// What a limited user is shown of an entry: no running balance of the office cash.
+function limitedExpense({ balance, ...e }) { return e; }
 
 // DELETE /v1/expenses/:id
 router.delete('/expenses/:id', requireRole('Accounts Manager'), async (req, res, next) => {
@@ -236,6 +247,17 @@ async function assertMayManage(req, targetId, newRole) {
 }
 // The settings screen reads `active`; without it every user looked inactive and could not be disabled.
 const publicUser = ({ passwordHash, ...u }) => ({ ...u, active: u.isActive });
+// Limits are kept only for a limited user, and such a user must be given at least one page.
+function limitsFor(b) {
+  if (b.role !== LIMITED) return Prisma.DbNull;
+  const limits = cleanLimits(b.limits);
+  if (!limits) {
+    const err = new Error('Tick at least one Cash Flow head or one trip province for a Limited Entry user');
+    err.status = 400;
+    throw err;
+  }
+  return limits;
+}
 const cleanEmail = e => String(e || '').trim().toLowerCase(); // sign-in looks up the lower-case address
 
 // GET /v1/users — disabled users are listed too, so they can be enabled again
@@ -263,6 +285,7 @@ router.post('/users', requireRole('Super Admin'), async (req, res, next) => {
         name: b.name, email: cleanEmail(b.email), passwordHash: hash,
         role: b.role || 'Operations', branch: b.branch || 'SWL',
         phone: b.phone || null, initials,
+        limits: limitsFor(b),
       }
     });
     const safe = publicUser(user);
@@ -280,7 +303,7 @@ router.put('/users/:id', requireRole('Super Admin'), async (req, res, next) => {
       return res.status(400).json({ error: 'You cannot disable your own account or change your own role' });
     }
     const initials = b.name.split(' ').map(w=>w[0]).join('').slice(0,2).toUpperCase();
-    const data = { name:b.name, email:cleanEmail(b.email), role:b.role, branch:b.branch, phone:b.phone||null, initials, isActive:b.active!==false };
+    const data = { name:b.name, email:cleanEmail(b.email), role:b.role, branch:b.branch, phone:b.phone||null, initials, isActive:b.active!==false, limits:limitsFor(b) };
     if (b.password) data.passwordHash = await bcrypt.hash(b.password, 12);
     const user = await prisma.user.update({ where:{id:req.params.id}, data });
     const safe = publicUser(user);

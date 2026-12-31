@@ -20,6 +20,8 @@ router.get('/', async (req, res, next) => {
       }),
       prisma.trip.groupBy({ by: ['vendorId'], _count: { _all: true } }),
     ]);
+    // A limited user picks a vendor in the trip form and sees no balances.
+    if (req.limits) return res.json({ data: vendors.map(v => ({ id: v.id, name: v.name, type: v.type, isActive: v.isActive })) });
     const countMap = new Map(counts.map(row => [row.vendorId, row._count._all]));
     const data = (await withLiveVendorBalances(prisma, vendors))
       .map(v => ({ ...v, tripCount: countMap.get(v.id) || 0 }));

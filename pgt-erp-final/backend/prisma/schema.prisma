@@ -20,6 +20,7 @@ model User {
   phone        String?
   initials     String   @default("--")
   isActive     Boolean  @default(true)
+  limits       Json?    // only for role "Limited Entry": which Cash Flow heads and trip provinces
   lastLogin    DateTime?
   createdAt    DateTime @default(now())
 
