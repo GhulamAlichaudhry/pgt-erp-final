@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  LIMITED, LIMITED_HEADS, cleanLimits, limitedMayCall, limitedPages, limitsOf, limitsSummary, mayUseHead, mayUseProvince,
+  LIMITED, LIMITED_HEADS, cleanLimits, limitedMayCall, limitedPages, limitsOf, limitsSummary, mayEditTrips, mayUseHead, mayUseProvince,
 } from '../../frontend/src/lib/limits.js';
 import { OFFICE_EXPENSES, DIRECTOR_PAY } from '../../frontend/src/lib/companyProfit.js';
 import { INSTALLMENT_HEAD } from '../../frontend/src/lib/installments.js';
@@ -75,4 +75,34 @@ test('heads and provinces are checked one by one', () => {
   assert.ok(mayUseProvince(basharat, undefined)); // a trip with no province is a Punjab trip
   assert.ok(!mayUseProvince(basharat, 'Sindh'));
   assert.ok(!mayUseProvince(mubashir, 'Punjab'));
+});
+
+test('trip editing and the Vendors page are given only when ticked', () => {
+  const both = { trips: { provinces: ['Punjab'], edit: true }, vendors: true };
+  assert.deepEqual(cleanLimits({ trips: { provinces: ['Punjab'], edit: true }, vendors: true, junk: 1 }), both);
+  assert.deepEqual(cleanLimits({ trips: { provinces: ['Punjab'], edit: 'yes' }, vendors: 1 }), basharat);
+  assert.deepEqual(cleanLimits({ trips: { provinces: [], edit: true } }), null); // editing needs a province
+  assert.deepEqual(cleanLimits({ vendors: true }), { vendors: true });
+  assert.deepEqual(limitedPages(both), ['trips', 'vendors']);
+  assert.deepEqual(limitedPages({ ...both, ...mubashir }), ['trips', 'vendors', 'expenses']);
+  assert.equal(limitsSummary(both), 'Trips: Punjab (can edit) · Vendors');
+  assert.ok(mayEditTrips(both));
+  assert.ok(!mayEditTrips(basharat));
+
+  const ok = (m, p, l) => limitedMayCall(m, p, l);
+  assert.ok(ok('PUT', '/v1/trips/12', both));
+  assert.ok(ok('PATCH', '/v1/trips/12/status', both));
+  assert.ok(!ok('DELETE', '/v1/trips/12', both));
+  assert.ok(!ok('POST', '/v1/trips/recycle/12/restore', both));
+  assert.ok(!ok('POST', '/v1/trips/mark-paid', both));
+  assert.ok(ok('GET', '/v1/vendors/4/statement', both));
+  assert.ok(ok('POST', '/v1/vendors', both));
+  assert.ok(ok('GET', '/v1/payments', both));
+  assert.ok(!ok('POST', '/v1/payments', both));
+  assert.ok(!ok('PUT', '/v1/payments/3', both));
+  assert.ok(!ok('PUT', '/v1/vendors/4', both));
+  assert.ok(!ok('DELETE', '/v1/vendors/4', both));
+  assert.ok(!ok('POST', '/v1/vendors/4/merge', both));
+  assert.ok(!ok('GET', '/v1/vendors/4/statement', basharat));
+  assert.ok(!ok('GET', '/v1/payments', basharat));
 });

@@ -282,7 +282,10 @@ router.put('/:id', requireRole('Operations'), async (req, res, next) => {
       return res.status(400).json({ error: 'client, broker, and vehicle are required' });
     }
     const before = await prisma.trip.findUnique({ where: { id } });
-    if (!before) return res.status(404).json({ error: 'Trip not found' });
+    if (!before || !tripOpenTo(req, before)) return res.status(404).json({ error: 'Trip not found' });
+    if (req.limits && !mayUseProvince(req.limits, b.province)) {
+      return res.status(403).json({ error: `Your account can edit trips for ${req.limits.trips.provinces.join(', ')} only` });
+    }
     if (b.status && !TRIP_STATUSES.includes(b.status)) return res.status(400).json({ error: 'Unknown trip status' });
     const client  = await prisma.client.findFirst({ where: { name: b.client } });
     const vendor  = await prisma.vendor.findFirst({ where: { name: b.broker } });
@@ -376,7 +379,7 @@ router.patch('/:id/status', requireRole('Operations'), async (req, res, next) =>
     const id = parseInt(req.params.id); const status = req.body.status;
     if (!TRIP_STATUSES.includes(status)) return res.status(400).json({ error: 'Unknown trip status' });
     const before = await prisma.trip.findUnique({ where: { id } });
-    if (!before) return res.status(404).json({ error: 'Trip not found' });
+    if (!before || !tripOpenTo(req, before)) return res.status(404).json({ error: 'Trip not found' });
     // Marking a trip Paid can record the money received in the same step: both are saved, or neither.
     let payment = null;
     if (req.body.payment) {

@@ -18,6 +18,8 @@ router.get('/', async (req, res, next) => {
     if (partyType)  where.partyType = partyType;
     if (clientId)   where.clientId  = parseInt(clientId);
     if (vendorId)   where.vendorId  = parseInt(vendorId);
+    // A limited user with the Vendors page sees payments to vendors only, never money from clients.
+    if (req.limits) where.partyType = 'vendor';
     const payments = await prisma.payment.findMany({ where, orderBy:{ date:'desc' } });
     return res.json({ data: payments });
   } catch(e) { next(e); }
