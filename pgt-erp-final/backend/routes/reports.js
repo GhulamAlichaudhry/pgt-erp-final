@@ -6,6 +6,7 @@ import { computeClientBalance, computeVendorBalance, BILLED_STATUSES } from '../
 import { isLowMarginTrip } from '../../frontend/src/lib/insights.js';
 import { withLiveClientBalances, withLiveVendorBalances } from '../lib/syncBalances.js';
 import { dataHealth } from '../lib/dataChecks.js';
+import { cashOutflowParts } from '../../frontend/src/lib/dashboardCash.js';
 
 const router = Router();
 router.use(authenticate);
@@ -105,7 +106,7 @@ router.get('/overview', async (req, res, next) => {
       }),
       prisma.expense.findMany({
         where: { date: { gte, lte }, type: 'out' },
-        select: { date: true, amt: true },
+        select: { date: true, amt: true, cat: true, type: true },
       }),
       prisma.client.findMany({ where: { isActive: true } }),
       prisma.vendor.findMany({ where: { isActive: true } }),
@@ -120,7 +121,7 @@ router.get('/overview', async (req, res, next) => {
     for (const t of billed) {
       const key = String(t.date || '').slice(0, 7);
       if (!key) continue;
-      const row = monthMap.get(key) || { key, rev: 0, cost: 0, prof: 0, exp: 0 };
+      const row = monthMap.get(key) || { key, rev: 0, cost: 0, prof: 0, exp: 0, assetExp: 0, otherExp: 0 };
       row.rev += t.cFreight || 0;
       row.cost += (t.vFreight || 0) + (t.vendorHalting || 0) + (t.vendorWeightStation || 0);
       row.prof += t.profit || 0;
@@ -128,8 +129,11 @@ router.get('/overview', async (req, res, next) => {
     }
     for (const e of expenses) {
       const key = String(e.date || '').slice(0, 7);
-      if (!monthMap.has(key)) monthMap.set(key, { key, rev: 0, cost: 0, prof: 0, exp: 0 });
-      monthMap.get(key).exp += e.amt || 0;
+      if (!monthMap.has(key)) monthMap.set(key, { key, rev: 0, cost: 0, prof: 0, exp: 0, assetExp: 0, otherExp: 0 });
+      const row = monthMap.get(key), parts = cashOutflowParts([e]);
+      row.exp += parts.exp;
+      row.assetExp += parts.assetExp;
+      row.otherExp += parts.otherExp;
     }
     const months = [...monthMap.values()].sort((a, b) => a.key.localeCompare(b.key)).slice(-6);
     const byClient = new Map();

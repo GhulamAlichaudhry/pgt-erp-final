@@ -73,6 +73,25 @@ if (!url || !safeThrowaway) {
     assert.equal((await pnl(viewer.token)).status, 200);
     assert.equal((await pnl(finance.token)).status, 200);
 
+    // Actual overview API: gross asset payments and all other outflows must add to the unchanged total.
+    const testDesc = 'Test dashboard split only';
+    await prisma.expense.createMany({ data: [
+      {date:'2030-07-02', cat:'Office Rent', desc:testDesc, amt:50000, type:'out'},
+      {date:'2030-07-03', cat:'Vehicle Installment', desc:testDesc, amt:70000, type:'out'},
+      {date:'2030-07-04', cat:'Vehicle Installment', desc:testDesc, amt:10000, type:'in'},
+      {date:'2030-08-01', cat:'Vehicle Installment', desc:testDesc, amt:90000, type:'out'},
+    ] });
+    try {
+      const overview = await fetch(`http://127.0.0.1:${port}/v1/reports/overview?month=2030-07`, {
+        headers:{Authorization:`Bearer ${viewer.token}`,Origin:'http://127.0.0.1:5173'},
+      });
+      assert.equal(overview.status,200);
+      const { data } = await overview.json();
+      const row = data.months.find(m => m.key==='2030-07');
+      assert.deepEqual([row.exp,row.assetExp,row.otherExp],[120000,70000,50000]);
+      assert.equal(data.months.some(m=>m.key==='2030-08'),false);
+    } finally { await prisma.expense.deleteMany({ where:{desc:testDesc} }); }
+
     const blockedOrigin = await fetch(`http://127.0.0.1:${port}/v1/reports/receivables`, {
       headers: { Authorization: `Bearer ${viewer.token}`, Origin: 'https://evil.example' },
     });

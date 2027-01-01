@@ -18,6 +18,7 @@ import { amountParts, partsTotal, buildClientLedger, buildVendorLedger, ledgerFo
 import NavIcon from './lib/NavIcon.jsx';
 import { assetNo, assetTable, assetTotals, dayText, isHere } from './lib/assets.js';
 import { companyProfit } from './lib/companyProfit.js';
+import { cashOutflowParts } from './lib/dashboardCash.js';
 import { payrollRunsNotInExpenses, withRunningBalance, paidOut } from './lib/payrollCash.js';
 import AssetsPage from './pages/AssetsPage.jsx';
 import LimitedCashPage from './pages/LimitedCashPage.jsx';
@@ -1514,9 +1515,14 @@ const Dashboard = ({trips: recentTrips,clients,vendors,assetBook,expenses=[],pay
     return String(Math.round(n));
   };
   const nowRef = new Date();
+  const cashForMonth = key => cashOutflowParts((expenses || []).filter(e => (e.date || '').slice(0,7) === key && (!dFrom || e.date >= dFrom) && (!dTo || e.date <= dTo)));
+  const rowCash = row => {
+    const assetExp = row.assetExp ?? cashForMonth(row.key).assetExp;
+    return { exp: row.exp, assetExp, otherExp: row.otherExp ?? ((row.exp || 0) - assetExp) };
+  };
   const monthData = overview?.months?.length >= 2 ? overview.months.slice(-3).map(row => {
     const [y, m] = row.key.split('-');
-    return { m: MN_SHORT[(+m || 1) - 1], key: row.key, yr: +y, rev: row.rev, cost: row.cost, prof: row.prof, exp: row.exp };
+    return { m: MN_SHORT[(+m || 1) - 1], key: row.key, yr: +y, rev: row.rev, cost: row.cost, prof: row.prof, ...rowCash(row) };
   }) : [2,1,0].map(offset => {
     const d = new Date(nowRef.getFullYear(), nowRef.getMonth() - offset, 1);
     const key = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;
@@ -1524,10 +1530,7 @@ const Dashboard = ({trips: recentTrips,clients,vendors,assetBook,expenses=[],pay
     const mRev  = mt.reduce((s,t)=>s+(t.cFreight||0),0);
     const mCost = mt.reduce((s,t)=>s+(t.vFreight||0)+(t.vendorHalting||0)+(t.vendorWeightStation||0),0);
     const mProf = mt.reduce((s,t)=>s+(t.profit||0),0);
-    const mExp  = (expenses||[])
-      .filter(e => (e.date||'').slice(0,7) === key && e.type === 'out')
-      .reduce((s,e)=>s+(e.amt||0),0);
-    return { m: MN_SHORT[d.getMonth()], key, yr: d.getFullYear(), rev: mRev, cost: mCost, prof: mProf, exp: mExp };
+    return { m: MN_SHORT[d.getMonth()], key, yr: d.getFullYear(), rev: mRev, cost: mCost, prof: mProf, ...cashForMonth(key) };
   });
   const trendLbl = `${monthData[0].m} ${monthData[0].yr} — ${monthData[monthData.length-1].m} ${monthData[monthData.length-1].yr}`;
 
@@ -1537,7 +1540,7 @@ const Dashboard = ({trips: recentTrips,clients,vendors,assetBook,expenses=[],pay
   // The API already returns up to six months of these same totals, limited to the selected period.
   const periodMonths = (overview?.months || []).map(r => {
     const [y, m] = r.key.split('-');
-    return { m: MN_SHORT[(+m || 1) - 1], key: r.key, yr: +y, rev: r.rev, cost: r.cost, prof: r.prof, exp: r.exp };
+    return { m: MN_SHORT[(+m || 1) - 1], key: r.key, yr: +y, rev: r.rev, cost: r.cost, prof: r.prof, ...rowCash(r) };
   });
   // One month selected: draw that month week by week instead of a single dot.
   const weeksOf = ({ key, m, yr }) => [[1,7],[8,14],[15,21],[22,31]].map(([d1, d2]) => {
@@ -1548,7 +1551,7 @@ const Dashboard = ({trips: recentTrips,clients,vendors,assetBook,expenses=[],pay
       rev: wt.reduce((s,t)=>s+(t.cFreight||0),0),
       cost: wt.reduce((s,t)=>s+(t.vFreight||0)+(t.vendorHalting||0)+(t.vendorWeightStation||0),0),
       prof: wt.reduce((s,t)=>s+(t.profit||0),0),
-      exp: (expenses||[]).filter(e => e.type === 'out' && inWeek(e)).reduce((s,e)=>s+(e.amt||0),0),
+      ...cashOutflowParts((expenses||[]).filter(inWeek)),
     };
   });
   const chartMonths = periodMonths.length >= 2 ? periodMonths
@@ -1581,7 +1584,7 @@ const Dashboard = ({trips: recentTrips,clients,vendors,assetBook,expenses=[],pay
         clear:()=>{setDMo('');setDYr('');setDFrom('');setDTo('');},
       }}
       kpis={{
-        profit:{value:pkr(coProfit.net),net:coProfit.net,tripN:prof,neg:coProfit.net<0,trip:pkr(prof),costs:[["Staff salaries",coProfit.salaries],["Directors’ salaries",coProfit.directors],["Office expenses",coProfit.office],...(coProfit.loans?[["Vehicle installments",coProfit.loans]]:[])],noPayroll:!coProfit.salaries,missing:payrollNote(due),margin:rev?((prof/rev)*100).toFixed(1):0},
+        profit:{value:pkr(coProfit.net),net:coProfit.net,tripN:prof,neg:coProfit.net<0,trip:pkr(prof),costs:[["Staff salaries",coProfit.salaries],["Directors’ salaries",coProfit.directors],["Office expenses",coProfit.office]],assetPayments:coProfit.loans,beforeAssets:coProfit.net+coProfit.loans,noPayroll:!coProfit.salaries,missing:payrollNote(due),margin:rev?((prof/rev)*100).toFixed(1):0},
         receivable:{label:"Total receivable",value:pkr(recv),sub:clients.filter(c=>c.balance>0).length+" clients outstanding"+(dHasFilter?", as of today":""),pg:"clients"},
         payable:{label:"Total payable",value:pkr(pay),sub:vendors.filter(v=>v.balance>0).length+" vendors pending"+(dHasFilter?", as of today":""),pg:"vendors"},
       }}

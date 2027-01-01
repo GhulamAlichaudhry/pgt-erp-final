@@ -5,6 +5,24 @@ import { computeGstInvoice as serverTax, tripWhtRate as serverRate, whtRateOn as
 import { computeGstInvoice, tripWhtRate, whtLabel, whtRateOn } from '../../frontend/src/lib/tax.js';
 import { amountParts, buildClientLedger, buildVendorLedger, ledgerForPeriod, partyLedgers, periodName, periodRange, receivablesAging } from '../../frontend/src/lib/statement.js';
 import { withRunningBalance } from '../../frontend/src/lib/payrollCash.js';
+import { cashOutflowParts } from '../../frontend/src/lib/dashboardCash.js';
+import { companyProfit } from '../../frontend/src/lib/companyProfit.js';
+import { INSTALLMENT_HEAD } from '../../frontend/src/lib/installments.js';
+
+test('dashboard cash-outflow split preserves the old total and does not change company profit', () => {
+  const entries = [
+    { date:'2026-12-05', cat:'Office Rent', type:'out', amt:50000 },
+    { date:'2026-12-06', cat:INSTALLMENT_HEAD, type:'out', amt:70000 },
+    { date:'2026-12-08', cat:INSTALLMENT_HEAD, type:'in', amt:10000 },
+    { date:'2026-12-10', cat:'Staff Advances', type:'out', amt:20000 },
+  ];
+  assert.deepEqual(cashOutflowParts(entries), { exp:140000, assetExp:70000, otherExp:70000 });
+  assert.deepEqual(cashOutflowParts([]), { exp:0, assetExp:0, otherExp:0 });
+  const p=companyProfit({tripProfit:300000,expenses:entries});
+  assert.equal(p.loans,60000); // P&L uses net payments; cash outflow remains gross.
+  assert.equal(p.net,190000);
+  assert.equal(p.net+p.loans,250000);
+});
 
 const MONTHS = ['2026-08', '2026-09', '2026-10', '2026-11', '2026-12'];
 let seed = 7;

@@ -5,7 +5,9 @@ import NavIcon from '../lib/NavIcon.jsx';
 import { useTheme } from '../lib/modern.jsx';
 
 /** The monthly expense figure is what was paid, so it is not the same as the costs taken out of company profit. */
-const EXP_TIP = "Entries in the expense register for this month. Staff salaries show here only after payroll is run, while company profit takes them from the staff list until then.";
+const EXP_TIP = "Cash paid out from the expense register. Other cash outflows exclude asset payments but may include non-operating entries. Staff salaries appear here only after payroll is run.";
+const ASSET_CASH_TIP = "Gross cash payments under the existing Vehicle Installment account. History recorded without a cash-flow entry is not counted again.";
+const ASSET_PROFIT_TIP = "Net asset payments (payments less refunds) under the existing company-profit calculation. No calculation has changed.";
 
 const DASH_CSS = `
 .dv{--p:#fff;--ln:#E4E9F1;--ink:#0D1A33;--t2:#64748B;--soft:#F1F4F9;--link:#1D4ED8;--ok:#0B7F63;--bad:#991B1B;
@@ -232,6 +234,13 @@ html[data-dash=dark] .dv-hero{box-shadow:inset 0 0 0 1px #243558}
 .dv-costs b{display:block;margin-top:3px;font-family:'Sora',sans-serif;font-size:14px;font-weight:600;color:#FECACA;white-space:nowrap}
 .dv-keep{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:auto;padding-top:12px;border-top:1px dashed #FFFFFF2E}
 .dv-flow2 .dv-costs+.dv-keep{margin-top:12px}
+.dv-costs .dv-pre-asset b{color:#fff}
+.dv-asset-payment{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:8px;padding:8px 11px;border-radius:12px;background:#C084FC18;border:1px solid #C084FC40;color:#E9D5FF;font-size:12.5px}
+.dv-asset-payment span{display:flex;align-items:center;gap:7px}.dv-asset-payment i{width:8px;height:8px;border-radius:3px;background:#C084FC;flex-shrink:0}
+.dv-asset-payment b{font-family:'Sora',sans-serif;font-size:14px;white-space:nowrap;color:#E9D5FF}
+.dv-flow2 .dv-asset-payment+.dv-keep{margin-top:12px}
+.dv-mo .dv-asset-amount,.dv-mo .dv-asset-amount b{color:#E9D5FF}
+@media(max-width:640px){.dv-asset-payment b{font-size:13px}}
 .dv-keep span{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:600;color:#fff}
 .dv-keep b{font-family:'Sora',sans-serif;font-size:17px;font-weight:700;color:#3DE0AC;white-space:nowrap}
 .dv-flow2 .dv-note{display:flex;gap:7px;align-items:flex-start;margin:10px 0 0;padding:7px 10px;border-radius:10px;background:#FFB02014;color:#FDE68A;font-size:12px;line-height:1.45;max-width:none}
@@ -335,7 +344,9 @@ function TrendChart({ data, fmt, height = 232 }) {
         <div className="dv-tip" style={x(at) > w / 2 ? { right: w - x(at) + 14 } : { left: x(at) + 14 }}>
           <strong>{cur.m} {cur.yr}</strong>
           {SERIES.map(s => <div key={s.k}><span>{s.l}</span><b>{fmt(cur[s.k])}</b></div>)}
-          <div title={EXP_TIP}><span>Expenses paid</span><b>{fmt(cur.exp)}</b></div>
+          <div title={EXP_TIP}><span>Other cash outflows</span><b>{fmt(cur.otherExp)}</b></div>
+          <div title={ASSET_CASH_TIP}><span>Asset payments</span><b>{fmt(cur.assetExp)}</b></div>
+          <div title={EXP_TIP}><span>Total cash outflow</span><b>{fmt(cur.exp)}</b></div>
         </div>
       )}
     </div>
@@ -372,7 +383,7 @@ function AssetMoney({ assets, pkr, onClick }) {
   const total = parts.reduce((s, c) => s + c.c, 0);
   return (
     <button type="button" className="dv-money as" disabled={!onClick} onClick={onClick}>
-      <span className="l">Total assets<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 21h18M5 21V9l7-5 7 5v12M9 21v-6h6v6" /></svg></span>
+      <span className="l">Total assets · at cost<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 21h18M5 21V9l7-5 7 5v12M9 21v-6h6v6" /></svg></span>
       <span className="v">{pkr(assets.cost)}</span>
       <span className="s">{assets.items.toLocaleString('en-PK')} {assets.items === 1 ? 'item' : 'items'} PGT owns, at the price paid</span>
       {total > 0 && <>
@@ -433,7 +444,7 @@ export default function DashboardView({
         <div className="dv-hb2">
           <div className="dv-head">
             <div className="dv-sum">
-              <div className="dv-lab"><span>Company profit</span><span className="dv-per">{periodLbl === 'All Time' ? 'All time' : periodLbl}</span></div>
+              <div className="dv-lab"><span>Company profit · after asset payments</span><span className="dv-per">{periodLbl === 'All Time' ? 'All time' : periodLbl}</span></div>
               <button type="button" className="dv-big" style={{ fontSize: `clamp(30px, ${(45 / Math.max(profit.value.length, 11)).toFixed(2)}vw, 52px)` }} disabled={!open('trips')} onClick={open('trips')}>{profit.value}</button>
               <div className="dv-chips">
                 <span className={`dv-chip ${profit.neg ? 'b' : 'g'}`}><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={profit.neg ? 'M3 7l7 7 4-4 7 7M21 11v6h-6' : 'M3 17l7-7 4 4 7-7M21 13V7h-6'} /></svg>{profit.margin}% trip margin</span>
@@ -453,7 +464,7 @@ export default function DashboardView({
               {(() => {
                 // Only a picture of the figures below; every amount comes from the dashboard as it is.
                 const trip = Number(profit.tripN) || 0, net = Number(profit.net) || 0;
-                const parts = profit.costs.filter(([, v]) => v > 0);
+                const parts = [...profit.costs, ['Asset payments (net)', profit.assetPayments]].filter(([, v]) => v > 0);
                 const show = trip > 0 && net >= 0 && parts.reduce((s, [, v]) => s + v, 0) + net <= trip * 1.0001;
                 const TONES = ['#F87171', '#FB923C', '#FBBF24', '#C084FC'];
                 return show && (
@@ -467,7 +478,9 @@ export default function DashboardView({
                 {profit.costs.map(([label, v], i) => (
                   <div key={label}><span><i style={{ background: ['#F87171', '#FB923C', '#FBBF24', '#C084FC'][i % 4] }} />{label}</span><b>{v < 0 ? '+' : '−'} {pkr(Math.abs(v))}</b></div>
                 ))}
+                <div className="dv-pre-asset"><span>Profit before asset payments</span><b>{pkr(profit.beforeAssets)}</b></div>
               </div>
+              <div className="dv-asset-payment" title={ASSET_PROFIT_TIP}><span><i />Asset payments (net)</span><b>{profit.assetPayments < 0 ? '+' : '−'} {pkr(Math.abs(profit.assetPayments || 0))}</b></div>
               <div className="dv-keep"><span><i style={{ background: '#3DE0AC' }} />Company profit</span><b>{profit.value}</b></div>
               {(profit.missing || profit.noPayroll) && (
                 <div className="dv-note"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 8h.01M11 12h1v5h1" /></svg>
@@ -482,7 +495,7 @@ export default function DashboardView({
         </div>
         <div className="dv-mos" style={{ '--n': Math.max(monthData.length, 1) }}>
           {monthData.map(d => (
-            <div className="dv-mo" key={d.key}><strong>{d.m} {d.yr}</strong><span>Trip profit <b title={pkr(d.prof)}>{fmtAmt(d.prof)}</b></span><span title={EXP_TIP}>Expenses paid <b title={pkr(d.exp)}>{fmtAmt(d.exp)}</b></span></div>
+            <div className="dv-mo" key={d.key}><strong>{d.m} {d.yr}</strong><span>Trip profit <b title={pkr(d.prof)}>{fmtAmt(d.prof)}</b></span><span title={EXP_TIP}>Other cash outflows <b title={pkr(d.otherExp)}>{fmtAmt(d.otherExp)}</b></span><span className="dv-asset-amount" title={ASSET_CASH_TIP}>Asset payments <b title={pkr(d.assetExp)}>{fmtAmt(d.assetExp)}</b></span><span title={EXP_TIP}>Total cash outflow <b title={pkr(d.exp)}>{fmtAmt(d.exp)}</b></span></div>
           ))}
         </div>
       </section>
