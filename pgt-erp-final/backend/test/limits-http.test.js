@@ -168,6 +168,46 @@ if (!safeThrowaway) {
     }
     assert.equal((await call(basharat, 'POST', '/v1/clients', { name: `LIMTEST new ${stamp}` })).status, 403);
 
+    // Given trip editing and the Vendors page, as asked for Basharat on Jan 1.
+    const more = await call(admin, 'PUT', `/v1/users/${ba.body.data.id}`, { ...ba.body.data, limits: { trips: { provinces: ['Punjab'], edit: true }, vendors: true } });
+    assert.equal(more.status, 200, JSON.stringify(more.body));
+    assert.deepEqual(more.body.data.limits, { trips: { provinces: ['Punjab'], edit: true }, vendors: true });
+    const basharat2 = (await login(`basharat.${stamp}`, 'Abcdefgh-1')).access_token;
+    const editPunjab = await call(basharat2, 'PUT', `/v1/trips/${punjab.body.data.id}`, { ...trip('Punjab', `LIMTEST-P${stamp}`), cFreight: 110000, status: 'In Transit' });
+    assert.equal(editPunjab.status, 200, JSON.stringify(editPunjab.body));
+    assert.equal(editPunjab.body.data.cFreight, 110000);
+    assert.equal(editPunjab.body.data.status, 'In Transit');
+    const toSindh = await call(basharat2, 'PUT', `/v1/trips/${punjab.body.data.id}`, trip('Sindh', `LIMTEST-P${stamp}`));
+    assert.equal(toSindh.status, 403);
+    assert.equal((await call(basharat2, 'PUT', `/v1/trips/${sindhByAdmin.body.data.id}`, trip('Punjab', `LIMTEST-S${stamp}`))).status, 404);
+    assert.equal((await call(basharat2, 'PATCH', `/v1/trips/${punjab.body.data.id}/status`, { status: 'Delivered' })).status, 200);
+    assert.equal((await call(basharat2, 'PATCH', `/v1/trips/${sindhByAdmin.body.data.id}/status`, { status: 'Delivered' })).status, 404);
+    assert.equal((await call(basharat2, 'PATCH', `/v1/trips/${punjab.body.data.id}/status`, { status: 'Paid', payment: { amount: 1, date: '2026-12-31', method: 'Cash' } })).status, 403);
+    assert.equal((await call(basharat2, 'DELETE', `/v1/trips/${punjab.body.data.id}`)).status, 403);
+
+    const fullVendors = await call(basharat2, 'GET', '/v1/vendors');
+    assert.equal(fullVendors.status, 200);
+    assert.ok(fullVendors.body.data.some(v => v.id === vendor.id && 'balance' in v), 'balances shown');
+    assert.equal((await call(basharat2, 'GET', `/v1/vendors/${vendor.id}/statement`)).status, 200);
+    const newVendor = await call(basharat2, 'POST', '/v1/vendors', { name: `LIMTEST added vendor ${stamp}`, confirmSimilar: true, ob: 50000 });
+    assert.equal(newVendor.status, 201, JSON.stringify(newVendor.body));
+    made.vendors.push(newVendor.body.data.id);
+    assert.equal(newVendor.body.data.ob, 0, 'no opening balance from a limited user');
+    assert.equal((await call(basharat2, 'PUT', `/v1/vendors/${vendor.id}`, { name: vendor.name, phone: '1' })).status, 403);
+    assert.equal((await call(basharat2, 'DELETE', `/v1/vendors/${vendor.id}`)).status, 403);
+    assert.equal((await call(basharat2, 'POST', '/v1/payments', { partyType: 'vendor', vendorId: vendor.id, amount: 5, date: '2026-12-31' })).status, 403);
+    const clientPay = await prisma.payment.create({ data: { partyType: 'client', clientId: client.id, amount: 3, date: '2026-12-31', method: 'Cash' } });
+    const vendorPay = await prisma.payment.create({ data: { partyType: 'vendor', vendorId: vendor.id, amount: 4, date: '2026-12-31', method: 'Cash' } });
+    const pays = await call(basharat2, 'GET', '/v1/payments');
+    assert.equal(pays.status, 200);
+    assert.ok(pays.body.data.every(p => p.partyType === 'vendor'), 'vendor payments only');
+    assert.ok(pays.body.data.some(p => p.id === vendorPay.id));
+    assert.ok((await call(basharat2, 'GET', '/v1/payments?partyType=client')).body.data.every(p => p.partyType === 'vendor'));
+    await prisma.payment.deleteMany({ where: { id: { in: [clientPay.id, vendorPay.id] } } });
+    for (const p of ['/v1/expenses', `/v1/clients/${client.id}/ledger`, '/v1/reports/pnl', '/v1/trips/recycle', '/v1/users']) {
+      assert.equal((await call(basharat2, 'GET', p)).status, 403, p);
+    }
+
     // A limited user cannot manage users, and the admin's changes keep the limits.
     assert.equal((await call(basharat, 'GET', '/v1/users')).status, 403);
     const edited = await call(admin, 'PUT', `/v1/users/${ba.body.data.id}`, { ...ba.body.data, limits: { trips: { provinces: ['Punjab', 'KPK'] } } });

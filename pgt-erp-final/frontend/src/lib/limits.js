@@ -5,7 +5,9 @@
 // A limited user has `limits`:
 //   { expenses: { heads: [...] } }      Cash Flow: adds and sees entries under these heads only
 //   { trips: { provinces: [...] } }     Trips: adds and sees trips of these provinces only
-// One or both. They add only: they never edit, delete, change a status or see any other page.
+//   { trips: { ..., edit: true } }      and may also edit those trips and change their status
+//   { vendors: true }                   Vendors (Payable): sees vendors and what PGT owes them, adds vendors
+// Any mix. Otherwise they only add: they never delete, pay, edit a vendor or see any other page.
 
 import { OFFICE_EXPENSES } from './companyProfit.js';
 
@@ -33,7 +35,11 @@ export function cleanLimits(raw) {
   const provinces = list(r.trips?.provinces, PROVINCES);
   const out = {};
   if (heads.length) out.expenses = { heads: LIMITED_HEADS.filter(h => heads.includes(h)) };
-  if (provinces.length) out.trips = { provinces: PROVINCES.filter(p => provinces.includes(p)) };
+  if (provinces.length) {
+    out.trips = { provinces: PROVINCES.filter(p => provinces.includes(p)) };
+    if (r.trips.edit === true) out.trips.edit = true;
+  }
+  if (r.vendors === true) out.vendors = true;
   return Object.keys(out).length ? out : null;
 }
 
@@ -44,6 +50,7 @@ export const limitsOf = user => (isLimited(user) ? cleanLimits(user.limits) : nu
 export function limitedPages(limits) {
   const pages = [];
   if (limits?.trips) pages.push('trips');
+  if (limits?.vendors) pages.push('vendors');
   if (limits?.expenses) pages.push('expenses');
   return pages;
 }
@@ -53,7 +60,8 @@ export function limitsSummary(limits) {
   if (!limits) return 'Nothing given yet';
   const parts = [];
   if (limits.expenses) parts.push(`Cash Flow: ${limits.expenses.heads.length === 1 ? limits.expenses.heads[0] : limits.expenses.heads.length + ' heads'}`);
-  if (limits.trips) parts.push(`Trips: ${limits.trips.provinces.join(', ')}`);
+  if (limits.trips) parts.push(`Trips: ${limits.trips.provinces.join(', ')}${limits.trips.edit ? ' (can edit)' : ''}`);
+  if (limits.vendors) parts.push('Vendors');
   return parts.join(' · ');
 }
 
@@ -81,12 +89,36 @@ const FOR_TRIPS = [
   ['GET', /^\/v1\/staff\/options$/],
 ];
 
+// Editing a trip of their provinces and changing its status. Deleting stays closed.
+const FOR_TRIP_EDIT = [
+  ['PUT', /^\/v1\/trips\/\d+$/],
+  ['PATCH', /^\/v1\/trips\/\d+\/status$/],
+];
+// The Vendors page: the list with balances, a vendor's statement, and adding a vendor.
+// Paying, editing or deleting a vendor stays with the accounts team.
+const FOR_VENDORS = [
+  ['GET', /^\/v1\/vendors$/],
+  ['GET', /^\/v1\/vendors\/\d+$/],
+  ['GET', /^\/v1\/vendors\/\d+\/(statement|ledger)$/],
+  ['POST', /^\/v1\/vendors$/],
+  ['GET', /^\/v1\/payments$/],
+  ['GET', /^\/v1\/payments\/banks$/],
+  ['GET', /^\/v1\/clients$/],
+];
+
 /** Whether a limited user with these limits may make this call. */
 export function limitedMayCall(method, path, limits) {
   const p = String(path || '').replace(/\/+$/, '') || '/';
-  const rules = [...ALWAYS, ...(limits?.expenses ? FOR_EXPENSES : []), ...(limits?.trips ? FOR_TRIPS : [])];
+  const rules = [
+    ...ALWAYS,
+    ...(limits?.expenses ? FOR_EXPENSES : []),
+    ...(limits?.trips ? FOR_TRIPS : []),
+    ...(limits?.trips?.edit ? FOR_TRIP_EDIT : []),
+    ...(limits?.vendors ? FOR_VENDORS : []),
+  ];
   return rules.some(([m, re]) => m === method && re.test(p));
 }
 
 export const mayUseHead = (limits, head) => !!limits?.expenses?.heads.includes(head);
+export const mayEditTrips = limits => !!limits?.trips?.edit;
 export const mayUseProvince = (limits, province) => !!limits?.trips?.provinces.includes(province || 'Punjab');

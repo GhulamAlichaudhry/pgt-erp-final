@@ -20,8 +20,8 @@ router.get('/', async (req, res, next) => {
       }),
       prisma.trip.groupBy({ by: ['vendorId'], _count: { _all: true } }),
     ]);
-    // A limited user picks a vendor in the trip form and sees no balances.
-    if (req.limits) return res.json({ data: vendors.map(v => ({ id: v.id, name: v.name, type: v.type, isActive: v.isActive })) });
+    // A limited user picks a vendor in the trip form and sees no balances, unless given the Vendors page.
+    if (req.limits && !req.limits.vendors) return res.json({ data: vendors.map(v => ({ id: v.id, name: v.name, type: v.type, isActive: v.isActive })) });
     const countMap = new Map(counts.map(row => [row.vendorId, row._count._all]));
     const data = (await withLiveVendorBalances(prisma, vendors))
       .map(v => ({ ...v, tripCount: countMap.get(v.id) || 0 }));
@@ -84,7 +84,7 @@ router.post('/', requireRole('Operations'), async (req, res, next) => {
         phone:   b.phone   || null,
         bank:    b.bank    || null,
         type:    b.type    || 'broker',
-        ob:      parseInt(b.ob) || 0,
+        ob:      req.limits ? 0 : (parseInt(b.ob) || 0), // a limited user adds a vendor with no opening balance
       }
     });
     return res.status(201).json({ data: await syncVendorBalance(prisma, vendor.id) });
@@ -109,7 +109,7 @@ router.put('/:id', requireRole('Accounts Manager'), async (req, res, next) => {
         phone:   b.phone   || null,
         bank:    b.bank    || null,
         type:    b.type    || 'broker',
-        ob:      parseInt(b.ob) || 0,
+        ob:      req.limits ? 0 : (parseInt(b.ob) || 0), // a limited user adds a vendor with no opening balance
       }
     });
     // Balance always follows the opening balance, trips and payments.
