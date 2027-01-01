@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import * as API from '../api.js';
 import { karachiToday } from './PayrollDialog.jsx';
 import {
-  ASSET_CATEGORIES, assetNeeds, assetNo, assetTotals, cleanAsset, cleanRepair, CONDITIONS, dayText, GONE, HERE, isHere, REMINDERS, rupees,
+  ASSET_CATEGORIES, assetNeeds, assetNo, assetPaymentSummary, assetPaymentTotals, assetTotals, cleanAsset, cleanRepair, CONDITIONS, dayText, GONE, HERE, isHere, REMINDERS, rupees,
 } from '../lib/assets.js';
 import { cleanInstallment, cleanLoan, isPerson, loanProgress, nextMonth, paidMonths } from '../lib/installments.js';
 import { monthLabel } from '../lib/payrollMonth.js';
@@ -38,7 +38,7 @@ const CSS = `
 .as-bar input,.as-bar select{height:42px;border:1px solid var(--bd);border-radius:12px;padding:0 12px;font:inherit;font-size:13px;background:#fff;color:var(--tx);min-width:0}
 .as-bar input{flex:1 1 220px}.as-bar select{flex:0 1 190px;cursor:pointer}
 .as-list{background:#fff;border:1px solid var(--bd);border-radius:20px;overflow:hidden}
-.as-hd,.as-row{display:grid;grid-template-columns:44px minmax(0,2.1fr) minmax(0,1.4fr) minmax(0,1fr) minmax(170px,1.1fr);gap:4px 14px;align-items:center;padding:12px 18px}
+.as-hd,.as-row{display:grid;grid-template-columns:44px minmax(0,1.9fr) minmax(0,1.1fr) minmax(0,1fr) minmax(0,1.5fr) minmax(130px,1fr);gap:4px 14px;align-items:center;padding:12px 18px}
 .as-hd{font-size:13px;color:var(--mu);background:#F8FAFC;padding-block:10px}
 .as-row{width:100%;border:0;border-top:1px solid #F1F5F9;background:none;text-align:left;color:var(--tx);cursor:pointer}
 .as-row:hover{background:#F8FAFC}
@@ -87,6 +87,8 @@ const CSS = `
 .as-loan{border:1px solid #CBD5E1;border-radius:16px;padding:16px;margin-top:16px;background:#fff}
 .as-loan h3{font-family:'Sora',sans-serif;font-size:14px;color:var(--nv);margin-bottom:4px}
 .as-loan .as-facts{margin:12px 0}
+.as-payment-summary{display:flex;flex-wrap:wrap;gap:12px 24px;padding:13px 16px;border:1px solid var(--bd);border-radius:14px;background:var(--card,#fff);margin:0 0 12px;font-size:13px}
+.as-payment-summary b{display:block;font-size:15px}.as-paystatus{font-weight:600}.as-paystatus.complete{color:#0B7A5B}.as-paystatus.review{color:#B42318}.as-paystatus.unrecorded{color:var(--mu)}
 .as-pay{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) minmax(0,1fr) auto;gap:4px 12px;align-items:center;padding:10px 2px;border-top:1px solid #F1F5F9;font-size:13px}
 .as-pay.hd{font-size:13px;color:var(--mu);border-top:0;padding-top:4px}
 .as-pay .r{text-align:right;font-weight:600}
@@ -104,6 +106,7 @@ const CSS = `
   .as-row .as-st{grid-column:2/4;grid-row:3;margin-top:4px}
   .as-row .main{grid-column:2/4}.as-row>.as-ic{grid-row:1/4}
   .as-row .cost small,.as-row .nil{display:none}
+  .as-row .payment{grid-column:2/4;grid-row:3}.as-row .as-st{grid-row:4}.as-row>.as-ic{grid-row:1/5}
   .as-cats{grid-template-columns:1fr 1fr}
   .as-bar select{flex:1 1 40%}
   .as-do button{flex:1 1 44%;justify-content:center}
@@ -270,10 +273,10 @@ export function LoanSection({ a, can, today, start, onSaved, onCash, toast, relo
     return m;
   };
   const openLoan = () => { setError(''); setPanel(panel === 'loan' ? '' : 'loan'); setP(loanForm()); };
-  const openPay = row => {
+  const openPay = (row, historical = false) => {
     setError(''); setSure(0);
     setPanel(row ? `edit${row.id}` : 'pay');
-    setP(row ? { ...row, note: row.note || '', bank: row.bank || '' } : { forMonth: suggest(), paidOn: today, amount: person ? '' : loan?.monthly || '', bank: loan?.payFrom || '', extra: false, recordOnly: false, note: '' });
+    setP(row ? { ...row, note: row.note || '', bank: row.bank || '' } : { forMonth: historical ? '' : suggest(), paidOn: historical ? '' : today, amount: historical || person ? '' : loan?.monthly || '', bank: historical ? '' : loan?.payFrom || '', extra: false, recordOnly: historical ? null : false, note: '', historical, kind: 'installment' });
   };
   const run = async (work, done, cash) => {
     setBusy(true); setError('');
@@ -297,21 +300,25 @@ export function LoanSection({ a, can, today, start, onSaved, onCash, toast, relo
     const words = loan ? 'Details saved' : checked.data.kind === 'person' ? 'Seller and price saved' : 'Bank loan added';
     run(() => API.saveAssetLoan(a.id, body), words, r => ({ add: r.expense }));
   };
-  // First payment on an asset with no seller yet: save the seller and price, then the payment.
-  const openFirst = () => { setError(''); setSure(0); setPanel('first'); setP({ seller: a.supplier || '', price: a.cost || '', paidOn: today, amount: '', bank: '', recordOnly: false, note: '' }); };
+  // An existing asset may have been purchased long ago. Never invent a paid date or amount.
+  const openFirst = (historical = false) => { setError(''); setSure(0); setPanel('first'); setP({ seller: a.supplier || '', price: a.cost || '', paidOn: historical ? '' : today, amount: '', bank: '', recordOnly: historical ? null : false, note: '', historical, kind: 'installment' }); };
+  const cashChoiceOK = () => {
+    if (!p.historical || typeof p.recordOnly === 'boolean') return true;
+    setError('Choose whether this past payment is already in Cash Flow or needs a new entry.');
+    return false;
+  };
   const saveFirst = () => {
+    if (!cashChoiceOK()) return;
     const l = cleanLoan({ kind: 'person', bank: p.seller, price: p.price, payFrom: p.bank });
     if (l.error) { setError(l.error); return; }
-    const pay = { paidOn: p.paidOn, amount: p.amount, bank: p.bank, note: p.note, recordOnly: p.recordOnly };
+    const pay = { paidOn: p.paidOn, amount: p.amount, bank: p.bank, note: p.note, recordOnly: p.recordOnly, kind: p.kind };
     const checked = cleanInstallment(pay, { today, loan: l.data });
     if (checked.error) { setError(checked.error); return; }
-    run(async () => {
-      const r = await API.saveAssetLoan(a.id, { kind: 'person', bank: p.seller, price: p.price, payFrom: p.bank, notes: '', closed: false });
-      onSaved(r.data); // the seller is kept even if the payment below is refused
-      return API.addInstallment(a.id, pay);
-    }, 'Payment saved', r => ({ add: r.expense }));
+    // The seller, price, payment, history and optional Cash Flow entry commit together.
+    run(() => API.saveAssetLoan(a.id, { kind: 'person', bank: p.seller, price: p.price, payFrom: p.bank, notes: '', closed: false, initialPayment: pay }), p.historical ? 'Past payment added' : 'Payment saved', r => ({ add: r.expense }));
   };
   const savePay = row => {
+    if (!cashChoiceOK()) return;
     const checked = cleanInstallment(p, { today, loan });
     if (checked.error) { setError(checked.error); return; }
     if (!person && !checked.data.extra && list.some(i => !i.extra && i.forMonth === checked.data.forMonth && i.id !== row?.id)) {
@@ -331,9 +338,19 @@ export function LoanSection({ a, can, today, start, onSaved, onCash, toast, relo
   const recordTick = (value, onTick) => (
     <label className="as-tick"><input type="checkbox" checked={!!value} onChange={e => onTick(e.target.checked)} /> Already written in Cash Flow by hand: record it here only, with no second Cash Flow entry</label>
   );
+  const cashChoice = () => p.historical ? (
+    <div style={{ marginTop: 12 }}>
+      <span className="flab">Was this payment already entered in Cash Flow?</span>
+      <Seg label="Historical payment accounting" options={['Yes — record history only', 'No — add Cash Flow entry']} value={p.recordOnly === null ? '' : p.recordOnly ? 'Yes — record history only' : 'No — add Cash Flow entry'} onPick={v => set('recordOnly', v === 'Yes — record history only')} />
+      {p.recordOnly === null && <div className="as-hint" style={{ marginTop: 6 }}>Choose before saving. Check the old Cash Flow register if unsure.</div>}
+    </div>
+  ) : recordTick(p.recordOnly, v => set('recordOnly', v));
+  const pastPaymentType = () => p.historical && (!loan || person) && !prog.down ? (
+    <div style={{ marginTop: 12 }}><span className="flab">Payment type</span><Seg label="Historical payment type" options={['Payment', 'Down payment']} value={p.kind === 'down' ? 'Down payment' : 'Payment'} onPick={v => set('kind', v === 'Down payment' ? 'down' : 'installment')} /></div>
+  ) : null;
   const payForm = row => (
     <div className="as-panel" style={{ marginTop: 12 }}>
-      <h3>{row ? `Correct this ${row.kind === 'down' ? 'down payment' : person ? 'payment' : `${monthLabel(row.forMonth)} installment`}` : person ? (p.kind === 'down' ? 'Write the down payment' : 'Write a payment') : 'Write an installment'}</h3>
+      <h3>{row ? `Correct this ${row.kind === 'down' ? 'down payment' : person ? 'payment' : `${monthLabel(row.forMonth)} installment`}` : p.historical ? 'Add past payment' : person ? (p.kind === 'down' ? 'Write the down payment' : 'Write a payment') : 'Write an installment'}</h3>
       <div className={`fg ${person ? 'fg2' : 'fg3'}`}>
         {!person && <Field label="For the month *"><input className="fc" type="month" value={p.forMonth || ''} max={nextMonth(thisMonth)} onChange={e => set('forMonth', e.target.value)} /></Field>}
         <Field label="Paid on *"><input className="fc" type="date" max={today} value={p.paidOn || ''} onChange={e => set('paidOn', e.target.value)} /></Field>
@@ -344,19 +361,20 @@ export function LoanSection({ a, can, today, start, onSaved, onCash, toast, relo
         <Field label="Note"><input className="fc" value={p.note || ''} onChange={e => set('note', e.target.value)} /></Field>
       </div>
       {!person && <label className="as-tick"><input type="checkbox" checked={!!p.extra} onChange={e => set('extra', e.target.checked)} /> Extra payment, on top of this month’s installment</label>}
-      {recordTick(p.recordOnly, v => set('recordOnly', v))}
-      <div className="as-hint" style={{ marginTop: 10 }}>{p.recordOnly
+      {pastPaymentType()}
+      {cashChoice()}
+      <div className="as-hint" style={{ marginTop: 10 }}>{p.recordOnly === null ? 'Choose how this payment should affect Cash Flow.' : p.recordOnly
         ? 'Nothing new goes into Cash Flow, so profit stays as it is. The payment still counts toward what is paid and what is left.'
-        : 'This also writes a Cash Flow entry under “Vehicle Installment”, and company profit goes down by this amount in the month it was paid.'}</div>
+        : 'This writes one asset purchase payment in Cash Flow (the existing “Vehicle Installment” account). The amount is included in the existing company-profit calculation for the month paid.'}</div>
       {foot(() => savePay(row))}
     </div>
   );
   const what = i => (i.kind === 'down' ? 'Down payment' : person ? 'Payment' : monthLabel(i.forMonth));
 
-  if (!loan && !can.money) return null;
+  const payment = assetPaymentSummary(a);
   const firstForm = () => (
     <div className="as-panel" style={{ marginTop: 12 }}>
-      <h3>Write a payment</h3>
+      <h3>{p.historical ? 'Add past payment' : 'Write a payment'}</h3>
       <div className="fg fg2">
         <Field label="Paid to (seller) *"><input className="fc" value={p.seller} onChange={e => set('seller', e.target.value)} placeholder="Name of the person or company" autoFocus /></Field>
         <Field label="Full price, Rs *"><input className="fc" type="number" inputMode="numeric" min="1" value={p.price} onChange={e => set('price', e.target.value)} /></Field>
@@ -369,29 +387,32 @@ export function LoanSection({ a, can, today, start, onSaved, onCash, toast, relo
         <Field label="Paid from"><input className="fc" value={p.bank || ''} onChange={e => set('bank', e.target.value)} placeholder="Cash or bank account" /></Field>
         <Field label="Note"><input className="fc" value={p.note || ''} onChange={e => set('note', e.target.value)} /></Field>
       </div>
-      {recordTick(p.recordOnly, v => set('recordOnly', v))}
-      <div className="as-hint" style={{ marginTop: 10 }}>{p.recordOnly
+      {pastPaymentType()}
+      {cashChoice()}
+      <div className="as-hint" style={{ marginTop: 10 }}>{p.recordOnly === null ? 'Choose how this payment should affect Cash Flow.' : p.recordOnly
         ? 'Nothing new goes into Cash Flow, so profit stays as it is. The payment still counts toward what is paid and what is left.'
-        : 'This also writes a Cash Flow entry under “Vehicle Installment”, and company profit goes down by this amount in the month it was paid.'} The seller and price are kept, so later payments only need a date and an amount.</div>
+        : 'This writes one asset purchase payment in Cash Flow (the existing “Vehicle Installment” account). The amount is included in the existing company-profit calculation for the month paid.'} The seller and price are kept, so later payments only need a date and an amount.</div>
       {foot(saveFirst)}
     </div>
   );
   const formPerson = p.kind === 'person';
   return (
     <div className="as-loan">
-      <h3>{!loan ? 'Payments' : person ? `Bought on installments from ${loan.bank}` : `Bank loan: ${loan.bank}`}</h3>
-      {!loan && <div className="as-hint">No payments written yet for this asset{a.cost ? `. Price ${rupees(a.cost)}` : ''}{a.supplier ? `, bought from ${a.supplier}` : ''}.</div>}
+      <h3>Purchase payments</h3>
+      {loan && <div className="as-hint">{person ? `Seller: ${loan.bank}` : `Bank / lender: ${loan.bank}`} · <span className={`as-paystatus ${payment.key}`}>{payment.label}</span></div>}
+      {!loan && <div className="as-hint">No payment history recorded{a.cost ? `. Purchase cost ${rupees(a.cost)}` : ''}{a.supplier ? `, bought from ${a.supplier}` : ''}. This does not mean the asset is unpaid. Add the actual payment history.</div>}
       {can.money && !loan && !panel && (
         <div className="as-do" style={{ margin: '4px 0 0' }}>
-          <button type="button" onClick={openFirst}>Write payment</button>
-          <button type="button" onClick={openLoan}>Change seller or price</button>
+          <button type="button" onClick={() => openFirst()}>Write payment</button>
+          <button type="button" onClick={() => openFirst(true)}>Add past payment</button>
+          <button type="button" onClick={openLoan}>Set seller, price or bank loan</button>
         </div>
       )}
       {panel === 'first' && firstForm()}
       {loan && !person && <div className="as-hint">
         {rupees(loan.monthly)} a month{loan.months ? ` for ${loan.months} months` : ''}{loan.firstMonth ? `, from ${monthLabel(loan.firstMonth)}` : ''}{loan.payFrom ? `, paid from ${loan.payFrom}` : ''}{prog.finished ? '. Finished.' : ''}
       </div>}
-      {loan && person && <div className="as-hint">Paid whenever PGT can, any amount on any date{loan.payFrom ? `, usually from ${loan.payFrom}` : ''}{prog.finished ? '. Fully paid.' : '.'}</div>}
+      {loan && person && <div className="as-hint">Pay any amount on any date{loan.payFrom ? `, usually from ${loan.payFrom}` : ''}.</div>}
       {loan && !person && <div className="as-facts">
         <div><span>Installments written</span><b>{prog.count}{prog.months ? ` of ${prog.months}` : ''}</b></div>
         <div><span>Paid so far</span><b>{rupees(prog.paid)}</b></div>
@@ -401,23 +422,25 @@ export function LoanSection({ a, can, today, start, onSaved, onCash, toast, relo
       {loan && person && <div className="as-facts">
         <div><span>Price</span><b>{rupees(loan.price)}</b></div>
         <div><span>Down payment</span><b>{prog.down ? rupees(prog.down) : 'Not written'}</b></div>
-        <div><span>Paid since</span><b>{rupees(prog.paid - prog.down)}{prog.count ? ` in ${prog.count} payment${prog.count === 1 ? '' : 's'}` : ''}</b></div>
-        <div><span>Left to pay</span><b>{rupees(prog.left)}</b></div>
+        <div><span>Paid since down payment</span><b>{rupees(prog.paid - prog.down)}{prog.count ? ` in ${prog.count} payment${prog.count === 1 ? '' : 's'}` : ''}</b></div>
+        <div><span>Total paid</span><b>{rupees(prog.paid)}</b></div>
+        <div><span>Recorded balance</span><b>{rupees(prog.left)}</b></div>
       </div>}
       {can.money && loan && !panel && (
         <div className="as-do" style={{ margin: '4px 0 0' }}>
           <button type="button" onClick={() => openPay(null)}>{person ? 'Write payment' : 'Write installment'}</button>
+          <button type="button" onClick={() => openPay(null, true)}>Add past payment</button>
           {person && !prog.down && <button type="button" onClick={() => { openPay(null); setP(x => ({ ...x, kind: 'down' })); }}>Write down payment</button>}
           <button type="button" onClick={openLoan}>{person ? 'Change seller or price' : 'Change loan details'}</button>
         </div>
       )}
-      {!can.money && loan && <div className="as-hint">Payments are written by Accounts and the Super Admin.</div>}
+      {!can.money && <div className="as-hint">Payments are written by Accounts and the Super Admin.</div>}
 
       {panel === 'loan' && (
         <div className="as-panel" style={{ marginTop: 12 }}>
           <h3>{loan ? (person ? 'Change seller or price' : 'Change loan details') : 'Seller and price'}</h3>
           {(!loan || !list.length) && <div className="fgp" style={{ marginBottom: 12 }}><span className="flab">Paid to</span>
-            <Seg label="Paid to" options={['A bank or company', 'A person who sold it']} value={formPerson ? 'A person who sold it' : 'A bank or company'} onPick={v => set('kind', v === 'A person who sold it' ? 'person' : 'bank')} /></div>}
+            <Seg label="Paid to" options={['Bank / finance company', 'Seller / supplier']} value={formPerson ? 'Seller / supplier' : 'Bank / finance company'} onPick={v => set('kind', v === 'Seller / supplier' ? 'person' : 'bank')} /></div>}
           {!formPerson && <>
             <div className="fg fg3">
               <Field label="Bank or company *"><input className="fc" value={p.bank} onChange={e => set('bank', e.target.value)} placeholder="Meezan Bank" autoFocus /></Field>
@@ -432,7 +455,7 @@ export function LoanSection({ a, can, today, start, onSaved, onCash, toast, relo
           </>}
           {formPerson && <>
             <div className="fg fg3">
-              <Field label="Seller's name *"><input className="fc" value={p.bank} onChange={e => set('bank', e.target.value)} placeholder="Name of the person" autoFocus /></Field>
+              <Field label="Seller's name *"><input className="fc" value={p.bank} onChange={e => set('bank', e.target.value)} placeholder="Person, shop or company" autoFocus /></Field>
               <Field label="Full price, Rs *"><input className="fc" type="number" inputMode="numeric" min="1" value={p.price} onChange={e => set('price', e.target.value)} /></Field>
               <Field label="Usually paid from"><input className="fc" value={p.payFrom} onChange={e => set('payFrom', e.target.value)} placeholder="Cash or bank account" /></Field>
             </div>
@@ -449,7 +472,7 @@ export function LoanSection({ a, can, today, start, onSaved, onCash, toast, relo
           <div style={{ marginTop: 12 }}><Field label="Notes"><input className="fc" value={p.notes} onChange={e => set('notes', e.target.value)} /></Field></div>
           {loan && <label className="as-tick"><input type="checkbox" checked={!!p.closed} onChange={e => set('closed', e.target.checked)} /> {person ? 'Fully paid, nothing more to pay' : 'The loan is finished, stop the monthly reminder'}</label>}
           <div className="as-hint" style={{ marginTop: 10 }}>{formPerson
-            ? 'Payments to a person have no fixed date or amount, so there is no monthly reminder. The page shows what is left of the price.'
+            ? 'Payments to a seller have no fixed date or amount, so there is no monthly reminder. The page shows what is left of the price.'
             : 'The number of installments and the loan amount are optional. With either one, this page shows what is left to pay.'}</div>
           {foot(saveLoan)}
         </div>
@@ -628,6 +651,7 @@ export default function AssetsPage({ book, setBook, can, toast, printList, print
   const [cat, setCat] = useState('');
   const [place, setPlace] = useState('');
   const [holder, setHolder] = useState('');
+  const [paymentFilter, setPaymentFilter] = useState('');
   const [openId, setOpenId] = useState(null);
   const [form, setForm] = useState(null);
   const [removed, setRemoved] = useState([]);
@@ -650,11 +674,14 @@ export default function AssetsPage({ book, setBook, can, toast, printList, print
   }[show];
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
   const list = (show === 'removed' ? removed : assets).filter(a => inShow(a) && (!cat || a.category === cat) && (!place || a.location === place) && (!holder || a.holder === holder)
+    && (!paymentFilter || assetPaymentSummary(a).key === paymentFilter)
     && words.every(w => `${assetNo(a.id)} ${a.name} ${a.details || ''} ${a.serial || ''} ${a.category} ${a.holder || ''} ${a.location || ''} ${a.notes || ''}`.toLowerCase().includes(w)));
   const hasList = assets.length > 0 || show === 'removed';
-  const filtered = q || show !== 'here' || cat || place || holder;
-  const clear = () => { setQ(''); setShow('here'); setCat(''); setPlace(''); setHolder(''); };
-  const scope = [show !== 'here' && SHOW[show], cat, place && `Place: ${place}`, holder && `Given to: ${holder}`, q && `Search: ${q}`].filter(Boolean).join(' · ');
+  const paymentLabels = { unrecorded: 'History not recorded', pending: 'Open payment plan', complete: 'Fully paid / closed', review: 'Needs reconciliation' };
+  const paymentTotals = assetPaymentTotals(list);
+  const filtered = q || show !== 'here' || cat || place || holder || paymentFilter;
+  const clear = () => { setQ(''); setShow('here'); setCat(''); setPlace(''); setHolder(''); setPaymentFilter(''); };
+  const scope = [show !== 'here' && SHOW[show], cat, place && `Place: ${place}`, holder && `Given to: ${holder}`, q && `Search: ${q}`, paymentFilter && paymentLabels[paymentFilter]].filter(Boolean).join(' · ');
   const inView = assetTotals(list);
 
   const saved = row => {
@@ -703,11 +730,17 @@ export default function AssetsPage({ book, setBook, can, toast, printList, print
             <select aria-label="Show" value={show} onChange={e => setShow(e.target.value)}>{Object.entries(SHOW).filter(([k]) => k !== 'removed' || can.remove).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
             <select aria-label="Given to" value={holder} onChange={e => setHolder(e.target.value)}><option value="">All people</option>{uniq('holder').map(h => <option key={h}>{h}</option>)}</select>
             <select aria-label="Place" value={place} onChange={e => setPlace(e.target.value)}><option value="">All places</option>{uniq('location').map(h => <option key={h}>{h}</option>)}</select>
+            <select aria-label="Payment status" value={paymentFilter} onChange={e => setPaymentFilter(e.target.value)}><option value="">All payment statuses</option>{Object.entries(paymentLabels).map(([key,label]) => <option key={key} value={key}>{label}</option>)}</select>
             {filtered && <button type="button" className="btn b-o" onClick={clear}>Clear</button>}
           </div>
         </>
       )}
 
+      {hasList && <section className="as-payment-summary" aria-label="Purchase payment summary">
+        <div><span>Payments recorded</span><b>{paymentTotals.recorded ? rupees(paymentTotals.paid) : '—'}</b></div>
+        <div><span>Known recorded balance ({paymentTotals.knownCount} assets)</span><b>{paymentTotals.knownCount ? rupees(paymentTotals.knownLeft) : '—'}</b></div>
+        <div><span>Without payment history</span><b>{paymentTotals.unrecorded} of {paymentTotals.records} assets</b></div>
+      </section>}
       <div className="as-list">
         {!hasList ? (
           <div className="as-none">
@@ -719,16 +752,17 @@ export default function AssetsPage({ book, setBook, can, toast, printList, print
           </div>
         ) : (
           <>
-            <div className="as-hd"><span /><span>Asset</span><span>Given to</span><span>Cost</span><span>Status</span></div>
-            {list.map(a => (
+            <div className="as-hd"><span /><span>Asset</span><span>Given to</span><span>Cost</span><span>Purchase payments</span><span>Status</span></div>
+            {list.map(a => { const pay = assetPaymentSummary(a); return (
               <button key={a.id} type="button" className="as-row" onClick={() => setOpenId(a.id)}>
                 <Icon category={a.category} />
                 <span className="main"><b>{a.name}{a.qty > 1 ? ` × ${a.qty}` : ''}</b><small>{[assetNo(a.id), a.details, a.serial].filter(Boolean).join(' · ')}</small></span>
                 <span className="who"><b className={a.holder || a.location ? '' : 'nil'}>{a.holder || a.location || '—'}</b>{a.holder && a.location && <small>{a.location}</small>}</span>
                 <span className="cost"><b className={a.cost ? '' : 'nil'}>{a.cost ? rupees(a.cost) : '—'}</b>{a.buyDate && <small>{dayText(a.buyDate)}</small>}</span>
+                <span className="payment"><b className={`as-paystatus ${pay.key}`}>{pay.label}</b>{pay.paid != null && <small>Paid {rupees(pay.paid)}{pay.left != null ? ` · Balance ${rupees(pay.left)}` : ' · Balance not specified'}</small>}</span>
                 <span className="as-st"><Status a={a} />{(needs.get(a.id) || []).filter(w => w.k !== 'repair').map(w => <span key={w.k} className={`as-why ${w.cls || w.k}`}>{w.t}</span>)}</span>
               </button>
-            ))}
+            ); })}
             {!list.length && <div className="as-none"><p>{show === 'removed' ? 'Nothing has been removed.' : 'Nothing matches this filter.'}</p><button type="button" className="btn b-o" onClick={clear}>Show everything</button></div>}
           </>
         )}

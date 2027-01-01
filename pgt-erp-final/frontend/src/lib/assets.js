@@ -1,6 +1,6 @@
 // PGT's own things. The lists, rules and sums here are shared by the Assets page, the dashboard,
 // the printed register, the Excel file, the server and Ask PGT, so they can never disagree.
-import { installmentDue } from './installments.js';
+import { installmentDue, isPerson, loanProgress } from './installments.js';
 
 export const ASSET_CATEGORIES = [
   'Computers & printers', 'Mobile phones & SIMs', 'Furniture', 'AC, generator & electrical', 'Office equipment',
@@ -48,6 +48,32 @@ export function assetNeeds(a, { today, within = 60 }) {
   const due = installmentDue(a.loan, a.installments, today); // a bank installment not written yet this month
   if (due) why.push({ k: 'loan', cls: due.k, t: due.t });
   return why;
+}
+
+/** Purchase payments for any asset. No payment history is not evidence of a debt. */
+export function assetPaymentSummary(a) {
+  const list = a.installments || [];
+  if (!a.loan) {
+    if (list.length) return { key: 'review', label: 'Payments without plan: review', paid: list.reduce((n, i) => n + (Number(i.amount) || 0), 0), left: null, seller: a.supplier || '' };
+    return { key: 'unrecorded', label: 'Not recorded', paid: null, left: null, seller: a.supplier || '' };
+  }
+  const { paid, left, planned, finished } = loanProgress(a.loan, list);
+  const seller = a.loan.bank || a.supplier || '';
+  if (isPerson(a.loan) && planned > 0 && paid > planned) return { key: 'review', label: 'Overpayment: review', paid, left, seller };
+  if (finished && left > 0) return { key: 'review', label: 'Closed: check balance', paid, left, seller };
+  if (finished) return { key: 'complete', label: left === 0 ? 'Fully paid' : 'Plan closed', paid, left, seller };
+  if (!list.length) return { key: 'pending', label: 'No payments recorded', paid, left, seller };
+  return { key: 'pending', label: left == null ? 'Payments recorded' : 'Part paid', paid, left, seller };
+}
+
+/** Exclude missing balances rather than treating them as debt or as zero. */
+export function assetPaymentTotals(list) {
+  const summaries = list.map(assetPaymentSummary);
+  return { records: summaries.length, recorded: summaries.filter(s => s.key !== 'unrecorded').length,
+    unrecorded: summaries.filter(s => s.key === 'unrecorded').length,
+    paid: summaries.reduce((n, s) => n + (s.paid ?? 0), 0),
+    knownLeft: summaries.reduce((n, s) => n + (s.left ?? 0), 0),
+    knownCount: summaries.filter(s => s.left != null).length };
 }
 
 /** Counts and sums of the things PGT still has. */
@@ -139,11 +165,12 @@ export function assetChanges(was, now) {
 export function assetTable(list) {
   const here = list.filter(isHere), kept = here.length ? here : list; // a list of sold things adds up what it shows
   const sum = k => kept.reduce((s, a) => s + (Number(a[k]) || 0), 0);
+  const payments = assetPaymentTotals(kept);
   return {
-    cols: [['No.', 't'], ['Asset', 'b'], ['Brand / Model', 's'], ['Number', 's'], ['Category', 't'], ['Qty', 'n'], ['Bought', 't'], ['Cost', 'm'], ['Repairs', 'm'], ['Installments', 'm'],
+    cols: [['No.', 't'], ['Asset', 'b'], ['Brand / Model', 's'], ['Number', 's'], ['Category', 't'], ['Qty', 'n'], ['Bought', 't'], ['Cost', 'm'], ['Repairs', 'm'], ['Payments recorded', 'm'], ['Recorded balance', 'm'], ['Payment status', 's'], ['Seller / bank', 's'],
       ['Place', 't'], ['Given To', 't'], ['Status', 't'], ['Condition', 't'], ['Reminder', 's']],
-    rows: list.map(a => [assetNo(a.id), a.name, a.details || '', a.serial || '', a.category, a.qty, dayText(a.buyDate), a.cost || null, a.repairs || null, a.installmentsPaid || null,
-      a.location || '', a.holder || '', isHere(a) ? a.status : `${a.status} ${dayText(a.goneDate)}${a.goneAmount ? `, ${rupees(a.goneAmount)}` : ''}`, a.condition, a.dueDate ? `${a.dueKind}: ${dayText(a.dueDate)}` : '']),
-    total: ['', kept.length < list.length ? 'TOTAL, without sold, lost and scrapped' : 'TOTAL', '', '', '', sum('qty'), '', sum('cost'), sum('repairs'), sum('installmentsPaid'), '', '', '', '', ''],
+    rows: list.map(a => { const pay = assetPaymentSummary(a); return [assetNo(a.id), a.name, a.details || '', a.serial || '', a.category, a.qty, dayText(a.buyDate), a.cost || null, a.repairs || null, pay.paid, pay.left, pay.label, pay.seller,
+      a.location || '', a.holder || '', isHere(a) ? a.status : `${a.status} ${dayText(a.goneDate)}${a.goneAmount ? `, ${rupees(a.goneAmount)}` : ''}`, a.condition, a.dueDate ? `${a.dueKind}: ${dayText(a.dueDate)}` : '']; }),
+    total: ['', kept.length < list.length ? 'TOTAL, without sold, lost and scrapped' : 'TOTAL', '', '', '', sum('qty'), '', sum('cost'), sum('repairs'), payments.recorded ? payments.paid : null, payments.knownCount ? payments.knownLeft : null, `${payments.unrecorded} not recorded`, '', '', '', '', '', ''],
   };
 }

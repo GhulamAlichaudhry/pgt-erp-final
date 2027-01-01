@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { cleanInstallment, cleanLoan, INSTALLMENT_HEAD, installmentDesc, installmentDue, loanProgress, nextMonth } from '../../frontend/src/lib/installments.js';
 import { companyProfit, LOAN_PAYMENTS } from '../../frontend/src/lib/companyProfit.js';
-import { assetNeeds, assetTable } from '../../frontend/src/lib/assets.js';
+import { ASSET_CATEGORIES, assetNeeds, assetPaymentSummary, assetPaymentTotals, assetTable } from '../../frontend/src/lib/assets.js';
 import { withDetails } from '../lib/assetRows.js';
 import { TABLES } from '../lib/backup.js';
 
@@ -101,7 +101,7 @@ test('each asset comes with its loan and installments, and the register adds the
   assert.equal(data[1].loan.bank, 'Meezan Bank');
   assert.equal(data[1].installmentsPaid, 300000);
   const table = assetTable(data);
-  const col = table.cols.findIndex(([n]) => n === 'Installments');
+  const col = table.cols.findIndex(([n]) => n === 'Payments recorded');
   assert.ok(table.rows.every(r => r.length === table.cols.length) && table.total.length === table.cols.length);
   assert.equal(table.total[col], 300000);
 });
@@ -142,4 +142,33 @@ test('what is left of the price counts the down payment and every payment, recor
 test('a person is never reminded, whatever the day', () => {
   assert.equal(installmentDue(seller, [], '2026-12-20'), null);
   assert.deepEqual(assetNeeds({ status: 'In use', loan: seller, installments: [] }, { today: '2026-12-28' }), []);
+});
+
+test('every asset category uses the same purchase-payment summary, including record-only payments', () => {
+  for (const category of [...ASSET_CATEGORIES, '22 W Vehicle', 'Custom category']) {
+    const item = { category, cost: 700000, supplier: 'Merchant' };
+    assert.deepEqual(assetPaymentSummary(item), { key: 'unrecorded', label: 'Not recorded', paid: null, left: null, seller: 'Merchant' });
+    const partial = { ...item, loan: { kind: 'person', bank: 'Merchant', price: 700000 }, installments: [{ kind: 'down', amount: 200000, recordOnly: true }, { amount: 100000 }] };
+    assert.deepEqual(assetPaymentSummary(partial), { key: 'pending', label: 'Part paid', paid: 300000, left: 400000, seller: 'Merchant' });
+    assert.equal(assetPaymentSummary({ ...partial, installments: [...partial.installments, { amount: 400000 }] }).label, 'Fully paid');
+    assert.equal(assetPaymentSummary({ ...partial, loan: { ...partial.loan, closed: true } }).key, 'review');
+    assert.equal(assetPaymentSummary({ ...partial, installments: [{ amount: 750000 }] }).key, 'review');
+  }
+});
+
+test('register totals and exports distinguish an unknown payment history from a recorded zero balance', () => {
+  const rows = [
+    { id: 1, name: 'Furniture', category: 'Furniture', cost: 700000, qty: 1, status: 'In use' },
+    { id: 2, name: 'Laptop', category: 'Computers & printers', qty: 1, status: 'In use', loan: { kind: 'person', bank: 'Shop', price: 100000 }, installments: [{ kind: 'down', amount: 100000, recordOnly: true }] },
+    { id: 3, name: 'Equipment', category: 'Office equipment', qty: 1, status: 'In use', loan: { bank: 'Bank', monthly: 5000 }, installments: [pay('2026-12', 5000)] },
+  ];
+  assert.deepEqual(assetPaymentTotals(rows), { records: 3, recorded: 2, unrecorded: 1, paid: 105000, knownLeft: 0, knownCount: 1 });
+  const table = assetTable(rows);
+  const col = name => table.cols.findIndex(([n]) => n === name);
+  assert.equal(table.rows[0][col('Recorded balance')], null);
+  assert.equal(table.rows[1][col('Recorded balance')], 0);
+  assert.equal(table.rows[2][col('Recorded balance')], null);
+  assert.equal(table.total[col('Payments recorded')], 105000);
+  assert.equal(table.total[col('Payment status')], '1 not recorded');
+  assert.ok(table.rows.every(r => r.length === table.cols.length) && table.total.length === table.cols.length);
 });

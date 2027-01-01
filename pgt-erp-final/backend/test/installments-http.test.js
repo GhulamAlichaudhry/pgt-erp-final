@@ -145,6 +145,30 @@ if (!safeThrowaway) {
     made.push(bare.body.data.id);
     assert.equal((await call(accounts, 'POST', `/assets/${bare.body.data.id}/installments`, { paidOn: today, amount: 1 })).status, 400);
 
+    // Revo's seller/payment history pattern is available to every kind of asset.
+    // An old purchase can establish its plan and first verified payment in one request.
+    for (const category of ['Building & land', 'Furniture', 'Computers & printers', 'Tools & machinery', 'Custom equipment']) {
+      const asset = await call(ops, 'POST', '/assets', { name: `Test truck history ${category}`, category, cost: 100000 });
+      assert.equal(asset.status, 201);
+      const aid = asset.body.data.id;
+      made.push(aid);
+      const historical = { paidOn: '2025-02-01', amount: 30000, kind: 'down', recordOnly: true };
+      const plan = { kind: 'person', bank: 'Verified seller', price: 100000, initialPayment: historical };
+      const invalid = await call(accounts, 'PUT', `/assets/${aid}/loan`, { ...plan, initialPayment: { ...historical, paidOn: 'bad-date' } });
+      assert.equal(invalid.status, 400);
+      assert.equal(await prisma.vehicleLoan.findUnique({ where: { assetId: aid } }), null);
+      const result = await call(accounts, 'PUT', `/assets/${aid}/loan`, plan);
+      assert.equal(result.status, 200);
+      assert.equal(result.body.expense, null);
+      assert.equal(result.body.installment.paidOn, '2025-02-01');
+      assert.equal(result.body.data.installmentsPaid, 30000);
+      assert.equal((await call(accounts, 'PUT', `/assets/${aid}/loan`, plan)).status, 409);
+      const later = await call(accounts, 'POST', `/assets/${aid}/installments`, { paidOn: '2025-03-01', amount: 70000, recordOnly: false });
+      assert.equal(later.status, 201);
+      assert.deepEqual([later.body.expense.cat, later.body.expense.date, later.body.expense.amt], [INSTALLMENT_HEAD, '2025-03-01', 70000]);
+      assert.equal(later.body.data.installmentsPaid, 100000);
+    }
+
     // Everyone who can see assets sees the loan and its installments
     const list = await call(ops, 'GET', '/assets');
     const row = list.body.data.find(a => a.id === id);
