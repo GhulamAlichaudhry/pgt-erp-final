@@ -85,6 +85,14 @@ html[data-dash=dark] .dv-hero{box-shadow:inset 0 0 0 1px #243558}
 .dv .dv-money:not(:disabled):hover{transform:translateY(-3px)}
 .dv .dv-money.in{background:linear-gradient(140deg,#0B7F63,#0B7F63)}
 .dv .dv-money.out{background:linear-gradient(140deg,#991B1B,#991B1B)}
+.dv .dv-money.as{background:linear-gradient(140deg,#3730A3,#5B21B6)}
+.dv-abar{display:flex;gap:2px;height:8px;border-radius:99px;overflow:hidden;background:#FFFFFF26;margin-top:12px}
+.dv-abar i{display:block;height:100%;min-width:3px;animation:dvGrow .9s cubic-bezier(.2,.8,.2,1) both;transform-origin:left}
+.dv-aleg{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:8px;font-size:12px;color:#FFFFFFE0;text-align:left}
+.dv-aleg span{display:inline-flex;align-items:center;gap:5px}
+.dv-aleg i{width:8px;height:8px;border-radius:3px;display:inline-block}
+@keyframes dvGrow{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+@media (prefers-reduced-motion:reduce){.dv-abar i{animation:none}}
 .dv-money .l{display:flex;justify-content:space-between;align-items:center;font-size:13px;font-weight:500}
 .dv-money .v{font-family:'Sora',sans-serif;font-size:20px;font-weight:700;letter-spacing:-.6px;margin:10px 0 4px;overflow-wrap:anywhere}
 .dv-money .s{font-size:13px;color:#FFFFFFD9}
@@ -131,6 +139,7 @@ html[data-dash=dark] .dv-hero{box-shadow:inset 0 0 0 1px #243558}
   .dv-stop b{font-size:13px}
   .dv-grid{grid-template-columns:minmax(0,1fr)}
   .dv-cash{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .dv .dv-money.as{grid-column:1/-1}
   .dv .dv-money{padding:14px}.dv-money .v{font-size:16px}
 }
 /* Profit block (Dec 2026): one figure, a bar from trip profit to company profit, then three tiles. Layout only. */
@@ -311,6 +320,27 @@ function Ring({ rows, big, small }) {
   );
 }
 
+// Total assets card, beside receivable and payable: value at cost, with a small bar of what it is made of.
+const ASSET_TONES = ['#FDE68A', '#93C5FD', '#6EE7B7', '#F9A8D4'];
+function AssetMoney({ assets, pkr, onClick }) {
+  const cats = assets.cats || [];
+  const top = cats.slice(0, 3);
+  const rest = cats.slice(3).reduce((s, c) => s + c.c, 0);
+  const parts = rest > 0 ? [...top, { l: 'Other', c: rest }] : top;
+  const total = parts.reduce((s, c) => s + c.c, 0);
+  return (
+    <button type="button" className="dv-money as" disabled={!onClick} onClick={onClick}>
+      <span className="l">Total assets<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 21h18M5 21V9l7-5 7 5v12M9 21v-6h6v6" /></svg></span>
+      <span className="v">{pkr(assets.cost)}</span>
+      <span className="s">{assets.items.toLocaleString('en-PK')} {assets.items === 1 ? 'item' : 'items'} PGT owns, at the price paid</span>
+      {total > 0 && <>
+        <span className="dv-abar" aria-hidden="true">{parts.map((c, i) => <i key={c.l} style={{ width: `${c.c / total * 100}%`, background: ASSET_TONES[i] }} />)}</span>
+        <span className="dv-aleg">{parts.map((c, i) => <span key={c.l}><i style={{ background: ASSET_TONES[i] }} />{c.l} {Math.round(c.c / total * 100)}%</span>)}</span>
+      </>}
+    </button>
+  );
+}
+
 export default function DashboardView({
   filter, kpis, chartMonths, monthData, statuses, tripTotal, periodLbl, rev, avgTrip, expected, billedCount,
   assets, topClients, alerts, quick, recentTrips, StatusBadge, can, go, pkr, fmtAmt,
@@ -428,6 +458,7 @@ export default function DashboardView({
               <span className="v">{k.value}</span><span className="s">{k.sub}</span>
             </button>
           ))}
+          {assets.items > 0 && <AssetMoney assets={assets} pkr={pkr} onClick={open('assets')} />}
         </div>
         <section className="dv-c">
           <div className="dv-ch"><h2>PGT assets</h2><All pg="assets" /></div>

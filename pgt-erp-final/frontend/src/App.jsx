@@ -1590,7 +1590,7 @@ const Dashboard = ({trips: recentTrips,clients,vendors,assetBook,expenses=[],pay
       statuses={statuses} tripTotal={tripTotal}
       periodLbl={dPeriodLbl} rev={rev} avgTrip={billedTrips.length?pkr(Math.round(prof/billedTrips.length)):"—"}
       expected={expectedProfit(fdTrips)} billedCount={billedTrips.length}
-      assets={{items:owned.items,cost:owned.cost,rows:owned.byStatus.map((s,i)=>({l:s.name,n:s.items,c:["#22C55E","#3B82F6","#F59E0B"][i]}))}}
+      assets={{items:owned.items,cost:owned.cost,cats:owned.byCategory.filter(c=>c.cost>0).sort((x,y)=>y.cost-x.cost).map(c=>({l:c.name,c:c.cost,n:c.items})),rows:owned.byStatus.map((s,i)=>({l:s.name,n:s.items,c:["#22C55E","#3B82F6","#F59E0B"][i]}))}}
       topClients={topC}
       alerts={[
         ...agentAlerts.map(a => ({ t: a.level === 'err' ? 'err' : 'warn', m: a.message, pg: a.page })),
