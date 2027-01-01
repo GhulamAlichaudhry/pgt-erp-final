@@ -206,6 +206,48 @@ html[data-dash=dark] .dv-hero{box-shadow:inset 0 0 0 1px #243558}
   .dv table[data-cards] td:nth-child(2){font-size:14px;color:inherit;padding-right:0}
 }
 @media(prefers-reduced-motion:reduce){.dv-draw,.dv-lane::after{animation:none}.dv .dv-money{transition:none}}
+
+/* Hero (Jan 2027): figure and three stats on one line, then two equal glass cards:
+   where trip profit goes, and a smaller trend chart. Layout only, no figures change. */
+.dv-hb2{padding:24px 24px 20px}
+.dv-head{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:18px 32px}
+.dv-head .dv-big{margin:6px 0 12px}
+.dv-stats{display:flex;border-radius:18px;background:#FFFFFF0D;border:1px solid #FFFFFF1A}
+.dv-stats>div{padding:13px 20px;min-width:0}
+.dv-stats>div+div{border-left:1px solid #FFFFFF1A}
+.dv-stats span{display:block;font-size:13px;color:#B6C0D3}
+.dv-stats b{display:block;margin-top:4px;font-family:'Sora',sans-serif;font-size:17px;font-weight:600;color:#fff;white-space:nowrap}
+.dv-stats small{display:block;margin-top:1px;font-size:12px;color:#94A3B8}
+.dv-pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:16px;margin-top:20px;align-items:stretch}
+.dv-glass{padding:16px 18px;border-radius:18px;background:#FFFFFF0B;border:1px solid #FFFFFF1A;min-width:0;display:flex;flex-direction:column}
+.dv-gh{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px 14px;margin-bottom:12px}
+.dv-gh h3{font-family:'Sora',sans-serif;font-size:14px;font-weight:600;color:#fff;margin:0}
+.dv-gh>span{font-family:'Sora',sans-serif;font-size:14px;font-weight:600;color:#E2E8F0}
+.dv-gh .dv-key{margin:0;justify-content:flex-start}
+.dv-flow2 .dv-bar{margin:0 0 14px}
+.dv-costs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.dv-costs>div{padding:9px 11px;border-radius:12px;background:#FFFFFF08;min-width:0}
+.dv-costs span{display:flex;align-items:center;gap:7px;font-size:12.5px;color:#B6C0D3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dv-costs i,.dv-keep i{width:8px;height:8px;border-radius:3px;flex-shrink:0;display:inline-block}
+.dv-costs b{display:block;margin-top:3px;font-family:'Sora',sans-serif;font-size:14px;font-weight:600;color:#FECACA;white-space:nowrap}
+.dv-keep{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:auto;padding-top:12px;border-top:1px dashed #FFFFFF2E}
+.dv-flow2 .dv-costs+.dv-keep{margin-top:12px}
+.dv-keep span{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:600;color:#fff}
+.dv-keep b{font-family:'Sora',sans-serif;font-size:17px;font-weight:700;color:#3DE0AC;white-space:nowrap}
+.dv-flow2 .dv-note{display:flex;gap:7px;align-items:flex-start;margin:10px 0 0;padding:7px 10px;border-radius:10px;background:#FFB02014;color:#FDE68A;font-size:12px;line-height:1.45;max-width:none}
+.dv-flow2 .dv-note svg{flex-shrink:0;margin-top:1px}
+.dv-trend{justify-content:space-between}
+@media(max-width:1100px){.dv-pair{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:900px){.dv-head{align-items:flex-start}.dv-stats{width:100%}.dv-stats>div{flex:1}}
+@media(max-width:640px){
+  .dv-hb2{padding:18px 14px 14px}
+  .dv-stats{flex-wrap:wrap}
+  .dv-stats>div{flex:1 1 50%;padding:11px 13px}
+  .dv-stats>div:last-child{flex-basis:100%;border-left:0;border-top:1px solid #FFFFFF1A}
+  .dv-stats b{font-size:15px}
+  .dv-glass{padding:14px 13px}
+  .dv-costs b{font-size:13px}
+}
 `;
 
 const SERIES = [
@@ -227,7 +269,7 @@ function useDark() {
   return [dark, d => setTheme(d ? 'dark' : 'light')];
 }
 
-function TrendChart({ data, fmt }) {
+function TrendChart({ data, fmt, height = 232 }) {
   const box = useRef(null);
   const gid = useId().replace(/:/g, '');
   const [w, setW] = useState(600);
@@ -238,7 +280,7 @@ function TrendChart({ data, fmt }) {
     ro.observe(box.current);
     return () => ro.disconnect();
   }, []);
-  const H = 232, L = 44, R = 20, T = 14, B = 28;
+  const H = height, L = 44, R = 20, T = 14, B = 28;
   const vals = data.flatMap(d => SERIES.map(s => Number(d[s.k]) || 0));
   const lo = Math.min(0, ...vals), hi = Math.max(1, ...vals);
   const rough = (hi - lo) / 3;
@@ -388,16 +430,26 @@ export default function DashboardView({
             </button>
           </div>
         </div>
-        <div className="dv-hb">
-          <div className="dv-sum">
-            <div className="dv-lab"><span>Company profit</span><span className="dv-per">{periodLbl === 'All Time' ? 'All time' : periodLbl}</span></div>
-            <button type="button" className="dv-big" style={{ fontSize: `clamp(30px, ${(45 / Math.max(profit.value.length, 11)).toFixed(2)}vw, 52px)` }} disabled={!open('trips')} onClick={open('trips')}>{profit.value}</button>
-            <div className="dv-chips">
-              <span className={`dv-chip ${profit.neg ? 'b' : 'g'}`}><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={profit.neg ? 'M3 7l7 7 4-4 7 7M21 11v6h-6' : 'M3 17l7-7 4 4 7-7M21 13V7h-6'} /></svg>{profit.margin}% trip margin</span>
-              <span className="dv-chip">{billedCount.toLocaleString('en-PK')} of {filter.count.toLocaleString('en-PK')} trips completed</span>
+        <div className="dv-hb2">
+          <div className="dv-head">
+            <div className="dv-sum">
+              <div className="dv-lab"><span>Company profit</span><span className="dv-per">{periodLbl === 'All Time' ? 'All time' : periodLbl}</span></div>
+              <button type="button" className="dv-big" style={{ fontSize: `clamp(30px, ${(45 / Math.max(profit.value.length, 11)).toFixed(2)}vw, 52px)` }} disabled={!open('trips')} onClick={open('trips')}>{profit.value}</button>
+              <div className="dv-chips">
+                <span className={`dv-chip ${profit.neg ? 'b' : 'g'}`}><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={profit.neg ? 'M3 7l7 7 4-4 7 7M21 11v6h-6' : 'M3 17l7-7 4 4 7-7M21 13V7h-6'} /></svg>{profit.margin}% trip margin</span>
+                <span className="dv-chip">{billedCount.toLocaleString('en-PK')} of {filter.count.toLocaleString('en-PK')} trips completed</span>
+              </div>
             </div>
+            <div className="dv-stats">
+              <div><span>Revenue</span><b>{pkr(rev)}</b></div>
+              <div><span>Profit per trip</span><b>{avgTrip}</b></div>
+              <div title="From trips that are booked or in transit"><span>Expected profit</span><b>{pkr(expected)}</b><small>Booked and in transit</small></div>
+            </div>
+          </div>
 
-            <div className="dv-flow" aria-label="From trip profit to company profit">
+          <div className="dv-pair">
+            <div className="dv-glass dv-flow2" aria-label="From trip profit to company profit">
+              <div className="dv-gh"><h3>Where trip profit goes</h3><span>{profit.trip}</span></div>
               {(() => {
                 // Only a picture of the figures below; every amount comes from the dashboard as it is.
                 const trip = Number(profit.tripN) || 0, net = Number(profit.net) || 0;
@@ -411,26 +463,21 @@ export default function DashboardView({
                   </div>
                 );
               })()}
-              <div className="dv-row top"><span><i style={{ background: '#fff' }} />Trip profit</span><b>{profit.trip}</b></div>
-              {profit.costs.map(([label, v], i) => (
-                <div className="dv-row" key={label}><span><i style={{ background: ['#F87171', '#FB923C', '#FBBF24', '#C084FC'][i % 4] }} />{label}</span><b className="neg">{v < 0 ? '+' : '−'} {pkr(Math.abs(v))}</b></div>
-              ))}
-              <div className="dv-row total"><span><i style={{ background: '#3DE0AC' }} />Company profit</span><b>{profit.value}</b></div>
+              <div className="dv-costs">
+                {profit.costs.map(([label, v], i) => (
+                  <div key={label}><span><i style={{ background: ['#F87171', '#FB923C', '#FBBF24', '#C084FC'][i % 4] }} />{label}</span><b>{v < 0 ? '+' : '−'} {pkr(Math.abs(v))}</b></div>
+                ))}
+              </div>
+              <div className="dv-keep"><span><i style={{ background: '#3DE0AC' }} />Company profit</span><b>{profit.value}</b></div>
               {(profit.missing || profit.noPayroll) && (
-                <div className="dv-note"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 8h.01M11 12h1v5h1" /></svg>
+                <div className="dv-note"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 8h.01M11 12h1v5h1" /></svg>
                   <span>{profit.missing || 'No payroll recorded in this period, so no salaries are subtracted.'}</span></div>
               )}
             </div>
-
-            <div className="dv-tiles">
-              <div><span>Revenue</span><b>{pkr(rev)}</b></div>
-              <div><span>Profit per trip</span><b>{avgTrip}</b></div>
-              <div title="From trips that are booked or in transit"><span>Expected profit</span><b>{pkr(expected)}</b><small>Booked and in transit</small></div>
+            <div className="dv-glass dv-trend">
+              <div className="dv-gh"><h3>Revenue, cost and profit</h3><div className="dv-key">{SERIES.map(s => <span key={s.k}><i style={{ background: s.c }} />{s.l}</span>)}</div></div>
+              {chartMonths.length ? <TrendChart data={chartMonths} fmt={fmtAmt} height={190} /> : <div style={{ padding: '60px 0', textAlign: 'center', color: '#B6C0D3', fontSize: 14 }}>No trips in this period.</div>}
             </div>
-          </div>
-          <div style={{ minWidth: 0 }}>
-            <div className="dv-key">{SERIES.map(s => <span key={s.k}><i style={{ background: s.c }} />{s.l}</span>)}</div>
-            {chartMonths.length ? <TrendChart data={chartMonths} fmt={fmtAmt} /> : <div style={{ padding: '70px 0', textAlign: 'center', color: '#B6C0D3', fontSize: 14 }}>No trips in this period.</div>}
           </div>
         </div>
         <div className="dv-mos" style={{ '--n': Math.max(monthData.length, 1) }}>
