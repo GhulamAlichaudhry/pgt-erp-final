@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import * as API from '../api.js';
 import NavIcon from '../lib/NavIcon.jsx';
 import { EN, UR, UI } from '../lib/askLabels.js';
+import { transcriptFromResults, voiceDecision, localeFor } from '../lib/voiceInput.js';
 import { payrollNote } from '../lib/payrollMonth.js';
 
 const CSS = `
@@ -64,12 +65,19 @@ const CSS = `
 @keyframes aqp{0%{box-shadow:0 0 0 0 #991B1B80}100%{box-shadow:0 0 0 16px #991B1B00}}
 .aq-hear{font-size:14px;color:#0D1A33;padding:2px 6px 9px;min-height:30px}
 .aq-hint{font-size:13px;color:#92400E;padding:2px 6px 9px}
+.aq-voice-options{display:flex;gap:8px;align-items:center;justify-content:space-between;font-size:12px;color:#64748B;margin:0 3px 7px;flex-wrap:wrap}
+.aq-voice-options label{display:flex;align-items:center;gap:5px;cursor:pointer}
+.aq-voice-options input{width:15px;height:15px;flex:none;padding:0;accent-color:#1D4ED8}
+.aq-hear{background:#EFF6FF;border-radius:9px;padding:8px 10px;margin-bottom:7px}
+.aq-text.direct{margin:0 0 12px;border-left:3px solid #FFB020;font-size:15px}
+.aq-examples{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+.aq-examples button{border:1px solid #D5DDE9;background:#fff;border-radius:9px;padding:7px 9px;font-size:12px;color:#1E40AF}
 @media(max-width:360px){.aq-tiles{grid-template-columns:repeat(3,minmax(0,1fr))}.aq-card.lead b{font-size:26px}.aq-card b{font-size:16px}}
 @media(max-width:480px){.aq .aq-t th,.aq .aq-t td{padding:8px 7px}.aq .aq-t th:first-child,.aq .aq-t td:first-child{padding-inline-start:14px}.aq .aq-t th:last-child,.aq .aq-t td:last-child{padding-inline-end:14px}.aq .aq-t td.wide{min-width:86px}}
 @media(prefers-reduced-motion:reduce){.aq-mic.live{animation:none}}
 `;
 
-const PRESETS = ['today', 'yesterday', '7d', '15d', '30d', 'month', 'lastmonth', 'year', '365d'];
+const PRESETS = ['today', 'yesterday', '7d', '15d', '30d', 'month', 'lastmonth', 'year', 'lastyear', '365d', 'all'];
 const ICON = { overview: 'dashboard', trips: 'trips', expenses: 'expenses', received: 'down', paid: 'up', profit: 'reports', receivables: 'clients', payables: 'vendors', cash: 'expenses', staff: 'staff', assets: 'assets' };
 const GLYPH = {
   mic: 'M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3',
@@ -128,7 +136,7 @@ function Report({ report, ui, labels }) {
   const title = report.party || ui.topics[report.topic] || '';
   return (
     <>
-      <div className="aq-h"><h3>{title}</h3><span><bdi>{report.asOf ? ui.asOf : report.period}</bdi></span></div>
+      <div className="aq-h"><h3>{title}</h3><span><bdi>{report.asOf ? ui.asOf+' '+report.asOf : report.period}</bdi></span></div>
       <div className="aq-cards">
         {report.cards.map((c, i) => {
           const change = c.prev ? Math.round(((c.value - c.prev) / Math.abs(c.prev)) * 100) : null;
@@ -145,14 +153,14 @@ function Report({ report, ui, labels }) {
       {report.warning === 'noPayroll' && <div className="aq-note">{ui.noPayroll}</div>}
       {report.warning === 'missingPayroll' && <div className="aq-note">{payrollNote(report.missingPayroll, ui.lang)}</div>}
       {report.truncated && <div className="aq-note">{ui.capped}</div>}
-      {report.topic !== 'cash' && !report.tables.some(t => t.rows.length) && <div className="aq-note">{ui.empty}</div>}
+      {report.topic !== 'cash' && !report.cards.some(c=>c.value!==0) && !report.tables.some(t => t.rows.length) && <div className="aq-note">{ui.empty}</div>}
       {report.tables.map(t => <DataTable key={`${report.topic}-${report.from}-${report.to}-${t.id}`} table={t} ui={ui} labels={labels} />)}
     </>
   );
 }
 
 function Panel({ status, onClose, onNavigate, canOpen }) {
-  const [lang, setLang] = useState(() => (store.get('pgt_ask_lang') === 'en' ? 'en' : 'ur'));
+  const [lang, setLang] = useState(() => (store.get('pgt_ask_lang') === 'ur' ? 'ur' : 'en'));
   const [aloud, setAloud] = useState(() => store.get('pgt_ask_aloud') !== 'off');
   const [preset, setPreset] = useState('today');
   const [dates, setDates] = useState({ from: '', to: '' });
@@ -160,6 +168,7 @@ function Panel({ status, onClose, onNavigate, canOpen }) {
   const [result, setResult] = useState(null);
   const [busy, setBusy] = useState(false);
   const [input, setInput] = useState('');
+  const [autoVoice, setAutoVoice] = useState(() => store.get('pgt_voice_auto') !== 'off');
   const [listening, setListening] = useState(''); // '' | 'wait' | 'on'
   const [heard, setHeard] = useState('');
   const [hint, setHint] = useState('');
@@ -168,7 +177,8 @@ function Panel({ status, onClose, onNavigate, canOpen }) {
   const mic = useRef(null);
   const body = useRef(null);
   const field = useRef(null);
-  const typed = useRef(false);
+  const spokenInput = useRef(false);
+  const activeMic = useRef(null);
   const ui = UI[lang];
   const answerLang = result?.lang || lang;
   const topics = status.topics?.length ? status.topics : ['overview'];
@@ -178,9 +188,11 @@ function Panel({ status, onClose, onNavigate, canOpen }) {
     if (!window.speechSynthesis || !text) return;
     hush();
     const voice = voiceFor(inLang);
-    if (!voice) { setHint(ui.noVoice); return; }
-    const u = new SpeechSynthesisUtterance(text);
-    u.voice = voice; u.lang = voice.lang;
+    if (!voice && inLang==='ur') { setHint(ui.noVoice); return; }
+    const u = new SpeechSynthesisUtterance(text.replace(/\bRs\s*/gi,inLang==='ur'?'':'rupees '));
+    if(voice)u.voice=voice;
+    u.lang=voice?.lang || localeFor(inLang); u.rate=.94;
+    u.onerror=e=>{if(!['canceled','interrupted'].includes(e.error))setHint(ui.noVoice)};
     window.speechSynthesis.speak(u);
   };
 
@@ -212,7 +224,7 @@ function Panel({ status, onClose, onNavigate, canOpen }) {
     const question = String(text || '').trim();
     if (!question) return;
     setInput('');
-    const data = await run(question, () => API.askAgent(question, history.current.slice(-8), { lang, preset: preset === 'custom' ? 'today' : preset }));
+    const data = await run(question, () => API.askAgent(question, history.current.slice(-8), { lang, ...period(), spoken:!!spoken }));
     if (!data) return;
     history.current.push({ role: 'user', content: question }, { role: 'assistant', content: data.answer });
     if (data.report) {
@@ -221,42 +233,49 @@ function Panel({ status, onClose, onNavigate, canOpen }) {
       else if (data.report.preset && data.report.from) { setPreset('custom'); setDates({ from: data.report.from, to: data.report.to }); }
     }
     if (spoken && aloud) say(data.answer, data.lang || lang);
+    spokenInput.current=false;
   };
 
-  // Where the page may not use the microphone, the phone keyboard's own microphone still works: open the keyboard and say so.
-  const useKeyboard = message => { typed.current = true; setHint(message); field.current?.focus(); };
+  // A clear final transcript can be sent hands-free; ambiguous or partial
+  // speech remains editable. No microphone error permanently disables retry.
+  const useKeyboard = message => { setHint(message); field.current?.focus(); };
   const listen = () => {
-    if (listening) { mic.current?.stop(); return; }
-    if (!Recognition || typed.current) { useKeyboard(ui.noMic); return; }
-    hush(); setHint(''); setHeard('');
+    if (listening) { activeMic.current?.stop(); return; }
+    if (!Recognition) { useKeyboard(ui.noMic); return; }
+    hush(); setHint(''); setHeard(''); spokenInput.current=false;
     const r = new Recognition();
-    r.lang = lang === 'ur' ? 'ur-PK' : 'en-US';
-    r.interimResults = true;
-    r.maxAlternatives = 1;
-    let text = '';
-    let problem = '';
-    let done = false;
+    r.lang = localeFor(lang);
+    r.interimResults = true; r.continuous = false; r.maxAlternatives=3;
+    let transcript={text:'',final:'',complete:false,confidence:null}, problem='', done=false;
+    let waiting, speaking, stopping;
+    const cleanup=()=>{clearTimeout(waiting);clearTimeout(speaking);clearTimeout(stopping);};
     const finish = () => {
-      if (done) return;
-      done = true;
-      clearTimeout(waiting);
-      mic.current = null; setListening(''); setHeard('');
-      if (text) ask(text, true);
-      else if (problem === 'not-allowed') useKeyboard(ui.micBlocked);
-      else if (problem === 'network') setHint(ui.micNetwork);
-      else if (problem === 'aborted') setHint('');
-      else if (problem && problem !== 'no-speech') useKeyboard(ui.noMic);
+      if(done)return;
+      done=true; cleanup(); mic.current=null; activeMic.current=null;
+      setListening(''); setHeard('');
+      const decision=voiceDecision(transcript,{auto:autoVoice,error:problem});
+      if(decision.action==='ask') { ask(decision.text,true); return; }
+      if(decision.action==='review') {
+        spokenInput.current=true; setInput(decision.text);
+        setHint(lang==='ur'?'سوال چیک کریں، ضرورت ہو تو درست کریں، پھر پوچھیں۔':'Check what I heard. Edit it if needed, then press Ask.');
+        field.current?.focus(); return;
+      }
+      if(problem==='not-allowed'||problem==='service-not-allowed')useKeyboard(ui.micBlocked);
+      else if(problem==='network')setHint(ui.micNetwork);
+      else if(problem==='aborted')setHint('');
+      else if(problem==='silent'||problem==='audio-capture'||problem==='failed')useKeyboard(ui.noMic);
       else setHint(ui.heardNothing);
     };
-    // Some in-app browsers accept start() and then never listen or report an error.
-    const waiting = setTimeout(() => { problem = 'silent'; finish(); try { r.abort(); } catch { /* already closed */ } }, 10000);
-    r.onstart = () => { clearTimeout(waiting); if (!done) setListening('on'); };
-    r.onresult = e => { clearTimeout(waiting); text = [...e.results].map(x => x[0].transcript).join(' ').trim(); setHeard(text); };
-    r.onerror = e => { problem = e.error || 'failed'; if (problem !== 'no-speech') finish(); };
-    r.onend = finish;
-    mic.current = r;
-    setListening('wait');
-    try { r.start(); } catch { problem = 'failed'; finish(); }
+    const stop=()=>{try{r.stop()}catch{finish();return;} clearTimeout(stopping);stopping=setTimeout(()=>{problem=problem||'silent';finish();try{r.abort()}catch{}},3000);};
+    const cancel=()=>{done=true;cleanup();r.onend=null;r.onerror=null;r.onresult=null;try{r.abort()}catch{};mic.current=null;activeMic.current=null;};
+    activeMic.current={stop,cancel};
+    waiting=setTimeout(()=>{problem='silent';finish();try{r.abort()}catch{}},10000);
+    r.onstart=()=>{clearTimeout(waiting);if(!done){setListening('on');speaking=setTimeout(stop,30000);}};
+    r.onresult=e=>{if(done)return;clearTimeout(waiting);transcript=transcriptFromResults(e.results);setHeard(transcript.text);};
+    r.onerror=e=>{problem=e.error||'failed';finish();};
+    r.onend=finish;
+    mic.current=r;setListening('wait');
+    try{r.start();}catch{problem='failed';finish();}
   };
 
   useEffect(() => {
@@ -264,12 +283,13 @@ function Panel({ status, onClose, onNavigate, canOpen }) {
     window.speechSynthesis?.getVoices?.(); // voices load in the background on first use
     const esc = e => { if (e.key === 'Escape') onClose(); };
     window.addEventListener('keydown', esc);
-    return () => { window.removeEventListener('keydown', esc); ticket.current += 1; if (mic.current) { mic.current.onend = null; mic.current.onerror = null; mic.current.abort(); } hush(); };
+    return () => { window.removeEventListener('keydown', esc); ticket.current += 1; activeMic.current?.cancel(); hush(); };
     // Runs once when the panel opens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const switchLang = () => {
+    activeMic.current?.cancel(); setListening(''); setHeard(''); hush();
     const next = lang === 'ur' ? 'en' : 'ur';
     setLang(next); store.set('pgt_ask_lang', next); setHint('');
     quick(topics.includes(topic) ? topic : 'overview', period(), next);
@@ -306,9 +326,11 @@ function Panel({ status, onClose, onNavigate, canOpen }) {
             {topics.map(t => <button type="button" key={t} className={topic === t && !result?.report?.party ? 'on' : ''} aria-pressed={topic === t && !result?.report?.party} onClick={() => quick(t, period())}><TopicIcon topic={t} />{ui.topics[t]}</button>)}
           </div>
           <div aria-live="polite" style={{ opacity: busy && result ? 0.45 : 1 }}>
+            {!result?.question&&!busy&&<div className="aq-examples">{(lang==='ur'?['اس مہینے کا منافع؟','ابھی کتنے ٹرپس راستے میں ہیں؟','اثاثوں کی قیمت کیا ہے؟']:['Profit this month','How many trips are on the road now?','What are our assets worth?']).map(q=><button type="button" key={q} onClick={()=>ask(q,false)}>{q}</button>)}</div>}
             {result?.question && <div className="aq-q"><bdi>“{result.question}”</bdi></div>}
             {!result && busy && <div className="aq-q">{ui.loading}</div>}
             {result && !result.report && <div className="aq-text" dir="auto">{result.answer}</div>}
+            {result?.report && result.question && <div className="aq-text direct" dir="auto">{result.answer}</div>}
             {result?.report && <div dir={answerLang === 'ur' ? 'rtl' : 'ltr'}><Report report={result.report} ui={shownUi} labels={answerLang === 'ur' ? UR : EN} /></div>}
             {(result?.tables || []).map((t, i) => <DataTable key={i} table={{ id: t.title, total: t.rows.length, ...t }} ui={shownUi} labels={EN} />)}
             <div className="aq-links">{pages.filter(p => canOpen?.(p)).map(p => <button type="button" key={p} onClick={() => { onClose(); onNavigate?.(p); }}>{ui.open}: {{ dashboard: 'Dashboard', trips: 'Log Book', expenses: 'Cash Flow', clients: 'Clients', vendors: 'Vendors', reports: 'Reports', assets: 'Assets', staff: 'Staff', fbr: 'FBR' }[p] || p}</button>)}</div>
@@ -317,9 +339,10 @@ function Panel({ status, onClose, onNavigate, canOpen }) {
         <div className="aq-foot">
           {listening && <div className="aq-hear" dir="auto">{heard || (listening === 'on' ? ui.listening : ui.micWait)}</div>}
           {!listening && hint && <div className="aq-hint" role="status">{hint}</div>}
-          <form onSubmit={e => { e.preventDefault(); ask(input, false); }}>
+          <div className="aq-voice-options"><span>{lang==='ur'?'مائیک: اردو (پاکستان)':'Mic: English (South Asia)'}</span><label><input type="checkbox" checked={autoVoice} onChange={e=>{setAutoVoice(e.target.checked);store.set('pgt_voice_auto',e.target.checked?'on':'off')}}/>{lang==='ur'?'واضح آواز خود بھیجیں':'Auto-send clear voice'}</label></div>
+          <form onSubmit={e => { e.preventDefault(); if(listening){activeMic.current?.cancel();setListening('');setHeard('');} ask(input, spokenInput.current); }}>
             <input ref={field} value={input} onChange={e => setInput(e.target.value)} placeholder={ui.ask} aria-label={ui.ask} dir="auto" maxLength={500} />
-            {input.trim()
+            {input.trim() && !listening
               ? <button type="submit" className="aq-go" aria-label={ui.send}><Glyph d="send" size={22} /></button>
               : <button type="button" className={`aq-mic ${listening === 'on' ? 'live' : ''}`} onClick={listen} aria-label={listening ? ui.stop : ui.tapMic}><Glyph d={listening ? 'stop' : 'mic'} size={24} /></button>}
           </form>

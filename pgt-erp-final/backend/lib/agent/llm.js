@@ -116,6 +116,7 @@ export async function completeChat({ messages, tools, env = process.env, fetchIm
   try {
     res = await fetchImpl(`${cfg.baseUrl}/chat/completions`, {
       method: 'POST',
+      signal: typeof AbortSignal?.timeout === 'function' ? AbortSignal.timeout(30000) : undefined,
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${cfg.apiKey}`,

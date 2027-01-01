@@ -1,3 +1,4 @@
+import { INSTALLMENT_HEAD } from '../../../frontend/src/lib/installments.js';
 import { companyProfit, DIRECTOR_PAY, OFFICE_EXPENSES } from '../../../frontend/src/lib/companyProfit.js';
 import { EN, UR } from '../../../frontend/src/lib/askLabels.js';
 import { payrollNote, salariesDue } from '../../../frontend/src/lib/payrollMonth.js';
@@ -81,7 +82,7 @@ const expenseRows = rows => ({
 });
 const categoryRows = rows => ({ id: 'categories', columns: ['category', 'amount'], total: rows.length, rows: rows.map(([c, v]) => [text(c, 40), v]) });
 
-export async function quickReport(prisma, { topic, from, to, heads, office, role, today }) {
+export async function quickReport(prisma, { topic, from, to, heads, office, tripStatus, role, today }) {
   const spec = TOPICS[topic];
   if (!spec) return { ok: false, error: 'unknown_topic' };
   if (!roleSatisfies(role, spec.gate)) return { ok: false, error: 'forbidden', topic };
@@ -94,7 +95,8 @@ export async function quickReport(prisma, { topic, from, to, heads, office, role
     base.asOf = topic === 'cash' ? to : today;
     if (topic === 'assets') {
       const r = assetReport(await loadAssets(db), { today, withinDays: 60 });
-      base.cards = [count('assetItems', r.items), money('assetCost', r.cost), count('underRepair', r.byStatus['Under repair'], { tone: 'warn' }), count('assetAttention', r.attention.length, { tone: 'warn' }), count('inStore', r.byStatus['In store'])];
+      const vehicles=r.byCategory.filter(c=>/vehicle|truck|car|motorcycle|trailer|bus|tractor/i.test(c.category));
+      base.cards = [count('assetItems', r.items), money('assetCost', r.cost), count('ownedVehicleItems',sum(vehicles,c=>c.items)), money('ownedVehicleCost',sum(vehicles,c=>c.cost)), count('underRepair', r.byStatus['Under repair'], { tone: 'warn' }), count('assetAttention', r.attention.length, { tone: 'warn' }), count('inStore', r.byStatus['In store'])];
       base.tables = [
         { id: 'attention', columns: ['asset', 'status', 'holder', 'due'], total: r.attention.length, rows: r.attention.slice(0, LIMIT).map(a => [a.name, a.status, a.holder, a.due || '']) },
         { id: 'assetTypes', columns: ['category', 'items', 'amount'], total: r.byCategory.length, rows: r.byCategory.map(c => [c.category, { count: c.items }, c.cost]) },
@@ -143,15 +145,19 @@ export async function quickReport(prisma, { topic, from, to, heads, office, role
     base.tables = [...(financial ? [categoryRows(byCategory(now.out))] : []), tripRows(now.trips)];
     if (financial) base.tables.push(paymentRows('receipts', now.received, 'client'), paymentRows('payments', now.vendorPaid, 'vendor'));
   } else if (topic === 'trips') {
-    base.cards = [T.trips(), T.completed(), T.revenue(), T.tripProfit(), T.expected()];
-    base.tables = [{ id: 'statuses', columns: ['status', 'trips'], total: 0, rows: Object.entries(now.done.byStatus).map(([s, n]) => [s, { count: n }]) }, tripRows(now.trips)];
+    const rows=tripStatus?now.trips.filter(t=>t.status===tripStatus):now.trips;
+    base.cards = tripStatus?[count('trips',rows.length)]:[T.trips(), T.completed(), T.revenue(), T.tripProfit(), T.expected()];
+    base.tables = [{ id: 'statuses', columns: ['status', 'trips'], total: 0, rows: tripStatus?[[tripStatus,{count:rows.length}]]:Object.entries(now.done.byStatus).map(([s, n]) => [s, { count: n }]) }, tripRows(rows)];
   } else if (topic === 'expenses') {
     const wanted = heads || (office ? OFFICE_EXPENSES : null);
     const rows = wanted ? now.out.filter(e => wanted.includes(e.cat)) : now.out;
     const old = before ? (wanted ? before.out.filter(e => wanted.includes(e.cat)) : before.out) : [];
     const total = money(wanted ? (heads ? 'headTotal' : 'officePaid') : 'expenses', sum(rows, e => e.amt), { ...(before ? { prev: sum(old, e => e.amt) } : {}), ...(heads ? { note: heads.join(', ') } : {}) });
     const direct = now.out.filter(e => DIRECTOR_PAY.includes(e.cat));
-    base.cards = [total, count('entries', rows.length), ...(!wanted ? [T.office(), money('directors', sum(direct, e => e.amt))] : [])];
+    const assetCash = sum(rows.filter(e => e.cat === INSTALLMENT_HEAD), e => e.amt);
+    base.cards = [total, count('entries', rows.length), ...(!wanted ? [
+      money('otherCash', sum(rows, e => e.amt) - assetCash), money('assetCash', assetCash),
+      T.office(), money('directors', sum(direct, e => e.amt))] : [])];
     base.tables = [categoryRows(byCategory(rows)), expenseRows(rows)];
     base.page = 'expenses';
   } else if (topic === 'received') {
@@ -162,7 +168,7 @@ export async function quickReport(prisma, { topic, from, to, heads, office, role
     base.tables = [paymentRows('payments', now.vendorPaid, 'vendor'), categoryRows(byCategory(now.out))];
   } else if (topic === 'profit') {
     const c = now.company;
-    base.cards = [T.company(), T.tripProfit(), money('salaries', c.salaries), money('directors', c.directors), money('office', c.office), ...(c.loans ? [money('loans', c.loans)] : []), T.expected()];
+    base.cards = [T.company(), T.tripProfit(), money('salaries', c.salaries), money('directors', c.directors), money('office', c.office), money('beforeAssets', c.net + c.loans), money('loans', c.loans), T.expected()];
     base.tables = [{ id: 'profitSteps', columns: ['line', 'amount'], total: 0, rows: [[{ key: 'tripProfit' }, c.tripProfit], [{ key: 'salaries' }, -c.salaries], [{ key: 'directors' }, -c.directors], [{ key: 'office' }, -c.office], ...(c.loans ? [[{ key: 'loans' }, -c.loans]] : []), [{ key: 'companyProfit' }, c.net]] }];
     if (now.due.length) { base.warning = 'missingPayroll'; base.missingPayroll = now.due; }
     else if (!c.runs && !c.manualSalaries) base.warning = 'noPayroll';
@@ -171,7 +177,7 @@ export async function quickReport(prisma, { topic, from, to, heads, office, role
 }
 
 /** One client or vendor by name: balance, last payment and trips. */
-export async function partyReport(prisma, { name, role, today }) {
+export async function partyReport(prisma, { name, role, today, range }) {
   if (!roleSatisfies(role, 'financial')) return { ok: false, error: 'forbidden' };
   const db = readOnlyPrisma(prisma);
   const wanted = untrustedText(name, 80).toLowerCase();
@@ -183,6 +189,16 @@ export async function partyReport(prisma, { name, role, today }) {
   const party = hits.find(h => h.name.toLowerCase() === wanted) || hits[0];
   const own = party.kind === 'client';
   const key = own ? 'clientId' : 'vendorId';
+  if (range?.from && range?.to) {
+    const date = inRange(range.from,range.to);
+    const [payments,trips] = await Promise.all([
+      db.payment.findMany({where:{partyType:party.kind,[key]:party.id,date},select:{date:true,amount:true,bank:true,method:true},orderBy:{date:'desc'}}),
+      db.trip.count({where:{[key]:party.id,date}})
+    ]);
+    return {ok:true,topic:'party',page:own?'clients':'vendors',party:untrustedText(party.name,80),from:range.from,to:range.to,
+      cards:[money(own?'received':'vendorPaid',sum(payments,p=>p.amount)),count('trips',trips),count('receiptCount',payments.length)],
+      tables:[{id:own?'receipts':'payments',columns:['date','bank','amount'],total:payments.length,rows:payments.slice(0,LIMIT).map(p=>[p.date,text(p.bank||p.method,30),p.amount])}]};
+  }
   const [billed, payments, trips] = await Promise.all([
     loadBilledTrips(db),
     db.payment.findMany({ where: { partyType: party.kind, [key]: party.id }, select: { date: true, amount: true, bank: true, method: true, clientId: true, vendorId: true, partyType: true }, orderBy: { date: 'desc' } }),
@@ -232,7 +248,7 @@ export function sentence(report, { lang, preset }) {
   }
   const label = ur ? UR : EN;
   const amount = c => (c.kind === 'money' ? (ur ? `${pkr(c.value).replace('Rs ', '')} روپے` : pkr(c.value)) : String(c.value));
-  const lead = report.asOf ? (ur ? `${report.party ? `${report.party}، ` : ''}آج تک` : `${report.party ? `${report.party}, ` : ''}as of today`) : periodLabel({ preset, from: report.from, to: report.to }, lang);
+  const lead = report.asOf ? (ur ? `${report.party ? `${report.party}، ` : ''}${report.asOf} تک` : `${report.party ? `${report.party}, ` : ''}as of ${report.asOf}`) : periodLabel({ preset, from: report.from, to: report.to }, lang);
   const parts = report.cards.slice(0, report.topic === 'overview' ? 8 : 4).map(c => `${label[c.id] || c.id} ${amount(c)}`);
   const missing = report.warning === 'missingPayroll' ? payrollNote(report.missingPayroll, lang) : '';
   const note = missing ? ` ${missing}`

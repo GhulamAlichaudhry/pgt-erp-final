@@ -5,7 +5,7 @@ import { addDays, cleanDate, monthRange, shiftMonth } from './dates.js';
  * out the report and the period, without calling an AI model.
  * Returns topic null when the question needs the model.
  */
-export const PRESETS = ['today', 'yesterday', '7d', '15d', '30d', 'month', 'lastmonth', 'year', '365d', 'all'];
+export const PRESETS = ['today', 'yesterday', '7d', '15d', '30d', 'month', 'lastmonth', 'year', 'lastyear', '365d', 'all'];
 
 export function presetRange(preset, today) {
   const month = today.slice(0, 7);

@@ -15,7 +15,8 @@ export const SYSTEM_RULES = [
   'Cite the figures you used. When a screen is relevant, name it (Log Book, Clients, Vendors, Cash Flow, Assets, Staff & Payroll, Reports, FBR invoices).',
   'For who owes the most, or a top N, call client_receivables or vendor_payables once with sort "balance" and limit N. The rows are already ranked. Then answer in prose with a numbered list of names and rupee amounts.',
   'For money spent, received, paid or earned in any period, call business_summary with from and to. Work the dates out from today: "last 7 days" is today and the 6 days before it.',
-  'For one named client or vendor, call party_account.',
+  'For one named client or vendor, call party_account. Its balance is current, not a historical balance. Do not invent historical or party-specific revenue from a company-wide report.',
+  'Treat spoken transcripts as potentially imperfect. If a name, dates, scope, or metric are ambiguous, ask a short clarifying question rather than guessing. Asset purchase cost, asset cash outflows, and operating expenses are separate. Company profit follows the existing net asset-payment rule.',
   'Lead with the answer in one or two short sentences the owner can hear read aloud. Avoid markdown symbols.',
   'Do not call the same tool twice. The screen shows one table per report, so a second call only repeats it.',
   'If a row has dateIssues, the money is still owed but that record has no usable date. Name the ref and the date from the issue. Do not turn a missing date into a number of days.',
@@ -52,6 +53,7 @@ function rememberTable(tables, toolName, table) {
 export async function runAgentChat({
   question,
   history,
+  context,
   role,
   today,
   complete,
@@ -61,7 +63,7 @@ export async function runAgentChat({
   const day = today || todayIn();
   const specs = publicSpecs(role);
   const messages = [
-    { role: 'system', content: systemPrompt(day) },
+    { role: 'system', content: systemPrompt(day) + (context?.from && context?.to ? ` The selected/recognized period is ${context.from} to ${context.to}; respect an explicit question period, otherwise use this range. Answer in ${context.lang === 'ur' ? 'Urdu' : 'English'}.` : '') },
     ...sanitizeHistory(history),
     { role: 'user', content: String(question || '').slice(0, 2000) },
   ];
@@ -69,7 +71,7 @@ export async function runAgentChat({
   const tables = [];
   const notes = [];
   const links = [];
-  let denied = false;
+  let denied = false, successfulLookups = 0;
   const tools = openaiTools(specs);
   let answer = '';
 
@@ -106,6 +108,7 @@ export async function runAgentChat({
       const out = call.arguments?.__badJson
         ? { ok: false, error: 'bad_args', message: 'Tool arguments were not valid JSON.' }
         : await execute(call.name, call.arguments || {}, { role, prisma, today: day });
+      if(out?.ok)successfulLookups++;
       if (!out?.ok && (out?.error === 'forbidden' || out?.error === 'unknown_tool')) denied = true;
       rememberTable(tables, call.name, out?.table);
       if (out?.summary) {
@@ -132,5 +135,6 @@ export async function runAgentChat({
   if (!String(answer || '').trim() && notes.length) {
     answer = notes.map(item => item.text).join('\n');
   }
+  if (!successfulLookups && String(answer || '').trim() && (!denied || /[0-9]|\b(?:rs|pkr|rupees)\b/i.test(answer))) answer = context?.lang === 'ur' ? 'میں اس رقم کو رپورٹ سے تصدیق نہیں کر سکا۔ سوال مزید واضح کریں۔' : 'I could not verify that figure from an ERP report. Please clarify the question.';
   return finish(answer, { toolsUsed, tables, links, denied });
 }

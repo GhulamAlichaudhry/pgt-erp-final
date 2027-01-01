@@ -323,7 +323,7 @@ export const CATALOG = [
     title: 'Business summary',
     gate: 'financial',
     screen: 'reports',
-    description: 'Read-only totals for any period: trips, money received from clients (received), money paid to vendors and expenses (paid), expenses by category with office expenses (expenses), or company profit after salaries, directors and office costs (profit). overview gives all of them. Each card has prev, the total of the equally long period just before. Prefer this for how much was spent, received, paid or earned. Call once per period.',
+    description: 'Read-only totals for any period: trips, money received from clients (received), money paid to vendors and expenses (paid), expenses by category with office expenses (expenses), or company profit after salaries, directors, office costs and net asset payments (profit). Asset payments and other cash outflows are reported separately. overview gives all of them. Each card has prev, the total of the equally long period just before. Prefer this for how much was spent, received, paid or earned. Call once per period.',
     parameters: {
       ...OBJECT,
       properties: {

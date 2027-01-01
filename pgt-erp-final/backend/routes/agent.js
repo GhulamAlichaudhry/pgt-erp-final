@@ -4,7 +4,9 @@ import { authenticate, financialReportsOnly, requireAnyRole } from '../middlewar
 import { aiConfig, completeChat } from '../lib/agent/llm.js';
 import { runAgentChat } from '../lib/agent/chat.js';
 import { cleanDate, todayIn } from '../lib/agent/dates.js';
-import { isRomanUrdu, normalize, parseIntent, PRESETS, presetRange } from '../lib/agent/intent.js';
+import { normalize, PRESETS, presetRange } from '../lib/agent/intent.js';
+import { resolveVoiceIntent, answerLanguage } from '../lib/agent/voiceIntent.js';
+import { answerIntent } from '../lib/agent/voiceAnswer.js';
 import { roleSatisfies } from '../lib/agent/permissions.js';
 import { allowedTopics, partyReport, periodLabel, quickReport, sentence, TOPICS } from '../lib/agent/quick.js';
 import { logAgentQuery } from '../lib/agent/log.js';
@@ -39,8 +41,8 @@ router.get('/status', (req, res) => {
 const QUICK_LIMIT = 600;
 const pickLang = value => (value === 'ur' ? 'ur' : 'en');
 
-function quickAnswer(report, { lang, preset }) {
-  return { answer: sentence(report, { lang, preset }), report: report.ok ? { ...report, preset, period: periodLabel({ preset, from: report.from, to: report.to }, lang) } : null, lang, denied: report.error === 'forbidden' };
+function quickAnswer(report, { lang, preset, intent }) {
+  return { answer: intent ? answerIntent(report, { lang, preset, intent }) : sentence(report, { lang, preset }), report: report.ok ? { ...report, preset, period: periodLabel({ preset, from: report.from, to: report.to }, lang) } : null, lang, denied: report.error === 'forbidden' };
 }
 
 // One tap: a report for a period. Read-only, no AI model involved.
@@ -70,15 +72,16 @@ router.post('/quick', async (req, res, next) => {
 /** A client or vendor whose name is written in the question. */
 async function namedParty(question) {
   const q = ` ${normalize(question)} `;
-  if (!/[a-z]{3}/.test(q)) return null;
+  if (!/[a-z]{3}/.test(q)) return {name:null};
   const [clients, vendors] = await Promise.all([
     prisma.client.findMany({ where: { isActive: true }, select: { name: true } }),
     prisma.vendor.findMany({ where: { isActive: true }, select: { name: true } }),
   ]);
   const short = name => normalize(name.split(',')[0]);
-  return [...clients, ...vendors].map(p => p.name)
-    .filter(name => short(name).length >= 4 && q.includes(` ${short(name)} `))
-    .sort((a, b) => b.length - a.length)[0] || null;
+  const hits = [...clients, ...vendors].map(p => p.name).filter(name => short(name).length >= 4 && q.includes(` ${short(name)} `));
+  const exact = [...new Set(hits)].filter(name => !hits.some(other => other !== name && short(other).length > short(name).length && short(other).includes(short(name))));
+  if(exact.length>1) return {name:null,names:exact.slice(0,8)};
+  return {name:exact[0]||null};
 }
 
 const HELP = {
@@ -92,26 +95,56 @@ router.post('/chat', async (req, res, next) => {
   if (message.length > 2000) return res.status(400).json({ error: 'Message is too long' });
   const cfg = aiConfig();
   const today = todayIn();
-  const intent = parseIntent(message, { today, fallback: presetRange(PRESETS.includes(req.body?.preset) ? req.body.preset : 'today', today) });
-  // Answer in the language of the question. Roman Urdu follows the language chosen on screen.
-  const lang = intent.lang || (isRomanUrdu(message) ? pickLang(req.body?.lang) : 'en');
-  const useModel = cfg.enabled && (!intent.topic || intent.complex);
-  if (!useModel) {
-    try {
-      const hit = rateLimitHit(`quick:${req.user.id}`, { limit: QUICK_LIMIT, windowMs: 60 * 60 * 1000 });
-      if (!hit.ok) return res.status(429).json({ error: 'Too many requests. Try again in a few minutes.' });
-      const name = roleSatisfies(req.user.role, 'financial') ? await namedParty(message) : null;
-      let result;
-      if (name) result = quickAnswer(await partyReport(prisma, { name, role: req.user.role, today }), { lang });
-      else if (intent.topic) result = quickAnswer(await quickReport(prisma, { ...intent, role: req.user.role, today }), { lang, preset: intent.preset });
-      else result = { answer: HELP[lang], report: null, lang, denied: false };
-      await logAgentQuery(prisma, {
-        userId: req.user.id, source: 'chat', question: message, tools: name ? ['party'] : intent.topic ? [`quick:${intent.topic}`] : [],
-        answerSummary: result.answer, denied: result.denied, ip: req.ip,
-      });
-      return res.json({ data: result });
-    } catch (err) { return next(err); }
-  }
+  const b=req.body||{};
+  const lang=answerLanguage(message,b.lang);
+  const from=cleanDate(b.from),to=cleanDate(b.to)||today;
+  const selected=from && from<=to ? {preset:'custom',from,to} : presetRange(PRESETS.includes(b.preset)?b.preset:'today',today);
+  const intent=resolveVoiceIntent(message,{today,fallback:selected,history:b.history});
+  const ur=lang==='ur';
+  const plain=answer=>({answer,report:null,lang,denied:false});
+  const unclear=()=>{
+    if(intent.clarification==='readOnly')return plain(ur?'میں صرف معلومات دکھا سکتا ہوں۔ ادائیگی یا ریکارڈ میں تبدیلی کے لیے متعلقہ صفحہ کھولیں۔':'Ask PGT is read-only. Open the relevant ERP page to make a payment or change a record.');
+    if(intent.clarification==='date')return plain(ur?'تاریخ واضح نہیں ہے۔ آغاز اور اختتام کی درست تاریخ بتائیں۔':'I could not understand the date range. Please say or type the start and end dates.');
+    return plain(ur?'اس سوال کا درست جواب دینے کے لیے مزید تفصیل چاہیے۔ موضوع، نام اور تاریخ واضح کریں۔':'I could not verify that specific answer. Please ask one question at a time, with the report, account name if relevant, and date range.');
+  };
+  const quickHit=rateLimitHit(`quick:${req.user.id}`,{limit:QUICK_LIMIT,windowMs:60*60*1000});
+  if(!quickHit.ok)return res.status(429).json({error:'Too many requests. Try again in a few minutes.'});
+  let party={name:null};
+  try {
+    if(!intent.clarification && roleSatisfies(req.user.role,'financial')){
+      party=await namedParty(message);
+      if(!party.name&&!party.names&&intent.followUp&&Array.isArray(b.history)){
+        const previous=b.history.filter(h=>h?.role==='user'&&typeof h.content==='string').at(-1);
+        if(previous)party=await namedParty(previous.content.slice(0,2000));
+      }
+    }
+    const tripCountQuestion = intent.topic==='trips' && !intent.tripStatus && (!intent.focus || intent.focus==='trips');
+    const lastPaymentQuestion=/last payment|last receipt|آخری ادائیگی/.test(normalize(message));
+    const namedPeriod=party.name && !lastPaymentQuestion && (['paid','received'].includes(intent.topic)||tripCountQuestion);
+    const namedCurrent=party.name && (!intent.topic || ['receivables','payables','cash'].includes(intent.topic)&&!intent.explicitPeriod || lastPaymentQuestion);
+    const supportedNamed=!!(namedPeriod||namedCurrent);
+    const missingNamed = !party.name && ['receivables','payables','paid','received'].includes(intent.topic) && /(?:^| )(?:does|did) (?!we |our |the company |pgt )[^ ]+(?: [^ ]+){0,8} (?:owe|owes|pay|payment)(?: |$)/.test(normalize(message));
+    const useModel=cfg.enabled && !missingNamed && !intent.clarification && !party.names && !supportedNamed && (!intent.topic||intent.complex||!!party.name);
+    if(!useModel){
+      let result,tool=null;
+      if(intent.clarification)result=unclear();
+      else if(party.names)result=plain(ur?`کئی نام ملے: ${party.names.join('، ')}۔ پورا نام بتائیں۔`:`Several accounts match: ${party.names.join('; ')}. Please say the full name.`);
+      else if(supportedNamed){
+        const r=await partyReport(prisma,{name:party.name,role:req.user.role,today,...(namedPeriod?{range:intent}:{})});
+        const focus=namedPeriod?(intent.topic==='trips'?'trips':r.page==='clients'?'received':'vendorPaid'):/last payment|last receipt|آخری ادائیگی/.test(normalize(message))?'lastPayment':intent.topic==='trips'?'trips':r.page==='clients'?'partyOwes':'partyOwed';
+        result=focus==='lastPayment'&&r.ok&&!r.cards.some(c=>c.id==='lastPayment')?plain(ur?'اس کھاتے کی کوئی ادائیگی درج نہیں ہے۔':'No payment is recorded for that account.'):quickAnswer(r,{lang,preset:intent.preset,intent:{focus}});
+        tool='party';
+      } else if(party.name)result=unclear();
+      else if(missingNamed)result=plain(ur?'کلائنٹ یا وینڈر کا پورا نام بتائیں۔':'I could not match that account. Please say or type the full client or vendor name.');
+      else if(intent.topic && !intent.complex){
+        const r=await quickReport(prisma,{...intent,role:req.user.role,today});
+        result=quickAnswer(r,{lang,preset:intent.preset,intent});
+        tool=`quick:${intent.topic}`;
+      } else result=intent.topic?unclear():plain(HELP[lang]);
+      await logAgentQuery(prisma,{userId:req.user.id,source:'chat',question:message,tools:tool?[tool]:[],answerSummary:result.answer,denied:result.denied,ip:req.ip});
+      return res.json({data:result});
+    }
+  } catch(err){return next(err);}
   const limit = limitFromEnv(process.env, 'AI_RATE_LIMIT_PER_HOUR', 30);
   const hit = rateLimitHit(`user:${req.user.id}`, { limit, windowMs: 60 * 60 * 1000 });
   if (!hit.ok) {
@@ -121,6 +154,7 @@ router.post('/chat', async (req, res, next) => {
     const result = await runAgentChat({
       question: message,
       history: req.body?.history,
+      context: { from:intent.from,to:intent.to,lang,explicitPeriod:intent.explicitPeriod },
       role: req.user.role,
       today,
       prisma,
