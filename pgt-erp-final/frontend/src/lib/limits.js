@@ -6,8 +6,9 @@
 //   { expenses: { heads: [...] } }      Cash Flow: adds and sees entries under these heads only
 //   { trips: { provinces: [...] } }     Trips: adds and sees trips of these provinces only
 //   { trips: { ..., edit: true } }      and may also edit those trips and change their status
+//   { receipts: true }                  Receive Payments: records client receipts and sees own receipts only
 //   { vendors: true }                   Vendors (Payable): sees vendors and what PGT owes them, adds vendors
-// Any mix. Otherwise they only add: they never delete, pay, edit a vendor or see any other page.
+// Any mix. They never delete, make vendor payments, edit payments, or see other pages.
 
 import { OFFICE_EXPENSES } from './companyProfit.js';
 
@@ -40,6 +41,7 @@ export function cleanLimits(raw) {
     if (r.trips.edit === true) out.trips.edit = true;
   }
   if (r.vendors === true) out.vendors = true;
+  if (r.receipts === true) out.receipts = true;
   return Object.keys(out).length ? out : null;
 }
 
@@ -52,6 +54,7 @@ export function limitedPages(limits) {
   if (limits?.trips) pages.push('trips');
   if (limits?.vendors) pages.push('vendors');
   if (limits?.expenses) pages.push('expenses');
+  if (limits?.receipts) pages.push('receipts');
   return pages;
 }
 
@@ -62,6 +65,7 @@ export function limitsSummary(limits) {
   if (limits.expenses) parts.push(`Cash Flow: ${limits.expenses.heads.length === 1 ? limits.expenses.heads[0] : limits.expenses.heads.length + ' heads'}`);
   if (limits.trips) parts.push(`Trips: ${limits.trips.provinces.join(', ')}${limits.trips.edit ? ' (can edit)' : ''}`);
   if (limits.vendors) parts.push('Vendors');
+  if (limits.receipts) parts.push('Receive Payments');
   return parts.join(' · ');
 }
 
@@ -106,6 +110,14 @@ const FOR_VENDORS = [
   ['GET', /^\/v1\/clients$/],
 ];
 
+// Separate, narrowly scoped client receipts API. It never uses the general payment list.
+const FOR_RECEIPTS = [
+  ['GET', /^\/v1\/payments\/receipt-clients$/],
+  ['GET', /^\/v1\/payments\/receipts$/],
+  ['POST', /^\/v1\/payments\/receipts$/],
+  ['GET', /^\/v1\/payments\/banks$/],
+];
+
 /** Whether a limited user with these limits may make this call. */
 export function limitedMayCall(method, path, limits) {
   const p = String(path || '').replace(/\/+$/, '') || '/';
@@ -115,6 +127,7 @@ export function limitedMayCall(method, path, limits) {
     ...(limits?.trips ? FOR_TRIPS : []),
     ...(limits?.trips?.edit ? FOR_TRIP_EDIT : []),
     ...(limits?.vendors ? FOR_VENDORS : []),
+    ...(limits?.receipts ? FOR_RECEIPTS : []),
   ];
   return rules.some(([m, re]) => m === method && re.test(p));
 }

@@ -252,7 +252,7 @@ function limitsFor(b) {
   if (b.role !== LIMITED) return Prisma.DbNull;
   const limits = cleanLimits(b.limits);
   if (!limits) {
-    const err = new Error('Tick at least one Cash Flow head, one trip province or Vendors for a Limited Entry user');
+    const err = new Error('Tick at least one Cash Flow head, one trip province, Vendors or Receive Payments for a Limited Entry user');
     err.status = 400;
     throw err;
   }

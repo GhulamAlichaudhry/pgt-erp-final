@@ -243,6 +243,9 @@ export const fetchLedger   = (id)      => request(`/clients/${id}/ledger`);
 export const createPayment = withSecondYes(data => request('/payments', { method:'POST', body:JSON.stringify(data) }));
 export const updatePayment = (id,data) => withSecondYes(d => request(`/payments/${id}`, { method:'PUT', body:JSON.stringify(d) }))(data);
 export const fetchBanks    = ()        => request('/payments/banks');
+export const fetchReceiptClients = () => request('/payments/receipt-clients');
+export const fetchOwnReceipts = month => request('/payments/receipts?' + new URLSearchParams({month}));
+export const createReceipt = withSecondYes(data => request('/payments/receipts', { method:'POST', body:JSON.stringify(data) }));
 
 // ── VENDORS ──────────────────────────────────────────────────────
 export const createVendor  = withSecondYes(data => request('/vendors', { method:'POST', body:JSON.stringify(data) }));

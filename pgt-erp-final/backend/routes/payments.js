@@ -5,10 +5,23 @@ import { authenticate, requireRole } from '../middleware/auth.js';
 import { checkSmallAmount } from '../lib/dataChecks.js';
 import { syncClientBalance, syncVendorBalance } from '../lib/syncBalances.js';
 import { parsePayment, recordPayment } from '../lib/recordPayment.js';
+import { listReceiptClients, listOwnReceipts, createOwnReceipt } from '../lib/limitedReceipts.js';
 import { writeAudit } from '../lib/audit.js';
 
 const router = Router();
 router.use(authenticate);
+
+// Only the separately enabled Limited Entry permission can reach these endpoints.
+const receiptOnly=(req,res,next)=>req.limits?.receipts===true?next():res.status(403).json({error:'Receive Payments is not enabled for this account'});
+router.get('/receipt-clients', receiptOnly, async(req,res,next)=>{
+  try{return res.json({data:await listReceiptClients(prisma)});}catch(e){next(e);}
+});
+router.get('/receipts', receiptOnly, async(req,res,next)=>{
+  try{return res.json(await listOwnReceipts(prisma,req.user.id,req.query.month));}catch(e){next(e);}
+});
+router.post('/receipts', receiptOnly, async(req,res,next)=>{
+  try{const result=await createOwnReceipt(prisma,req.body,req.user.id,req.ip);return res.status(result.created?201:200).json({data:result.data});}catch(e){next(e);}
+});
 
 // GET /v1/payments?partyType=client&clientId=1
 router.get('/', async (req, res, next) => {

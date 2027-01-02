@@ -22,6 +22,7 @@ import { cashOutflowParts } from './lib/dashboardCash.js';
 import { payrollRunsNotInExpenses, withRunningBalance, paidOut } from './lib/payrollCash.js';
 import AssetsPage from './pages/AssetsPage.jsx';
 import LimitedCashPage from './pages/LimitedCashPage.jsx';
+import LimitedReceiptsPage from './pages/LimitedReceiptsPage.jsx';
 import { LIMITED, LIMITED_HEAD_GROUPS, PROVINCES as TRIP_PROVINCES, cleanLimits, limitedPages, limitsOf, limitsSummary } from './lib/limits.js';
 import DashboardView from './pages/DashboardView.jsx';
 import FieldPage from './pages/FieldPage.jsx';
@@ -4181,8 +4182,8 @@ const LimitsPicker = ({value,onChange}) => {
   const l = cleanLimits(value) || {};
   const heads = l.expenses?.heads || [];
   const provs = l.trips?.provinces || [];
-  const edit = !!l.trips?.edit, vend = !!l.vendors;
-  const put = (h,p,e=edit,v=vend) => onChange(cleanLimits({expenses:{heads:h},trips:{provinces:p,edit:e},vendors:v}));
+  const edit = !!l.trips?.edit, vend = !!l.vendors, receipts = !!l.receipts;
+  const put = (h,p,e=edit,v=vend,r=receipts) => onChange(cleanLimits({expenses:{heads:h},trips:{provinces:p,edit:e},vendors:v,receipts:r}));
   const flip = (arr,x) => arr.includes(x) ? arr.filter(y=>y!==x) : [...arr,x];
   const box = (checked,label,on,key) => (
     <label key={key||label} style={{display:"flex",alignItems:"center",gap:7,fontSize:13,cursor:"pointer",padding:"3px 0"}}>
@@ -4208,6 +4209,8 @@ const LimitsPicker = ({value,onChange}) => {
       {provs.length>0&&box(edit,"Can also edit these trips and change their status (never delete)",()=>put(heads,provs,!edit),"trip-edit")}
       <div style={{fontWeight:700,fontSize:13,color:"var(--nv)",margin:"10px 0 4px"}}>Vendors (Payable)</div>
       {box(vend,"Sees vendors and what PGT owes them, and adds new vendors (no payments, edits or deletes)",()=>put(heads,provs,edit,!vend),"vendors")}
+      <div style={{fontWeight:700,fontSize:13,color:"var(--nv)",margin:"10px 0 4px"}}>Receive Payments (client receipts only)</div>
+      {box(receipts,"Can record money received from clients and see own receipts (no client balances, vendor payments, edits or deletes)",()=>put(heads,provs,edit,vend,!receipts),"receipts")}
       <div style={{fontSize:12,color:"var(--mu)",marginTop:6}}>{limitsSummary(cleanLimits(value))}</div>
     </div>);
 };
@@ -4274,7 +4277,7 @@ const SettingsPage = ({company,setCompany,users,setUsers,currentUser,toast,trips
           <button className="btn b-p" onClick={()=>{
             if(!uf.name.trim()||!uf.email.trim()){tell("Name and email required");return;}
             if(!isE&&!uf.password.trim()){tell("Password required for new users");return;}
-            if(uf.role===LIMITED&&!cleanLimits(uf.limits)){tell("Tick at least one Cash Flow head, one trip province or Vendors");return;}
+            if(uf.role===LIMITED&&!cleanLimits(uf.limits)){tell("Tick at least one Cash Flow head, one trip province, Vendors or Receive Payments");return;}
             const initials2=uf.name.trim().split(" ").map(w=>w[0]||"").join("").toUpperCase().slice(0,2);
             onSave({...uf,id:isE?uf.id:uid(),initials:initials2});
             onClose();
@@ -4559,6 +4562,7 @@ const NAV = [
   {id:"clients",l:"Clients (Receivable)",em:"👥",g:"ACCOUNTS"},
   {id:"vendors",l:"Vendors (Payable)",em:"🏠",g:"ACCOUNTS"},
   {id:"expenses",l:"Cash Flow",em:"💵",g:"ACCOUNTS"},
+  {id:"receipts",l:"Receive Payments",em:"💰",g:"ACCOUNTS"},
   {id:"staff",l:"Staff & Payroll",em:"👤",g:"HR & ADMIN"},
   {id:"assets",l:"Asset Management",em:"📦",g:"HR & ADMIN"},
   {id:"reports",l:"Reports & Docs",em:"📋",g:"MANAGEMENT"},
@@ -4576,6 +4580,7 @@ function pageLine(page,{user,live,clients,vendors}) {
     case "trips": return live?`${plural(live,"trip")} on the road right now.`:"Every trip, from booking to payment.";
     case "clients": { const o=owed(clients); return o.length?`${short(sum(o))} to collect from ${plural(o.length,"client")}.`:"Nothing to collect right now."; }
     case "vendors": { const o=owed(vendors); return o.length?`${short(sum(o))} to pay to ${plural(o.length,"vendor")}.`:"Nothing to pay right now."; }
+    case "receipts": return "Record client receipts and view your own entries.";
     case "expenses": return signedInLimits ? "Expenses you add, under your heads." : "Money in and out, with the running balance.";
     case "staff": return "Salaries, advances and payroll for your team.";
     case "assets": return "Things PGT owns, who has them and what they cost.";
@@ -4587,7 +4592,7 @@ function pageLine(page,{user,live,clients,vendors}) {
   }
 }
 // The pages used most, in thumb reach at the bottom of a phone.
-const PHONE_BAR=[["dashboard","Home"],["trips","Trips"],["clients","Clients"],["vendors","Vendors"],["expenses","Cash"]];
+const PHONE_BAR=[["dashboard","Home"],["trips","Trips"],["clients","Clients"],["vendors","Vendors"],["expenses","Cash"],["receipts","Receipts"]];
 // What Search everything and the quick add button offer, by role.
 const ACTIONS=[
   {id:"a-trip",label:"New trip",words:"add trip booking",page:"trips",glyph:"+",jump:{page:"trips",open:"new"},can:()=>true},
@@ -4595,7 +4600,7 @@ const ACTIONS=[
   {id:"a-exp",label:"Add a cash flow entry",words:"expense spend cash",page:"expenses",glyph:"−",jump:{page:"expenses",open:"new"},can:r=>!isAddOnly(r)},
 ];
 const NAV_GROUP={MAIN:"Overview",OPERATIONS:"Operations",ACCOUNTS:"Accounts","HR & ADMIN":"HR and admin",MANAGEMENT:"Management",SYSTEM:"System"};
-const PT={dashboard:"Dashboard",trips:"Trips",field:"Field desk",assets:"Assets",clients:"Clients",vendors:"Vendors",expenses:"Cash Flow",staff:"Staff & Payroll",reports:"Reports",fbr:"FBR invoices",settings:"Settings"};
+const PT={dashboard:"Dashboard",trips:"Trips",field:"Field desk",assets:"Assets",clients:"Clients",vendors:"Vendors",expenses:"Cash Flow",receipts:"Receive Payments",staff:"Staff & Payroll",reports:"Reports",fbr:"FBR invoices",settings:"Settings"};
 
 // ─── ROLE-BASED ACCESS CONTROL ─────────────────────────────
 // Each role defines which pages it can reach and where it lands after login.
@@ -4843,6 +4848,7 @@ export default function App() {
             {page==="clients"&&<ClientsPage jump={jump} clients={clients} setClients={sc} trips={trips} toast={toast} addOnly={isPageAddOnly(user.role,"clients")} customBanks={customBanks} setCustomBanks={setCustomBanks}/>}
             {page==="vendors"&&<VendorsPage jump={jump} vendors={vendors} setVendors={sv} trips={trips} toast={toast} addOnly={isPageAddOnly(user.role,"vendors")} canSetOpening={!limits} customBanks={customBanks} setCustomBanks={setCustomBanks}/>}
             {page==="expenses"&&limits&&<LimitedCashPage heads={limits.expenses?.heads||[]} expenses={expenses} setExpenses={sExp} toast={toast}/>}
+            {page==="receipts"&&limits?.receipts&&<LimitedReceiptsPage banks={[...new Set([...DEFAULT_BANKS,...customBanks])]} toast={toast}/>}
             {page==="expenses"&&!limits&&<ExpensesPage jump={jump} expenses={expenses} setExpenses={sExp} trips={trips} clients={clients} vendors={vendors} staff={staff} payroll={payroll} toast={toast} addOnly={isAddOnly(user.role)}/>}
             {page==="staff"&&<StaffPage staff={staff} setStaff={ss} payroll={payroll} setPayroll={sPay} expenses={expenses} setExpenses={sExp} trips={trips} toast={toast} addOnly={isAddOnly(user.role)} userRole={user.role}/>}
             {page==="assets"&&<AssetsPage book={assetBook} setBook={setAssetBook} toast={toast} can={{edit:!isAddOnly(user.role),remove:["Super Admin","Manager Finance"].includes(user.role),money:["Super Admin","Manager Finance","Accounts Manager"].includes(user.role)}}
