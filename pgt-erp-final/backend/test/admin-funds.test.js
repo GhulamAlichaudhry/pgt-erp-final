@@ -1,0 +1,103 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import bcrypt from 'bcryptjs';
+import {randomUUID} from 'node:crypto';
+import {LIMITED, LIMITED_HEADS, cleanLimits, limitedMayCall, limitedPages} from '../../frontend/src/lib/limits.js';
+import {adminCatalog, HEADS, fundSummary, nonnegativeTimeline} from '../../frontend/src/lib/adminFunds.js';
+import {companyProfit} from '../../frontend/src/lib/companyProfit.js';
+import {todayIn} from '../lib/agent/dates.js';
+const access={expenses:{heads:LIMITED_HEADS},adminFunds:true,repairs:true};
+test('administrative permission is exclusive, uniquely coded, and preserves original 14 heads',()=>{
+  assert.equal(LIMITED_HEADS.length,14);
+  assert.deepEqual(cleanLimits({...access,receipts:true,vendors:true,trips:{provinces:['Punjab']}}),access);
+  assert.deepEqual(limitedPages(access),['adminfunds']);
+  assert.equal(adminCatalog(access).funds.length,7);
+  assert.equal(adminCatalog({...access,repairs:false}).funds.length,6);
+  const codes=HEADS.flatMap(h=>h.sub.map(x=>x.code));assert.equal(new Set(codes).size,codes.length);
+  assert.ok(limitedMayCall('POST','/v1/admin-funds/entries',access));assert.ok(limitedMayCall('GET','/v1/admin-funds',access));
+  for(const path of ['/v1/expenses','/v1/payments','/v1/payments/receipts','/v1/payments/receipt-clients','/v1/vendors','/v1/clients','/v1/staff','/v1/assets','/v1/reports/pnl','/v1/admin/backups','/v1/admin-funds/entries/a/decision']){assert.ok(!limitedMayCall('GET',path,access));assert.ok(!limitedMayCall('POST',path,access));}
+});
+test('fund balance reserves pending out/return, excludes unapproved receipts and catches backdate deficit',()=>{
+  const r=[{type:'in',amount:100,date:'2026-01-01',status:'Approved'},{type:'out',amount:20,date:'2026-01-02',status:'Approved'},{type:'in',amount:100,date:'2026-01-02',status:'Pending'},{type:'out',amount:30,date:'2026-01-02',status:'Pending'},{type:'return',amount:10,date:'2026-01-02',status:'Pending'}];
+  assert.equal(fundSummary(r).balance,80);assert.equal(fundSummary(r).available,40);
+  assert.ok(nonnegativeTimeline(r));assert.ok(!nonnegativeTimeline([...r,{type:'out',amount:1,date:'2025-12-31',status:'Approved'}]));
+});
+const url=process.env.TEST_DATABASE_URL;
+let safe=false;try{safe=['127.0.0.1','localhost','[::1]'].includes(new URL(url).hostname)}catch{}
+if(!safe)test('administrative funds real HTTP',t=>t.skip('Set TEST_DATABASE_URL to localhost'));
+else{
+ process.env.DATABASE_URL=url;process.env.NODE_ENV='test';
+ const {prisma,app}=await import('../server.js');
+ test('HTTP: scoped funds, real receipt confirmation, expenses, reservations, concurrent writes, reversal, and exact profit integration',async t=>{
+  const server=app.listen(0);await new Promise(r=>server.once('listening',r));
+  const base='http://127.0.0.1:'+server.address().port, tag='fundtest-'+Date.now(),password='Fixture-only-123';
+  const ids=[],expenseIds=[];
+  t.after(async()=>{await prisma.adminFundEntry.deleteMany({where:{custodianId:{in:ids}}});await prisma.expense.deleteMany({where:{createdById:{in:ids}}});await prisma.auditLog.deleteMany({where:{userId:{in:ids}}});await prisma.user.deleteMany({where:{id:{in:ids}}});server.close();await prisma.$disconnect()});
+  const call=async(token,method,path,body)=>{const r=await fetch(base+path,{method,headers:{'Content-Type':'application/json',Origin:'http://127.0.0.1:5173',...(token?{Authorization:'Bearer '+token}:{})},body:body===undefined?undefined:JSON.stringify(body)});return {status:r.status,body:await r.json().catch(()=>null)}};
+  const create=async(name,role,limits,branch='SWL')=>{const u=await prisma.user.create({data:{name,email:tag+'-'+name+'@example.test',role,branch,passwordHash:await bcrypt.hash(password,4),...(limits?{limits}:{})}});ids.push(u.id);return u};
+  const admin=await create('Admin','Super Admin'),acct=await create('Accounts','Accounts Manager'),first=await create('AdminCustodian',LIMITED,access),second=await create('OtherCustodian',LIMITED,{expenses:{heads:['Mehar Yasin Medical Camp']},adminFunds:true},'LHR'),legacy=await create('OldCash',LIMITED,{expenses:{heads:['Fuel','Mehar Yasin Medical Camp']}}),dataEntry=await create('DataEntry','Data Entry');
+  const login=async(u)=>{const r=await call(null,'POST','/v1/auth/login',{email:u.email,password});assert.equal(r.status,200,JSON.stringify(r.body));return r.body.access_token};
+  const [a,ac,u,v,l,z]=await Promise.all([admin,acct,first,second,legacy,dataEntry].map(login));
+  const path='/v1/admin-funds',post=path+'/entries';
+  const get=async(token,id)=>call(token,'GET',path+(id?'?custodianId='+id:''));
+  const today=todayIn(),basePayload={custodianId:first.id,fundCode:'MED-001',date:today,amount:100000,party:'Fixture source',method:'Cash',description:'Fixture administrative fund',evidence:'Voucher'};
+  const mk=(type,ref,extra={})=>({...basePayload,type,reference:tag+'-'+ref,requestId:randomUUID(),...extra});
+  const ok=async(token,payload,status=201)=>{const r=await call(token,'POST',post,payload);assert.equal(r.status,status,JSON.stringify(r.body));return r.body.data};
+  const dec=async(token,e,decision='Approved')=>call(token,'POST',post+'/'+e.id+'/decision',{decision,note:'Verified against fixture'});
+  assert.equal((await get(u)).status,200);assert.equal((await get(u,second.id)).body.data.custodian.id,first.id);
+  assert.equal((await get(l)).status,403);assert.equal((await get(z)).status,403);
+  assert.equal((await get(ac,first.id)).body.data.custodians.length>=2,true);
+  for(const [m,p] of [['GET','/v1/expenses'],['POST','/v1/expenses'],['GET','/v1/payments/receipts'],['POST','/v1/payments/receipts'],['GET','/v1/vendors'],['GET','/v1/clients'],['GET','/v1/reports/pnl'],['GET','/v1/staff'],['GET','/v1/assets']])assert.equal((await call(u,m,p,m==='POST'?{}:undefined)).status,403,p);
+  assert.equal((await call(l,'GET','/v1/expenses')).status,200);
+  const baseline=await prisma.expense.count();
+  const dep=mk('in','in-1');
+  const pending=await ok(u,dep);assert.equal(pending.status,'Pending');assert.equal((await ok(u,dep,200)).id,pending.id);
+  assert.equal(await prisma.expense.count(),baseline);
+  const fee=mk('out','fee-1',{amount:30000,headCode:'MED-01-01'});
+  assert.equal((await call(u,'POST',post,fee)).status,409);
+  assert.equal((await dec(u,pending)).status,403);
+  assert.equal((await call(u,'POST',post,mk('in','other',{custodianId:second.id}))).status,403);
+  assert.equal((await dec(ac,pending)).status,200);assert.equal((await dec(ac,pending)).status,200);
+  assert.equal(await prisma.expense.count(),baseline);
+  assert.equal((await call(u,'POST',post,mk('in','dup',{reference:dep.reference.toUpperCase()}))).status,409);
+  assert.equal((await call(u,'POST',post,mk('out','bad-head',{headCode:'ADM-08-01',amount:10}))).status,403);
+  const posted=await ok(u,fee);assert.ok(posted.expenseId);assert.equal((await ok(u,fee,200)).expenseId,posted.expenseId);
+  const ex=await prisma.expense.findUnique({where:{id:posted.expenseId}});assert.equal(ex.cat,'Mehar Yasin Medical Camp');assert.equal(ex.amt,30000);assert.equal(ex.type,'out');
+  assert.equal(await prisma.expense.count(),baseline+1);
+  assert.ok(!(await call(l,'GET','/v1/expenses')).body.data.some(e=>e.id===posted.expenseId));
+  assert.equal((await call(a,'DELETE','/v1/expenses/'+posted.expenseId)).status,409);
+  const exceptional=await ok(u,mk('out','exception',{amount:20000,headCode:'MED-01-02',requireApproval:true}));assert.equal(exceptional.expenseId,null);
+  let entries=(await get(u)).body.data.entries;assert.equal(fundSummary(entries,'MED-001').available,50000);
+  assert.equal((await dec(ac,exceptional)).status,200);
+  assert.equal(await prisma.expense.count(),baseline+2);
+  const both=await Promise.all([1,2].map(i=>call(u,'POST',post,mk('out','concurrent-'+i,{amount:40000,headCode:'MED-01-03'}))));
+  assert.deepEqual(both.map(x=>x.status).sort(),[201,409],JSON.stringify(both));
+  const returned=await ok(u,mk('return','return',{amount:5000}));assert.equal(returned.status,'Pending');
+  assert.equal((await dec(ac,returned)).status,200);
+  const want=await ok(u,mk('request','request',{amount:50000}));assert.equal((await dec(ac,want)).status,200);
+  entries=(await get(u)).body.data.entries;assert.equal(fundSummary(entries,'MED-001').balance,5000);assert.equal(fundSummary(entries,'MED-001').available,5000);
+  assert.equal(await prisma.expense.count(),baseline+3);
+  const reversal={date:today,reference:tag+'-refund',description:'Actual fee refunded'};
+  assert.equal((await call(u,'POST',post+'/'+posted.id+'/reverse',reversal)).status,403);
+  const rev=await call(ac,'POST',post+'/'+posted.id+'/reverse',reversal);assert.equal(rev.status,201,JSON.stringify(rev.body));assert.equal(rev.body.data.type,'refund');
+  assert.equal((await call(ac,'POST',post+'/'+posted.id+'/reverse',reversal)).body.data.id,rev.body.data.id);
+  assert.equal(await prisma.expense.count(),baseline+4);
+  assert.equal(fundSummary((await get(u)).body.data.entries,'MED-001').balance,35000);
+  // Separate office funds; repairs are normal office costs; held camp treatment remains unchanged.
+  const officeDeposit=await ok(ac,mk('in','office',{fundCode:'OFF-001',amount:100000}));
+  assert.equal(officeDeposit.status,'Approved');
+  await ok(u,mk('out','office-spend',{fundCode:'OFF-001',headCode:'ADM-01-01',amount:19500}));
+  await ok(a,mk('in','repairs',{fundCode:'REP-001',amount:40000}));
+  await ok(u,mk('out','repairs-out',{fundCode:'REP-001',headCode:'ADM-11-01',amount:15000}));
+  const ours=await prisma.expense.findMany({where:{createdById:{in:ids}}});
+  const profit=companyProfit({tripProfit:200000,expenses:ours});
+  assert.equal(profit.office,34500);assert.equal(profit.held,60000);assert.equal(profit.net,165500);
+  assert.equal(fundSummary((await get(u)).body.data.entries,'OFF-001').balance,80500);
+  assert.equal((await get(v)).body.data.entries.length,0);
+  assert.equal((await call(v,'POST',post,mk('in','cross',{custodianId:second.id,fundCode:'OFF-001'}))).status,403);
+  const audits=await prisma.auditLog.findMany({where:{table:'admin_fund_entries',userId:{in:ids}}});assert.ok(audits.some(x=>x.action==='reverse'));assert.ok(audits.some(x=>x.action==='decision'));
+  // Revocation is enforced against the live user, not merely in the browser.
+  await prisma.user.update({where:{id:first.id},data:{limits:{expenses:{heads:LIMITED_HEADS}}}});
+  assert.equal((await get(u)).status,403);assert.equal((await get(ac,first.id)).status,200);
+ });
+}

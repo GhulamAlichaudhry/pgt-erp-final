@@ -371,3 +371,10 @@ export const saveAlertRules = (rules) => request('/agent/alert-rules', { method:
 export const fetchAgentKeys = () => request('/agent/api-keys');
 export const createAgentKey = (name) => request('/agent/api-keys', { method: 'POST', body: JSON.stringify({ name }) });
 export const revokeAgentKey = (id) => request(`/agent/api-keys/${id}/revoke`, { method: 'POST', body: '{}' });
+
+
+// Funded administrative expenses and Accounts approval.
+export const fetchAdminFunds = custodianId => request('/admin-funds'+(custodianId?'?'+new URLSearchParams({custodianId}):''));
+export const createAdminFundEntry = data => request('/admin-funds/entries',{method:'POST',body:JSON.stringify(data)});
+export const decideAdminFundEntry = (id,data) => request('/admin-funds/entries/'+encodeURIComponent(id)+'/decision',{method:'POST',body:JSON.stringify(data)});
+export const reverseAdminFundExpense = (id,data) => request('/admin-funds/entries/'+encodeURIComponent(id)+'/reverse',{method:'POST',body:JSON.stringify(data)});

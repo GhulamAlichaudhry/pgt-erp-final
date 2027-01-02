@@ -26,6 +26,7 @@ model User {
 
   trips          Trip[]
   expenses       Expense[]
+  adminFundEntries AdminFundEntry[]
   payrollRuns    PayrollRun[]
   auditLogs      AuditLog[]
   agentQueryLogs AgentQueryLog[]
@@ -186,6 +187,7 @@ model Expense {
   createdById String?
   createdBy User?    @relation(fields: [createdById], references: [id])
   createdAt DateTime @default(now())
+  adminFundEntry AdminFundEntry?
   installment AssetInstallment? // set when a vehicle installment wrote this entry
 
   @@map("expenses")
@@ -584,4 +586,39 @@ model AssetInstallment {
 
   @@index([assetId])
   @@map("asset_installments")
+}
+
+// Funds held by an assigned administrative custodian. Only real expenditure/refunds
+// link to the ordinary expense register; transfers and requests never create income/cost.
+model AdminFundEntry {
+  id            String   @id
+  custodianId   String
+  custodian     User     @relation(fields: [custodianId], references: [id], onDelete: Restrict)
+  office        String
+  fundCode      String
+  headCode      String?
+  type          String
+  status        String
+  date          String
+  amount        Int
+  party         String
+  method        String
+  reference     String
+  referenceKey  String
+  description   String
+  evidence      String?
+  creatorId     String
+  reviewerId    String?
+  reviewNote    String?
+  expenseId     Int?     @unique
+  expense       Expense? @relation(fields: [expenseId], references: [id], onDelete: Restrict)
+  reversesId    String?  @unique
+  requestId     String
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@unique([type, referenceKey])
+  @@index([custodianId, fundCode, date])
+  @@index([custodianId, status])
+  @@map("admin_fund_entries")
 }

@@ -149,7 +149,7 @@ export async function quickReport(prisma, { topic, from, to, heads, office, trip
     base.cards = tripStatus?[count('trips',rows.length)]:[T.trips(), T.completed(), T.revenue(), T.tripProfit(), T.expected()];
     base.tables = [{ id: 'statuses', columns: ['status', 'trips'], total: 0, rows: tripStatus?[[tripStatus,{count:rows.length}]]:Object.entries(now.done.byStatus).map(([s, n]) => [s, { count: n }]) }, tripRows(rows)];
   } else if (topic === 'expenses') {
-    const wanted = heads || (office ? OFFICE_EXPENSES : null);
+    const wanted = heads || (office ? [...OFFICE_EXPENSES, 'Office Maintenance & Repairs'] : null);
     const rows = wanted ? now.out.filter(e => wanted.includes(e.cat)) : now.out;
     const old = before ? (wanted ? before.out.filter(e => wanted.includes(e.cat)) : before.out) : [];
     const total = money(wanted ? (heads ? 'headTotal' : 'officePaid') : 'expenses', sum(rows, e => e.amt), { ...(before ? { prev: sum(old, e => e.amt) } : {}), ...(heads ? { note: heads.join(', ') } : {}) });

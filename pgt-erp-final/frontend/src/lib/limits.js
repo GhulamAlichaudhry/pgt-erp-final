@@ -8,7 +8,8 @@
 //   { trips: { ..., edit: true } }      and may also edit those trips and change their status
 //   { receipts: true }                  Receive Payments: records client receipts and sees own receipts only
 //   { vendors: true }                   Vendors (Payable): sees vendors and what PGT owes them, adds vendors
-// Any mix. They never delete, make vendor payments, edit payments, or see other pages.
+//   { adminFunds:true, repairs:true? }  Exclusive funded administration, with assigned heads
+// Legacy grants can be mixed. They never delete, make vendor payments, edit payments, or see other pages.
 
 import { OFFICE_EXPENSES } from './companyProfit.js';
 
@@ -35,6 +36,9 @@ export function cleanLimits(raw) {
   const heads = list(r.expenses?.heads, LIMITED_HEADS);
   const provinces = list(r.trips?.provinces, PROVINCES);
   const out = {};
+  // Funded administrative access is intentionally exclusive: no untracked cash entries,
+  // client receipts, trip finance or vendor pages can bypass allocated balances.
+  if (r.adminFunds === true && heads.length) return { expenses:{ heads:LIMITED_HEADS.filter(h=>heads.includes(h)) }, adminFunds:true, ...(r.repairs===true?{repairs:true}:{}) };
   if (heads.length) out.expenses = { heads: LIMITED_HEADS.filter(h => heads.includes(h)) };
   if (provinces.length) {
     out.trips = { provinces: PROVINCES.filter(p => provinces.includes(p)) };
@@ -50,6 +54,7 @@ export const limitsOf = user => (isLimited(user) ? cleanLimits(user.limits) : nu
 
 /** Pages of the app a limited user sees, in the order of the menu. */
 export function limitedPages(limits) {
+  if (limits?.adminFunds) return ['adminfunds'];
   const pages = [];
   if (limits?.trips) pages.push('trips');
   if (limits?.vendors) pages.push('vendors');
@@ -61,6 +66,7 @@ export function limitedPages(limits) {
 /** One line for the Users list, like "Cash Flow: 11 heads · Trips: Punjab". */
 export function limitsSummary(limits) {
   if (!limits) return 'Nothing given yet';
+  if (limits.adminFunds) return `Administrative Funds: ${limits.expenses?.heads?.length||0} heads${limits.repairs?' + Repairs':''}`;
   const parts = [];
   if (limits.expenses) parts.push(`Cash Flow: ${limits.expenses.heads.length === 1 ? limits.expenses.heads[0] : limits.expenses.heads.length + ' heads'}`);
   if (limits.trips) parts.push(`Trips: ${limits.trips.provinces.join(', ')}${limits.trips.edit ? ' (can edit)' : ''}`);
@@ -121,6 +127,10 @@ const FOR_RECEIPTS = [
 /** Whether a limited user with these limits may make this call. */
 export function limitedMayCall(method, path, limits) {
   const p = String(path || '').replace(/\/+$/, '') || '/';
+  if (limits?.adminFunds) return [...ALWAYS,
+    ['GET', /^\/v1\/admin-funds$/],
+    ['POST', /^\/v1\/admin-funds\/entries$/],
+  ].some(([m,re])=>m===method&&re.test(p));
   const rules = [
     ...ALWAYS,
     ...(limits?.expenses ? FOR_EXPENSES : []),

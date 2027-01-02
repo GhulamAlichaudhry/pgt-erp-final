@@ -1,6 +1,7 @@
 import { paidOut } from './payrollCash.js';
 import { salaryDate, typedSalaryDate } from './payrollMonth.js';
 import { INSTALLMENT_HEAD } from './installments.js';
+import { REPAIR_HEAD } from './adminFunds.js';
 
 // Daily running costs of the office. These are subtracted from profit.
 export const OFFICE_EXPENSES = ['Guest & Mess', 'Stationery', 'Courier', 'Travelling', 'Computer', 'Office Rent', 'Cleaning', 'Utilities', 'Fuel', 'Bank Charges'];
@@ -35,7 +36,7 @@ export function companyProfit({ tripProfit = 0, payroll = [], expenses = [], due
   const recorded = runs.reduce((s, r) => s + (r.gross || 0), 0) + manualSalaries;
   const dueSalaries = due.reduce((s, g) => s + g.amount, 0);
   const salaries = recorded + dueSalaries;
-  const officeRows = byHead(OFFICE_EXPENSES, entries);
+  const officeRows = byHead([...OFFICE_EXPENSES, REPAIR_HEAD], entries);
   const directorRows = byHead(DIRECTOR_PAY, entries);
   const directors = directorRows.reduce((s, r) => s + r.amount, 0);
   const heldRows = byHead(HELD_EXPENSES, entries);

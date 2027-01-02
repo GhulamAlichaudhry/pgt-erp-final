@@ -23,7 +23,11 @@ router.get('/expenses', async (req, res, next) => {
     if (office) where.office = office;
     if (month)  where.date   = { gte: month + '-01', lte: month + '-31' };
     // A limited user sees only their own heads, and no running balance of the office cash.
-    if (req.limits) where.cat = { in: req.limits.expenses.heads };
+    if (req.limits) {
+      where.cat = { in: req.limits.expenses.heads };
+      // Fund-backed entries are visible only to their custodian and Accounts.
+      where.adminFundEntry = null;
+    }
     const expenses = await prisma.expense.findMany({
       where, orderBy: { date: 'asc' }
     });
@@ -80,6 +84,8 @@ router.delete('/expenses/:id', requireRole('Accounts Manager'), async (req, res,
     if (installment) {
       return res.status(409).json({ error: `This is a vehicle installment. Delete it from PGT-${String(installment.assetId).padStart(3, '0')} in Asset Management, so the installment and this entry go together.` });
     }
+    const funded = await prisma.adminFundEntry.findUnique({where:{expenseId:id},select:{id:true}});
+    if (funded) return res.status(409).json({error:'This entry belongs to Administrative Funds. Accounts must use an audited reversal there.'});
     await prisma.expense.delete({ where: { id } });
     return res.json({ message: 'Expense deleted' });
   } catch (e) { next(e); }
@@ -252,7 +258,7 @@ function limitsFor(b) {
   if (b.role !== LIMITED) return Prisma.DbNull;
   const limits = cleanLimits(b.limits);
   if (!limits) {
-    const err = new Error('Tick at least one Cash Flow head, one trip province, Vendors or Receive Payments for a Limited Entry user');
+    const err = new Error('Tick at least one Cash Flow head, one trip province, Vendors, Administrative Funds or Receive Payments for a Limited Entry user');
     err.status = 400;
     throw err;
   }
