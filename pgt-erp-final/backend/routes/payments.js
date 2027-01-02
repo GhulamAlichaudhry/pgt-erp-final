@@ -54,7 +54,7 @@ router.post('/', requireRole('Accounts Manager'), async (req, res, next) => {
   try {
     const data = parsePayment(req.body);
     checkSmallAmount(data.amount, req.body.confirmSmall);
-    const payment = await prisma.$transaction(tx => recordPayment(tx, data, req.user?.id));
+    const payment = await prisma.$transaction(tx => recordPayment(tx, data, req.user?.id),{isolationLevel:'Serializable'});
 
     await writeAudit(prisma, {
       table: 'payments', recordId: payment.id, action: 'create',
@@ -72,12 +72,14 @@ router.put('/:id', requireRole('Accounts Manager'), async (req, res, next) => {
     const b = req.body;
     const existing = await prisma.payment.findUnique({ where: { id } });
     if (!existing) return res.status(404).json({ error: 'Payment not found' });
+    if(await prisma.vendorFundEntry.findUnique({where:{paymentId:id}}))return res.status(409).json({error:'This payment belongs to an approved trip-funds voucher. Ask Accounts to reconcile; do not edit the ledger payment separately.'});
 
     const newAmount = b.amount !== undefined ? parseInt(b.amount) : existing.amount;
     if (!newAmount || newAmount <= 0) return res.status(400).json({ error: 'amount must be a positive number' });
     if (newAmount !== existing.amount) checkSmallAmount(newAmount, b.confirmSmall);
 
     const payment = await prisma.$transaction(async (tx) => {
+      if(existing.partyType==='vendor'&&(b.ref??existing.ref)){const referenceKey=String(b.ref??existing.ref).trim().toLowerCase().replace(/\s+/g,' ');if(await tx.vendorFundEntry.findFirst({where:{vendorId:existing.vendorId,referenceKey,type:'out',status:{in:['Pending','Approved']}}}))throw Object.assign(new Error('This reference is already in the trip funds workflow.'),{status:409});}
       const updated = await tx.payment.update({
         where: { id },
         data: {
@@ -95,7 +97,7 @@ router.put('/:id', requireRole('Accounts Manager'), async (req, res, next) => {
       if (updated.clientId) await syncClientBalance(tx, updated.clientId);
       if (updated.vendorId) await syncVendorBalance(tx, updated.vendorId);
       return updated;
-    });
+    },{isolationLevel:'Serializable'});
 
     await writeAudit(prisma, {
       table: 'payments', recordId: id, action: 'update',

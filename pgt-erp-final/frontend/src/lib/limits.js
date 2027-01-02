@@ -9,7 +9,8 @@
 //   { receipts: true }                  Receive Payments: records client receipts and sees own receipts only
 //   { vendors: true }                   Vendors (Payable): sees vendors and what PGT owes them, adds vendors
 //   { adminFunds:true, repairs:true? }  Exclusive funded administration, with assigned heads
-// Legacy grants can be mixed. They never delete, make vendor payments, edit payments, or see other pages.
+// Trip vendor funds is a separate explicit grant requiring trips and vendors.
+// Legacy grants never delete or make general payments.
 
 import { OFFICE_EXPENSES } from './companyProfit.js';
 
@@ -45,6 +46,7 @@ export function cleanLimits(raw) {
     if (r.trips.edit === true) out.trips.edit = true;
   }
   if (r.vendors === true) out.vendors = true;
+  if (r.vendorFunds === true && provinces.length && r.vendors === true) out.vendorFunds = true;
   if (r.receipts === true) out.receipts = true;
   return Object.keys(out).length ? out : null;
 }
@@ -71,6 +73,7 @@ export function limitsSummary(limits) {
   if (limits.expenses) parts.push(`Cash Flow: ${limits.expenses.heads.length === 1 ? limits.expenses.heads[0] : limits.expenses.heads.length + ' heads'}`);
   if (limits.trips) parts.push(`Trips: ${limits.trips.provinces.join(', ')}${limits.trips.edit ? ' (can edit)' : ''}`);
   if (limits.vendors) parts.push('Vendors');
+  if (limits.vendorFunds) parts.push('Trip vendor funds');
   if (limits.receipts) parts.push('Receive Payments');
   return parts.join(' · ');
 }
@@ -139,6 +142,7 @@ export function limitedMayCall(method, path, limits) {
     ...(limits?.trips ? FOR_TRIPS : []),
     ...(limits?.trips?.edit ? FOR_TRIP_EDIT : []),
     ...(limits?.vendors ? FOR_VENDORS : []),
+    ...(limits?.vendorFunds ? [['GET', /^\/v1\/vendor-funds$/], ['GET', /^\/v1\/vendor-funds\/trips\/\d+$/], ['POST', /^\/v1\/vendor-funds\/entries$/]] : []),
     ...(limits?.receipts ? FOR_RECEIPTS : []),
   ];
   return rules.some(([m, re]) => m === method && re.test(p));

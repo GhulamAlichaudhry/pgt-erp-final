@@ -43,6 +43,7 @@ export async function mergeParty(db, kind, fromId, intoId) {
     const [from, into] = await Promise.all([tx[kind].findUnique({ where: { id: fromId } }), tx[kind].findUnique({ where: { id: intoId } })]);
     if (!from || !into) throw fail('Name not found', 404);
     if (!from.isActive || !into.isActive) throw fail('Both names must still be in the list');
+    if(kind==='vendor'&&await tx.vendorFundEntry.count({where:{vendorId:fromId,type:'out',status:{in:['Pending','Approved']}}}))throw fail('Vendor has trip-fund history; reconcile before merging.',409);
     const key = kind === 'client' ? 'clientId' : 'vendorId';
     const moved = {
       trips: (await tx.trip.updateMany({ where: { [key]: fromId }, data: { [key]: intoId } })).count,
@@ -71,7 +72,7 @@ export async function mergeParty(db, kind, fromId, intoId) {
     await sync(tx, fromId);
     const kept = await sync(tx, intoId);
     return { from: { id: from.id, name: from.name, ob: from.ob }, into: kept, moved };
-  });
+  },{isolationLevel:'Serializable'});
 }
 
 /** Client trips the money received already covers, for every active client (or one). */

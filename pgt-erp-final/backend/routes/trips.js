@@ -2,7 +2,7 @@
 import { Router } from 'express';
 import { prisma }  from '../server.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
-import { computeTripProfit, BILLED_STATUSES } from '../lib/balances.js';
+import { computeTripProfit, BILLED_STATUSES, tripVendorOwed } from '../lib/balances.js';
 import { findTripAnomalies } from '../lib/insights.js';
 import { syncClientBalance, syncVendorBalance } from '../lib/syncBalances.js';
 import { parsePayment, recordPayment } from '../lib/recordPayment.js';
@@ -339,6 +339,8 @@ router.put('/:id', requireRole('Operations'), async (req, res, next) => {
     }
 
     const trip = await prisma.$transaction(async (tx) => {
+      const funds=await tx.vendorFundEntry.findMany({where:{tripId:id,type:'out',status:{in:['Pending','Approved']}},select:{amount:true,vendorId:true,province:true}});
+      if(funds.length&&(funds.some(e=>e.vendorId!==vendor.id||e.province!==province)||funds.reduce((n,e)=>n+e.amount,0)>tripVendorOwed({vFreight:vFr,vendorHalting:vh,vendorWeightStation:vwsc,munshiyana:mu})))throw badRequest('Trip has vendor funds reserved or posted. Resolve the payment before changing vendor, province or reducing freight.',409);
       const vehicle = existingVehicle || await tx.fleet.create({
         data: { reg: b.vehicle, type: b.vtype || '40 Ft Container', owner: 'Owner Driver', status: 'Available' },
       });
@@ -361,7 +363,7 @@ router.put('/:id', requireRole('Operations'), async (req, res, next) => {
       await syncPartiesForTrip(tx, updated);
       await syncReplacedParties(tx, before, updated);
       return updated;
-    });
+    },{isolationLevel:"Serializable"});
     await writeAudit(prisma, {
       table: 'trips', recordId: trip.id, action: 'update',
       newValues: flattenTrip(trip), userId: req.user?.id,
@@ -420,11 +422,12 @@ router.delete('/:id', requireRole('Accounts Manager'), async (req, res, next) =>
     if (!trip) return res.status(404).json({ error:'Trip not found' });
     await assertNotRegistered(id, 'it cannot be deleted');
     await prisma.$transaction(async (tx) => {
+      if(await tx.vendorFundEntry.count({where:{tripId:id}}))throw badRequest('Trip has vendor fund history. Keep the record for reconciliation.',409);
       await tx.deletedTrip.create({ data: { tripId:id, snapshot:JSON.stringify(flattenTrip(trip)), deletedBy:req.user?.id||null } });
       await tx.trip.delete({ where:{id} });
       await syncFleet(tx, trip.vehicleId);
       await syncPartiesForTrip(tx, trip);
-    });
+    },{isolationLevel:"Serializable"});
     await writeAudit(prisma, {
       table: 'trips', recordId: id, action: 'delete',
       oldValues: flattenTrip(trip), userId: req.user?.id,

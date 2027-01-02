@@ -24,6 +24,7 @@ import AssetsPage from './pages/AssetsPage.jsx';
 import LimitedCashPage from './pages/LimitedCashPage.jsx';
 import LimitedReceiptsPage from './pages/LimitedReceiptsPage.jsx';
 import AdminFundsPage from './pages/AdminFundsPage.jsx';
+import {VendorFundsBar,TripVendorPayment} from './pages/TripVendorFunds.jsx';
 import { LIMITED, LIMITED_HEAD_GROUPS, PROVINCES as TRIP_PROVINCES, cleanLimits, limitedPages, limitsOf, limitsSummary } from './lib/limits.js';
 import DashboardView from './pages/DashboardView.jsx';
 import FieldPage from './pages/FieldPage.jsx';
@@ -649,7 +650,7 @@ const copyOfTrip = t => {
     isGSTInvoice: !!t.isGSTInvoice, gstPct: t.gstPct||"16", gstDeduct20: !!t.gstDeduct20, status: "Booked",
   };
 };
-const TripModal = ({init,provinces=null,clients,vendors,vehicles,staff=[],trips=[],customVtypes,setCVT,customProducts,setCPR,customDests,setCDST,addClient,addVendor,onClose,onSave}) => {
+const TripModal = ({init,provinces=null,clients,vendors,vehicles,staff=[],trips=[],customVtypes,setCVT,customProducts,setCPR,customDests,setCDST,addClient,addVendor,onClose,onSave,vendorFunds=false}) => {
   const isEdit = !!init?.id;
   const fromEasy = !isEdit && !!init?.fromEasyForm; // opened with Full form from the easy New Trip
   const VTYPES   = [...BASE_VTYPES,  ...(customVtypes ||[]).map(x=>x.value)];
@@ -815,7 +816,7 @@ const TripModal = ({init,provinces=null,clients,vendors,vehicles,staff=[],trips=
   ].filter(Boolean);
   const [tried,setTried] = useState(false);
   const needs = k => tried && !String(f[k]??"").trim();
-  const saveTrip = async (next=false) => {
+  const saveTrip = async (next=false,vendorPayment=false) => {
     const missing = missingNow();
     if(missing.length){ setTried(true); tell("Please fill in: "+missing.join(", ")); return; }
     const cFr  = parseFloat(f.cFreight)||0;
@@ -879,7 +880,7 @@ const TripModal = ({init,provinces=null,clients,vendors,vehicles,staff=[],trips=
     }
     // The form closes only after the trip is saved, so nothing typed is lost if saving fails.
     setSaving(true);
-    const ok = await onSave(payload);
+    const ok = await onSave(payload,{vendorPayment});
     if(!ok){ setSaving(false); return; }
     if(!next || payload.status==="Paid"){ onClose(); return; }
     // The next vehicle of the same job: everything stays except what belongs to one vehicle.
@@ -1082,6 +1083,7 @@ const TripModal = ({init,provinces=null,clients,vendors,vehicles,staff=[],trips=
         <div className="tf-btns">
           <button className="btn b-o" disabled={saving} onClick={onClose}>Cancel</button>
           {!isEdit&&<button className="btn b-o" disabled={saving} onClick={()=>saveTrip(true)} title="Save, then keep the client, vendor, route and rates for the next vehicle">Save and add next vehicle</button>}
+          {vendorFunds&&<button className="btn b-o" disabled={saving} onClick={()=>saveTrip(false,true)}>Save &amp; Vendor Payment</button>}
           <button className="btn b-p" disabled={saving} onClick={()=>saveTrip(false)}>{saving?"Saving…":isEdit?"Save changes":"Save trip"}</button>
         </div>
       </div>
@@ -1613,8 +1615,9 @@ const Dashboard = ({trips: recentTrips,clients,vendors,assetBook,expenses=[],pay
 };
 
 
-const TripsPage = ({jump,trips,setTrips,clients,setClients,vendors,setVendors,vehicles,staff=[],toast,customVtypes,setCVT,customProducts,setCPR,customDests,setCDST,addOnly=false,canEdit=!addOnly,canRecordPayments=false,provinces=null,canChangeStatus=true,customBanks=[],userId}) => {
+const TripsPage = ({jump,trips,setTrips,clients,setClients,vendors,setVendors,vehicles,staff=[],toast,customVtypes,setCVT,customProducts,setCPR,customDests,setCDST,addOnly=false,canEdit=!addOnly,canRecordPayments=false,vendorFunds=false,vendorFundsManager=false,provinces=null,canChangeStatus=true,customBanks=[],userId}) => {
   const [paying,setPaying]=useState(null);
+  const [vendorPaying,setVendorPaying]=useState(null),[vendorFundsVersion,setVendorFundsVersion]=useState(0);
   const [arriving,setArriving]=useState(null); // the trip that is being marked Delivered
   const [copied,setCopied]=useState(null);
   const [q,sq]=useState(""); const [fCl,sCl]=useState(""); const [fSt,sSt]=useState(""); const [fMo,sFMo]=useState(""); const [fYr,sFYr]=useState(""); const [fFrom,sFFrom]=useState(""); const [fTo,sFTo]=useState("");
@@ -1736,6 +1739,7 @@ const TripsPage = ({jump,trips,setTrips,clients,setClients,vendors,setVendors,ve
   const chipN=statusCounts(chipBase,Object.keys(ST));
   return (
     <div>
+      {(vendorFunds||vendorFundsManager)&&<VendorFundsBar manager={vendorFundsManager} toast={toast} reloadKey={vendorFundsVersion} onChange={()=>refreshParties()}/>}
       <div className="chips" role="group" aria-label="Trip status">
         <button type="button" className="chip" aria-pressed={!fSt} onClick={()=>sSt("")}>All<b>{chipBase.length.toLocaleString("en-PK")}</b></button>
         {Object.keys(ST).map(st=><button key={st} type="button" className="chip" aria-pressed={fSt===st} onClick={()=>sSt(fSt===st?"":st)}>{st}<b>{chipN[st].toLocaleString("en-PK")}</b></button>)}
@@ -1828,6 +1832,7 @@ const TripsPage = ({jump,trips,setTrips,clients,setClients,vendors,setVendors,ve
                   <td className="rm-cell"><RowMenu label={`Actions for ${t.vehicle||"this trip"}`}>
                     {canChangeStatus&&(()=>{const order=Object.keys(ST),nx=order[order.indexOf(t.status)+1];return nx&&<button className="btn b-o b-xs" role="menuitem" onClick={()=>changeStatus(t,nx)}>→ Mark as {nx}</button>;})()}
                     {canEdit&&<button className="btn b-o b-xs" role="menuitem" onClick={()=>{se(t);sm("form");}}>✏ Edit trip</button>}
+                    {vendorFunds&&<button className="btn b-o b-xs" role="menuitem" onClick={()=>setVendorPaying(t)}>Vendor payment</button>}
                     <button className="btn b-o b-xs" role="menuitem" onClick={()=>{se(null);setCopied(copyOfTrip(t));sm("form");}}>📋 Copy as a new trip</button>
                     {!addOnly&&<button className="btn b-r b-xs" role="menuitem" onClick={()=>sd(t.id)}>🗑 Delete</button>}
                   </RowMenu></td>
@@ -1841,7 +1846,8 @@ const TripsPage = ({jump,trips,setTrips,clients,setClients,vendors,setVendors,ve
           <span>Profit: <strong className="c-gn">{pkr(totP)}</strong></span>
         </div>}
       </div>
-      {modal==="form"&&<TripModal provinces={provinces} init={edit||copied} addClient={addClient} addVendor={addVendor} clients={clients} vendors={vendors} vehicles={vehicles} staff={staff} trips={trips} customVtypes={customVtypes} setCVT={setCVT} customProducts={customProducts} setCPR={setCPR} customDests={customDests} setCDST={setCDST} onClose={()=>{sm(null);se(null);setCopied(null);}} onSave={async t=>{
+      {vendorPaying&&<TripVendorPayment trip={vendorPaying} close={()=>setVendorPaying(null)} toast={toast} onChange={()=>{setVendorFundsVersion(k=>k+1);refreshParties()}}/>}
+      {modal==="form"&&<TripModal vendorFunds={vendorFunds} provinces={provinces} init={edit||copied} addClient={addClient} addVendor={addVendor} clients={clients} vendors={vendors} vehicles={vehicles} staff={staff} trips={trips} customVtypes={customVtypes} setCVT={setCVT} customProducts={customProducts} setCPR={setCPR} customDests={customDests} setCDST={setCDST} onClose={()=>{sm(null);se(null);setCopied(null);}} onSave={async (t,{vendorPayment=false}={})=>{
         // Paid is set in the next step, together with the money received.
         const askPayment=canRecordPayments&&t.status==="Paid"&&edit?.status!=="Paid";
         if(askPayment) t={...t,status:edit?.status||"Invoiced"};
@@ -1875,6 +1881,7 @@ const TripsPage = ({jump,trips,setTrips,clients,setClients,vendors,setVendors,ve
           setReloadKey(k => k + 1);
           await refreshParties();
           if(askPayment){setPaying(r.data||t);return true;}
+          if(vendorPayment&&vendorFunds){setVendorPaying(r.data||t);return true;}
           if(BILLED_STATUSES.includes(t.status)){
             toast(`💰 Auto-posted: ${t.vehicle} → ${t.client.split(',')[0]} +${pkr(t.cFreight)} receivable, ${(t.broker||'').split(' ')[0]} +${pkr(t.vFreight)} payable`);
           }
@@ -4183,8 +4190,8 @@ const LimitsPicker = ({value,onChange}) => {
   const l = cleanLimits(value) || {};
   const heads = l.expenses?.heads || [];
   const provs = l.trips?.provinces || [];
-  const edit = !!l.trips?.edit, vend = !!l.vendors, receipts = !!l.receipts, funded=!!l.adminFunds, repairs=!!l.repairs;
-  const put = (h,p,e=edit,v=vend,r=receipts,a=funded,rep=repairs) => onChange(cleanLimits({expenses:{heads:h},trips:{provinces:p,edit:e},vendors:v,receipts:r,adminFunds:a,repairs:rep}));
+  const edit = !!l.trips?.edit, vend = !!l.vendors, receipts = !!l.receipts, funded=!!l.adminFunds, repairs=!!l.repairs, vendorFunds=!!l.vendorFunds;
+  const put = (h,p,e=edit,v=vend,r=receipts,a=funded,rep=repairs,vf=vendorFunds) => onChange(cleanLimits({expenses:{heads:h},trips:{provinces:p,edit:e},vendors:v,receipts:r,adminFunds:a,repairs:rep,vendorFunds:vf}));
   const flip = (arr,x) => arr.includes(x) ? arr.filter(y=>y!==x) : [...arr,x];
   const box = (checked,label,on,key) => (
     <label key={key||label} style={{display:"flex",alignItems:"center",gap:7,fontSize:13,cursor:"pointer",padding:"3px 0"}}>
@@ -4213,7 +4220,8 @@ const LimitsPicker = ({value,onChange}) => {
       </div>
       {provs.length>0&&box(edit,"Can also edit these trips and change their status (never delete)",()=>put(heads,provs,!edit),"trip-edit")}
       <div style={{fontWeight:700,fontSize:13,color:"var(--nv)",margin:"10px 0 4px"}}>Vendors (Payable)</div>
-      {box(vend,"Sees vendors and what PGT owes them, and adds new vendors (no payments, edits or deletes)",()=>put(heads,provs,edit,!vend),"vendors")}
+      {box(vend,"Sees vendors and what PGT owes them, and adds new vendors (no general payment access)",()=>put(heads,provs,edit,!vend),"vendors")}
+      {vend&&provs.length>0&&box(vendorFunds,"Trip vendor funds: receive allocated funds and submit trip-linked vendor payments for Accounts approval",()=>put(heads,provs,edit,vend,receipts,false,repairs,!vendorFunds),"vendor-funds")}
       <div style={{fontWeight:700,fontSize:13,color:"var(--nv)",margin:"10px 0 4px"}}>Receive Payments (client receipts only)</div>
       {box(receipts,"Can record money received from clients and see own receipts (no client balances, vendor payments, edits or deletes)",()=>put(heads,provs,edit,vend,!receipts),"receipts")}
       </>}
@@ -4851,7 +4859,7 @@ export default function App() {
               </div>
             ) : dataLoading ? <PageSkeleton/> : (<div key={page} className="page-in">
             {page==="dashboard"&&<Dashboard jump={goJump} trips={trips} clients={clients} vendors={vendors} assetBook={assetBook} expenses={expenses} payroll={payroll} staff={staff} go={sp} userRole={user.role}/>}
-            {page==="trips"&&<TripsPage provinces={limits?.trips?.provinces||null} canEdit={limits?!!limits.trips?.edit:!isAddOnly(user.role)} canChangeStatus={!limits||!!limits.trips?.edit} jump={jump} userId={user.id} canRecordPayments={["Super Admin","Manager Finance","Accounts Manager"].includes(user.role)} customBanks={customBanks} trips={trips} setTrips={st} clients={clients} setClients={sc} vendors={vendors} setVendors={sv} vehicles={vehicles} staff={staff} toast={toast} customVtypes={customVtypes} setCVT={sCVT} customProducts={customProducts} setCPR={sCPR} customDests={customDests} setCDST={sCDST} addOnly={isAddOnly(user.role)}/>}
+            {page==="trips"&&<TripsPage vendorFunds={!!limits?.vendorFunds} vendorFundsManager={["Super Admin","Manager Finance","Accounts Manager"].includes(user.role)} provinces={limits?.trips?.provinces||null} canEdit={limits?!!limits.trips?.edit:!isAddOnly(user.role)} canChangeStatus={!limits||!!limits.trips?.edit} jump={jump} userId={user.id} canRecordPayments={["Super Admin","Manager Finance","Accounts Manager"].includes(user.role)} customBanks={customBanks} trips={trips} setTrips={st} clients={clients} setClients={sc} vendors={vendors} setVendors={sv} vehicles={vehicles} staff={staff} toast={toast} customVtypes={customVtypes} setCVT={sCVT} customProducts={customProducts} setCPR={sCPR} customDests={customDests} setCDST={sCDST} addOnly={isAddOnly(user.role)}/>}
             {page==="field"&&<FieldPage toast={toast} canChange={!isAddOnly(user.role)}/>}
             {page==="clients"&&<ClientsPage jump={jump} clients={clients} setClients={sc} trips={trips} toast={toast} addOnly={isPageAddOnly(user.role,"clients")} customBanks={customBanks} setCustomBanks={setCustomBanks}/>}
             {page==="vendors"&&<VendorsPage jump={jump} vendors={vendors} setVendors={sv} trips={trips} toast={toast} addOnly={isPageAddOnly(user.role,"vendors")} canSetOpening={!limits} customBanks={customBanks} setCustomBanks={setCustomBanks}/>}

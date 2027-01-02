@@ -382,3 +382,8 @@ export const reverseAdminFundExpense = (id,data) => request('/admin-funds/entrie
 export const fetchAdminHistory = custodianId => request('/admin-funds/history'+(custodianId?'?'+new URLSearchParams({custodianId}):''));
 export const requestAdminHistoryCorrection = data => request('/admin-funds/history/corrections',{method:'POST',body:JSON.stringify(data)});
 export const decideAdminHistoryCorrection = (id,data) => request('/admin-funds/history/corrections/'+encodeURIComponent(id)+'/decision',{method:'POST',body:JSON.stringify(data)});
+
+export const fetchVendorFunds = custodianId => request('/vendor-funds'+(custodianId?'?'+new URLSearchParams({custodianId}):''));
+export const fetchTripVendorFunds = (tripId,custodianId) => request('/vendor-funds/trips/'+encodeURIComponent(tripId)+(custodianId?'?'+new URLSearchParams({custodianId}):''));
+export const createVendorFundEntry = data => request('/vendor-funds/entries',{method:'POST',body:JSON.stringify(data)});
+export const decideVendorFundEntry = (id,data) => request('/vendor-funds/entries/'+encodeURIComponent(id)+'/decision',{method:'POST',body:JSON.stringify(data)});

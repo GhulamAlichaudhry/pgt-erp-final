@@ -27,6 +27,7 @@ model User {
   trips          Trip[]
   expenses       Expense[]
   adminFundEntries AdminFundEntry[]
+  vendorFundEntries VendorFundEntry[]
   payrollRuns    PayrollRun[]
   auditLogs      AuditLog[]
   agentQueryLogs AgentQueryLog[]
@@ -150,6 +151,7 @@ model Trip {
   updatedAt DateTime @updatedAt
 
   ledgerEntries LedgerEntry[]
+  vendorFundEntries VendorFundEntry[]
 
   @@map("trips")
 }
@@ -292,6 +294,7 @@ model Payment {
   editedBy    String?
   createdById String?
   createdAt   DateTime @default(now())
+  vendorFundEntry VendorFundEntry?
 
   @@map("payments")
 }
@@ -621,4 +624,42 @@ model AdminFundEntry {
   @@index([custodianId, fundCode, date])
   @@index([custodianId, status])
   @@map("admin_fund_entries")
+}
+
+
+// Funds entrusted to an operations custodian for vendor payments. Allocation is
+// internal; only confirmed disbursements create an ordinary Payment.
+model VendorFundEntry {
+  id String @id
+  custodianId String
+  custodian User @relation(fields:[custodianId],references:[id],onDelete:Restrict)
+  office String
+  type String
+  status String
+  date String
+  amount Int
+  tripId Int?
+  trip Trip? @relation(fields:[tripId],references:[id],onDelete:Restrict)
+  vendorId Int?
+  province String?
+  vendorName String?
+  vehicle String?
+  source String
+  method String
+  reference String
+  referenceKey String
+  note String
+  creatorId String
+  reviewerId String?
+  reviewNote String?
+  paymentId String? @unique
+  payment Payment? @relation(fields:[paymentId],references:[id],onDelete:Restrict)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([type, referenceKey])
+  @@index([custodianId,date])
+  @@index([tripId,status])
+  @@index([vendorId,status])
+  @@map("vendor_fund_entries")
 }
