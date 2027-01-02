@@ -130,6 +130,8 @@ export function limitedMayCall(method, path, limits) {
   if (limits?.adminFunds) return [...ALWAYS,
     ['GET', /^\/v1\/admin-funds$/],
     ['POST', /^\/v1\/admin-funds\/entries$/],
+    ['GET', /^\/v1\/admin-funds\/history$/],
+    ['POST', /^\/v1\/admin-funds\/history\/corrections$/],
   ].some(([m,re])=>m===method&&re.test(p));
   const rules = [
     ...ALWAYS,

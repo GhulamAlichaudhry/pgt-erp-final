@@ -96,6 +96,48 @@ else{
   assert.equal((await get(v)).body.data.entries.length,0);
   assert.equal((await call(v,'POST',post,mk('in','cross',{custodianId:second.id,fundCode:'OFF-001'}))).status,403);
   const audits=await prisma.auditLog.findMany({where:{table:'admin_fund_entries',userId:{in:ids}}});assert.ok(audits.some(x=>x.action==='reverse'));assert.ok(audits.some(x=>x.action==='decision'));
+  // Legacy entries remain exactly where they were; restricted reports expose only authorized
+  // office/head rows, never linked assets/funds or running cash balances.
+  const history=path+'/history',reqCorrection=history+'/corrections';
+  const oldDate='2026-10-15';
+  const legacyEntry=async(overrides={})=>prisma.expense.create({data:{date:oldDate,cat:'Guest & Mess',desc:'Legacy fixture',amt:700,type:'out',office:'SWL',bank:'Cash',balance:-700,createdById:first.id,...overrides}});
+  const own=await legacyEntry(),other=await legacyEntry({createdById:admin.id}),cross=await legacyEntry({office:'LHR'}),disallowed=await legacyEntry({cat:'Vehicle Installment'}),receipt=await legacyEntry({cat:'Mehar Yasin Medical Camp',type:'in',amt:900});
+  const beforeCount=await prisma.expense.count();
+  const hist=await call(u,'GET',history);
+  assert.equal(hist.status,200,JSON.stringify(hist.body));
+  const hrows=hist.body.data.rows;
+  const ownRow=hrows.find(e=>e.id===own.id);
+  assert.equal(ownRow.canCorrect,true);assert.ok(!('balance' in ownRow));assert.ok(!('createdById' in ownRow));
+  assert.equal(hrows.find(e=>e.id===other.id).canCorrect,false);
+  assert.ok(hrows.some(e=>e.id===receipt.id&&e.type==='in'));
+  assert.ok(!hrows.some(e=>[cross.id,disallowed.id,posted.expenseId].includes(e.id)));
+  assert.equal((await call(u,'GET',history+'?custodianId='+second.id)).status,403);
+  assert.equal((await call(l,'GET',history)).status,403);
+  assert.equal((await call(z,'GET',history)).status,403);
+  const fix={expenseId:own.id,date:oldDate,cat:own.cat,desc:'Corrected fixture',amt:750,reason:'Corrected receipt'};
+  for(const expenseId of [other.id,cross.id,disallowed.id,posted.expenseId])assert.equal((await call(u,'POST',reqCorrection,{...fix,expenseId})).status,403);
+  assert.equal((await call(u,'POST',reqCorrection,{...fix,cat:'Vehicle Installment'})).status,403);
+  const request=await call(u,'POST',reqCorrection,fix);assert.equal(request.status,201,JSON.stringify(request.body));
+  assert.equal((await prisma.expense.findUnique({where:{id:own.id}})).amt,700);
+  assert.equal((await call(u,'POST',reqCorrection,fix)).status,409);
+  const rid=request.body.data.id,review=reqCorrection+'/'+rid+'/decision';
+  assert.equal((await call(u,'POST',review,{decision:'Approved',note:'Forbidden'})).status,403);
+  const managerHistory=await call(ac,'GET',history+'?custodianId='+first.id);
+  assert.equal(managerHistory.body.data.requests.find(r=>r.id===rid).status,'Pending');
+  const approved=await call(ac,'POST',review,{decision:'Approved',note:'Verified original voucher'});
+  assert.equal(approved.status,200,JSON.stringify(approved.body));
+  const after=await prisma.expense.findUnique({where:{id:own.id}});
+  assert.equal(after.amt,750);assert.equal(after.desc,'Corrected fixture');assert.equal(after.id,own.id);
+  assert.equal((await prisma.expense.findUnique({where:{id:other.id}})).amt,700);
+  assert.equal(await prisma.expense.count(),beforeCount);
+  assert.equal(fundSummary((await get(u)).body.data.entries,'OFF-001').balance,80500);
+  const finalHist=(await call(u,'GET',history)).body.data;
+  assert.equal(finalHist.requests.find(r=>r.id===rid).before.amt,700);
+  assert.equal(finalHist.requests.find(r=>r.id===rid).status,'Approved');
+  const rejected=await call(u,'POST',reqCorrection,{...fix,amt:800,reason:'Second fixture'});
+  assert.equal(rejected.status,201);
+  assert.equal((await call(a,'POST',reqCorrection+'/'+rejected.body.data.id+'/decision',{decision:'Rejected',note:'Incorrect'})).status,200);
+  assert.equal((await prisma.expense.findUnique({where:{id:own.id}})).amt,750);
   // Revocation is enforced against the live user, not merely in the browser.
   await prisma.user.update({where:{id:first.id},data:{limits:{expenses:{heads:LIMITED_HEADS}}}});
   assert.equal((await get(u)).status,403);assert.equal((await get(ac,first.id)).status,200);

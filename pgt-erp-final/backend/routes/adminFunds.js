@@ -102,7 +102,88 @@ router.get('/',async(req,res,next)=>{
       const visible=new Set(catalog.funds.map(f=>f.id));
       return res.json({data:{custodians:[],custodian:{id:u.id,name:u.name,branch:u.branch,enabled:true},...catalog,entries:entries.filter(e=>visible.has(e.fundCode)),manager:false,today:todayIn()}});
     }
-    res.json({data:{custodians:users,custodian:{id:u.id,name:u.name,branch:u.branch,enabled:!!limitsOf(u)?.adminFunds&&u.isActive},...catalog,entries,manager:true,today:todayIn()}});
+    res.json({data:{custodians:users,custodian:{id:u.id,name:u.name,branch:u.branch,enabled:!!limitsOf(u)?.adminFunds&&u.isActive},...catalog,entries,manager:true,historyPending:(await historyRequests(prisma,u)).filter(r=>r.status==='Pending').length,today:todayIn()}});
+  }catch(e){next(e)}
+});
+// Original register entries are queried in place, never copied into the new fund ledger.
+// A correction is a request plus an immutable decision in the existing backed-up audit log.
+const HISTORY_AUDIT='admin_history_correction';
+const historicalWhere=u=>({office:u.branch||'SWL',cat:{in:adminCatalog(limitsOf(u)).heads.map(h=>h.parent)},adminFundEntry:null,installment:null,type:{in:['in','out']}});
+const historicalSelect={id:true,date:true,cat:true,desc:true,amt:true,type:true,office:true,bank:true,createdById:true};
+const historicalSnapshot=e=>({id:e.id,date:e.date,cat:e.cat,desc:e.desc,amt:e.amt,type:e.type,office:e.office,bank:e.bank,createdById:e.createdById});
+const safeHistorical=e=>{const {createdById,...row}=e;return row};
+const canCorrect=(e,u)=>!e.createdById||e.createdById===u.id;
+const parseAudit=s=>{try{return JSON.parse(s)}catch{return null}};
+async function historyRequests(tx,u){
+  const reqs=await tx.auditLog.findMany({where:{table:HISTORY_AUDIT,action:'request',userId:u.id},orderBy:{id:'desc'}});
+  const decisions=reqs.length?await tx.auditLog.findMany({where:{table:HISTORY_AUDIT,action:{in:['Approved','Rejected']},recordId:{in:reqs.map(r=>String(r.id))}},orderBy:{id:'desc'}}):[];
+  const byId=new Map(decisions.map(d=>[d.recordId,d]));
+  return reqs.flatMap(r=>{
+    const before=parseAudit(r.oldValues),info=parseAudit(r.newValues),d=byId.get(String(r.id));
+    if(!before||!info)return [];
+    return [{id:r.id,expenseId:before.id,before:safeHistorical(before),changes:info.changes,reason:info.reason,status:d?.action||'Pending',note:parseAudit(d?.newValues)?.note||'',date:r.createdAt,raw:r}];
+  });
+}
+router.get('/history',async(req,res,next)=>{
+  try{
+    authorized(req);
+    const u=await target(prisma,req,txt(req.query.custodianId,100)||req.user.id,!manager(req));
+    const rows=await prisma.expense.findMany({where:historicalWhere(u),select:historicalSelect,orderBy:[{date:'desc'},{id:'desc'}]});
+    const visible=new Set(rows.map(e=>e.id));
+    const permitted=historicalWhere(u).cat.in;
+    const requests=(await historyRequests(prisma,u)).filter(r=>manager(req)||(visible.has(r.expenseId)&&r.before.office===(u.branch||'SWL')&&permitted.includes(r.before.cat)&&permitted.includes(r.changes.cat))).map(({raw,...r})=>r);
+    res.json({data:{rows:rows.map(e=>({...safeHistorical(e),canCorrect:!manager(req)&&canCorrect(e,u)})),requests}});
+  }catch(e){next(e)}
+});
+router.post('/history/corrections',async(req,res,next)=>{
+  try{
+    authorized(req);check(!manager(req),403,'Custodians submit corrections; Accounts reviews them.');
+    const b=req.body||{},id=Number(b.expenseId);
+    check(Number.isSafeInteger(id)&&id>0,400,'Invalid expense ID.');
+    const reason=txt(b.reason,500);check(reason,400,'Explain why this entry must be corrected.');
+    const result=await serial(async tx=>{
+      const u=await target(tx,req,req.user.id,true);
+      const e=await tx.expense.findFirst({where:{...historicalWhere(u),id},select:historicalSelect});
+      check(e&&canCorrect(e,u),403,'You may correct only your own or unassigned legacy entries in your authorized heads.');
+      const changes={date:txt(b.date,10),cat:txt(b.cat,120),desc:txt(b.desc,500),amt:Number(b.amt)};
+      check(validDate(changes.date),400,'Choose a valid date.');
+      check(historicalWhere(u).cat.in.includes(changes.cat),403,'That expense head is not assigned.');
+      check(changes.desc&&Number.isSafeInteger(changes.amt)&&changes.amt>0&&changes.amt<=100000000,400,'Enter a description and whole rupee amount.');
+      check(Object.entries(changes).some(([k,v])=>e[k]!==v),400,'No change was entered.');
+      const requests=await historyRequests(tx,u);
+      check(!requests.some(r=>r.expenseId===id&&r.status==='Pending'),409,'This entry already has a pending correction.');
+      const r=await tx.auditLog.create({data:{table:HISTORY_AUDIT,recordId:String(id),action:'request',userId:u.id,oldValues:JSON.stringify(historicalSnapshot(e)),newValues:JSON.stringify({changes,reason})}});
+      return {id:r.id,expenseId:id,status:'Pending'};
+    });
+    res.status(201).json({data:result});
+  }catch(e){next(e)}
+});
+router.post('/history/corrections/:id/decision',async(req,res,next)=>{
+  try{
+    check(manager(req),403,'Only Accounts may review historical corrections.');
+    const id=Number(req.params.id),decision=txt(req.body?.decision,20),note=txt(req.body?.note,500);
+    check(Number.isSafeInteger(id)&&id>0&&['Approved','Rejected'].includes(decision)&&note,400,'Choose a decision and enter a review note.');
+    const result=await serial(async tx=>{
+      const r=await tx.auditLog.findUnique({where:{id}});
+      check(r?.table===HISTORY_AUDIT&&r.action==='request'&&r.userId,404,'Correction request not found.');
+      const prior=await tx.auditLog.findFirst({where:{table:HISTORY_AUDIT,recordId:String(id),action:{in:['Approved','Rejected']}}});
+      if(prior){check(prior.action===decision,409,'This correction was already decided.');return {id,status:prior.action}}
+      const before=parseAudit(r.oldValues),info=parseAudit(r.newValues);
+      check(before&&info,409,'Invalid correction snapshot.');
+      if(decision==='Approved'){
+        const u=await target(tx,req,r.userId,true);
+        const current=await tx.expense.findFirst({where:{...historicalWhere(u),id:before.id},select:historicalSelect});
+        check(current&&canCorrect(current,u),409,'The expense is no longer in the custodian’s scope.');
+        check(JSON.stringify(historicalSnapshot(current))===JSON.stringify(before),409,'The original entry changed. Reject and request a fresh correction.');
+        check(historicalWhere(u).cat.in.includes(info.changes.cat),403,'The corrected head is no longer authorized.');
+        // Only approved edits to the one original row. The legacy cached balance is not
+        // a fund balance; all cash reports derive amounts from their source entries.
+        await tx.expense.update({where:{id:before.id},data:info.changes});
+      }
+      await tx.auditLog.create({data:{table:HISTORY_AUDIT,recordId:String(id),action:decision,userId:req.user.id,oldValues:r.oldValues,newValues:JSON.stringify({...info,note,expenseId:before.id})}});
+      return {id,status:decision};
+    });
+    res.json({data:result});
   }catch(e){next(e)}
 });
 router.post('/entries',async(req,res,next)=>{

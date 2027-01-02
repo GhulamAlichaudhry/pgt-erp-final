@@ -1,6 +1,7 @@
 import {useEffect,useMemo,useRef,useState} from 'react';
 import * as XLSX from 'xlsx-js-style';
 import * as API from '../api.js';
+import AdminHistoryPanel from './AdminHistoryPanel.jsx';
 import {getHead,fundSummary} from '../lib/adminFunds.js';
 
 const money=n=>'Rs '+Number(n||0).toLocaleString('en-PK');
@@ -50,7 +51,7 @@ const CSS=`
 .af .af-grid>.card{min-width:0}
 @media(max-width:1120px){.af .af-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.af .af-reportgrid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:650px){.af .af-grid{grid-template-columns:1fr;padding:10px}.af .af-form{grid-template-columns:1fr}.af .af-form .wide{grid-column:auto}.af .af-fund p{min-height:0}.af .af-reportgrid strong{font-size:14px}}
-@media print{body:has(.af-print) .sb,body:has(.af-print) .topbar,body:has(.af-print) .pbar,body:has(.af-print) .af-no-print{display:none!important}body:has(.af-print) .mn{margin:0!important}body:has(.af-print) .page{padding:0!important}.af-print .card{break-inside:avoid}.af-print .tw{overflow:visible}}
+@media print{body:has(.af-print) .sb,body:has(.af-print) .topbar,body:has(.af-print) .pbar,body:has(.af-print) .af-no-print{display:none!important}body:has(.af-print) .mn{margin:0!important}body:has(.af-print) .page{padding:0!important}.af-print .card{break-inside:avoid}.af-print .card:has(table){break-inside:auto}.af-print tr{break-inside:avoid}.af-print .tw{overflow:visible}}
 `;
 
 export default function AdminFundsPage({user,toast,onExpenseChange}){
@@ -59,7 +60,7 @@ export default function AdminFundsPage({user,toast,onExpenseChange}){
   const generation=useRef(0);
   const refresh=async(id,initial=false)=>{const n=++generation.current;setError('');if(initial)setLoading(true);try{const r=await API.fetchAdminFunds(id);if(n!==generation.current)return;setData(r.data);if(initial){setFrom(r.data.today.slice(0,7)+'-01');setTo(r.data.today);setFund('all');}}catch(e){if(n===generation.current)setError(e.message)}finally{if(n===generation.current)setLoading(false)}};
   useEffect(()=>{refresh(undefined,true);return()=>{generation.current++}},[user?.id]);
-  const {custodian,custodians,manager,funds,heads,entries,today}=data;
+  const {custodian,custodians,manager,funds,heads,entries,today,historyPending=0}=data;
   const enabled=custodian?.enabled;
   const activeFunds=funds.filter(x=>!x.closed&&x.heads.length>0);
   const s=useMemo(()=>fundSummary(entries),[entries]);
@@ -84,7 +85,7 @@ export default function AdminFundsPage({user,toast,onExpenseChange}){
     {!custodian?<div className="card cp">No administrative fund custodian has been assigned. Enable Administrative Funds in Settings → Users & Roles.</div>:<>
       <div className="af-no-print">
         <div className="af-intro"><div><h2>{manager?custodian.name+' — administrative funds':'Your administrative funds'}</h2><div className="af-sub">{custodian.branch} · Track receipts, spending and balances by fund.</div></div><div className="af-actions">{btn(manager?'+ Allocate funds':'+ Cash in',()=>open('in'),'b-g',!enabled||!activeFunds.length)}{btn('+ Cash out',()=>open('out'),'b-p',!enabled||!activeFunds.length)}{btn('Request funds',()=>open('request'),'b-o',!enabled||!activeFunds.length)}{btn('Refresh',()=>refresh(custodian.id))}</div></div>
-        <div className="af-tabs">{[['overview','Cash Flow'],['ledger','Transactions'],['reports','Fund reports'],['heads','Expense heads'],...(manager?[['approvals','Approvals ('+entries.filter(e=>e.status==='Pending').length+')']]:[])].map(([id,label])=><button key={id} type="button" onClick={()=>setTab(id)} className={'btn '+(tab===id?'b-p':'b-o')}>{label}</button>)}</div>
+        <div className="af-tabs">{[['overview','Cash Flow'],['ledger','Transactions'],['reports','Fund reports'],['history','Historical expenses'],['heads','Expense heads'],...(manager?[['approvals','Approvals ('+(entries.filter(e=>e.status==='Pending').length+historyPending)+')']]:[])].map(([id,label])=><button key={id} type="button" onClick={()=>setTab(id)} className={'btn '+(tab===id?'b-p':'b-o')}>{label}</button>)}</div>
       </div>
       {tab==='overview'&&<>
         <div className="kg"><Stat title="Confirmed cash in" value={s.income} caption="All approved receipts" tone="#0B7F63"/><Stat title="Cash out" value={s.out} caption="Posted expenses" tone="#B4232B"/><Stat title="Available balance" value={s.available} caption="After pending outflow reservations" tone="#0B7F63"/><Stat title="Pending cash in" value={s.pendingIn} caption="Not spendable until confirmed" tone="#A36500"/></div>
@@ -99,6 +100,8 @@ export default function AdminFundsPage({user,toast,onExpenseChange}){
         </div>}
       </>}
       {tab==='heads'&&<div className="card"><div className="ch"><div><div className="ct">Unique expense heads</div><div className="af-sub">Doctor fees stay in the Medical Camp, not staff payroll.</div></div></div><div className="tw"><table><thead><tr><th>Code</th><th>Parent head</th><th>Unique expense items</th><th>Cash Flow mapping</th></tr></thead><tbody>{heads.map(h=><tr key={h.code}><td><span className="af-code">{h.code}</span></td><td><b>{h.name}</b></td><td>{h.sub.map(sh=><div key={sh.code} style={{padding:'3px 0'}}><span className="af-code">{sh.code}</span> {sh.name}</div>)}</td><td>{h.parent}</td></tr>)}</tbody></table></div></div>}
+      {tab==='history'&&<AdminHistoryPanel key={custodian.id+'-history'} {...{custodian,heads,manager,today,toast,onExpenseChange}}/>}
+      {tab==='approvals'&&manager&&<AdminHistoryPanel key={custodian.id+'-review'} {...{custodian,heads,manager,today,toast}} onExpenseChange={()=>{refresh(custodian.id);onExpenseChange?.()}} mode="review"/>}
       {tab==='approvals'&&manager&&<div className="card"><div className="ch"><div className="ct">Pending confirmations</div></div>{entries.filter(e=>e.status==='Pending').length===0?<div className="cp">No pending confirmations.</div>:entries.filter(e=>e.status==='Pending').map(e=><div key={e.id} className="cp" style={{borderBottom:'1px solid var(--bd)',display:'flex',justifyContent:'space-between',gap:10,flexWrap:'wrap'}}><div><Badge status="Pending"/><h3 style={{margin:'7px 0'}}>{funds.find(x=>x.id===e.fundCode)?.name} · {money(e.amount)}</h3><div>{TYPES[e.type]} · {e.description}</div><div className="af-sub">{e.date} · {e.party} · {e.method} · {e.reference}{e.evidence?' · '+e.evidence:''}</div>{e.type==='request'&&<div className="af-sub">Approval of a request does not add cash; record the actual transfer separately.</div>}</div><div className="af-actions">{btn('Reject',()=>decision(e,'Rejected'),'b-r')}{btn('Confirm',()=>decision(e,'Approved'),'b-g')}</div></div>)}</div>}
       {modal&&<div className="af-modal" role="presentation"><div role="dialog" aria-modal="true" aria-label="Administrative transaction" className="card"><div className="ch"><div><div className="ct">{modal.type==='in'?(manager?'Allocate confirmed funds':'Record funds received'):modal.type==='out'?'Record administrative expense':modal.type==='request'?'Request additional funds':modal.type==='return'?'Return unspent funds':modal.type==='reverse'?'Reverse posted expense':'Review pending entry'}</div><div className="af-sub">{modal.type==='in'?(manager?'Confirm only funds actually transferred.':'Receipt is pending until Accounts confirms.'):modal.type==='out'?'Only confirmed available funds and authorized expense heads.':modal.type==='reverse'?'Creates an audited refund/correction, not a deletion.':'Provide the reference and reason.'}</div></div><button className="btn b-o b-xs" onClick={()=>setModal(null)} disabled={busy}>✕</button></div>
       <form onSubmit={submit}><div className="af-form">
